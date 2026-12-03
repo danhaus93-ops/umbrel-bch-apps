@@ -4,7 +4,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential cmake git libzmq3-dev ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-RUN git clone --depth 1 https://github.com/cculianu/asicseer-pool.git .
+# Pinned: an unpinned clone rebuilt whatever upstream HEAD was on the day.
+# 6b5c0e9 = the code every 1.4.x image so far was built from (later commits
+# only touch a macOS build shim). Bump deliberately, after reading the diff.
+ARG ASICSEER_POOL_COMMIT=6b5c0e97b94b15a0481116aa0426cc44221b32b9
+RUN git init -q . && git remote add origin https://github.com/cculianu/asicseer-pool.git \
+ && git fetch -q --depth 1 origin "${ASICSEER_POOL_COMMIT}" && git checkout -q FETCH_HEAD
 RUN mkdir build && cd build && cmake .. && make -j"$(nproc)"
 
 # ---- runtime ----

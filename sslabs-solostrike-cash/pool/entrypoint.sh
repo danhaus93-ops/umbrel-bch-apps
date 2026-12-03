@@ -20,11 +20,18 @@ read_addr() {
 }
 
 write_conf() {
-  local addr="$1" btcd
-  if [ -n "${ZMQ_ENDPOINT:-}" ]; then
-    btcd="{ \"url\": \"${RPC_HOST}:${RPC_PORT}\", \"auth\": \"${RPC_USER}\", \"pass\": \"${RPC_PASS}\", \"zmq\": \"${ZMQ_ENDPOINT}\" }"
-  else
-    btcd="{ \"url\": \"${RPC_HOST}:${RPC_PORT}\", \"auth\": \"${RPC_USER}\", \"pass\": \"${RPC_PASS}\" }"
+  local addr="$1" btcd zmq=""
+  # The node's per-device login first. asicseer-pool fails over between "btcd"
+  # entries by itself, testing each with its own credentials, so the old shared
+  # login can ride along second while the Bitcoin Cash Node app may still be on
+  # a release that only knows that one. ZMQ goes on the first entry only: the
+  # notifier subscribes to every entry's endpoint, and two subscriptions to the
+  # same node would announce every block twice.
+  [ -n "${ZMQ_ENDPOINT:-}" ] && zmq=", \"zmq\": \"${ZMQ_ENDPOINT}\""
+  btcd="{ \"url\": \"${RPC_HOST}:${RPC_PORT}\", \"auth\": \"${RPC_USER}\", \"pass\": \"${RPC_PASS}\"${zmq} }"
+  if [ -n "${RPC_LEGACY_USER:-}" ] && [ -n "${RPC_LEGACY_PASS:-}" ] \
+     && [ "${RPC_LEGACY_USER}:${RPC_LEGACY_PASS}" != "${RPC_USER}:${RPC_PASS}" ]; then
+    btcd="${btcd}, { \"url\": \"${RPC_HOST}:${RPC_PORT}\", \"auth\": \"${RPC_LEGACY_USER}\", \"pass\": \"${RPC_LEGACY_PASS}\" }"
   fi
   local mind=1 startd=42 maxd=0 maxline=""
   if [ -f "$DIFF_FILE" ]; then

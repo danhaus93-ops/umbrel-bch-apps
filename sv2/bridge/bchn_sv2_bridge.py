@@ -18,7 +18,7 @@ Design notes:
     and unjudged blocks are resubmitted after restarts (never lose a block).
   - v1 scope: one downstream connection class, plaintext framing, no JD.
 """
-import asyncio, base64, json, os, struct, time, urllib.request
+import asyncio, base64, json, os, struct, time, urllib.error, urllib.request
 
 import bch_tp_core as core
 import sv2_framing as sv2
@@ -78,21 +78,51 @@ def target_le32_from_nbits(nbits: int) -> bytes:
 # ------------------------------------------------------------ node sources --
 class RealNode:
     """Stock BCHN over JSON-RPC. Poll-based tip detection (2s); swap in ZMQ
-    on 28332 later without touching the rest."""
-    def __init__(self, url, user, password):
+    on 28332 later without touching the rest.
+
+    `fallback` is the old shared login, used only while the Bitcoin Cash Node
+    app may still be on a release that knows nothing else (the next release
+    drops it). A 401 moves to the next login and remembers it; the per-device
+    login is retried every 10 minutes."""
+    def __init__(self, url, user, password, fallback=None):
         self.url = url
-        self.auth = base64.b64encode(f"{user}:{password}".encode()).decode()
-    def _rpc(self, method, params=None):
+        self.auths = [self._basic(user, password)]
+        if fallback and all(fallback) and tuple(fallback) != (user, password):
+            self.auths.append(self._basic(*fallback))
+        self.cur, self.cur_at = 0, 0.0
+    @property
+    def auth(self):
+        return self.auths[self.cur]
+    @staticmethod
+    def _basic(user, password):
+        return base64.b64encode(f"{user}:{password}".encode()).decode()
+    def _post(self, auth, method, params):
         req = urllib.request.Request(
             self.url,
             data=json.dumps({"id": 1, "method": method,
                              "params": params or []}).encode(),
-            headers={"Authorization": "Basic " + self.auth,
+            headers={"Authorization": "Basic " + auth,
                      "Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=30) as r:
-            out = json.loads(r.read())
-        if out.get("error"): raise RuntimeError(str(out["error"]))
-        return out["result"]
+            return json.loads(r.read())
+    def _rpc(self, method, params=None):
+        if self.cur and time.time() - self.cur_at > 600:
+            self.cur = 0
+        n = len(self.auths)
+        for k in range(n):
+            i = (self.cur + k) % n
+            try:
+                out = self._post(self.auths[i], method, params)
+            except urllib.error.HTTPError as e:
+                if e.code == 401 and k < n - 1:
+                    continue
+                raise
+            if i != self.cur:
+                self.cur, self.cur_at = i, time.time()
+                print("[bridge] node accepted " + ("its per-device login" if i == 0 else
+                      "only the old shared login (update the Bitcoin Cash Node app)"), flush=True)
+            if out.get("error"): raise RuntimeError(str(out["error"]))
+            return out["result"]
     async def rpc(self, method, params=None):
         return await asyncio.get_event_loop().run_in_executor(
             None, self._rpc, method, params)
@@ -518,7 +548,9 @@ class Bridge:
 if __name__ == "__main__":
     node = RealNode(os.environ.get("BCHN_RPC_URL", "http://127.0.0.1:8332"),
                     os.environ.get("BCHN_RPC_USER", "bchn"),
-                    os.environ.get("BCHN_RPC_PASS", ""))
+                    os.environ.get("BCHN_RPC_PASS", ""),
+                    fallback=(os.environ.get("BCHN_RPC_LEGACY_USER", ""),
+                              os.environ.get("BCHN_RPC_LEGACY_PASS", "")))
     b = Bridge(node)   # payout lives in the SRI pool config, per spec
     asyncio.run(b.run(os.environ.get("TP_HOST", "0.0.0.0"),
                       int(os.environ.get("TP_PORT", "8336"))))

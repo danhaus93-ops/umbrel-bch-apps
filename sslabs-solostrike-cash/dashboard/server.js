@@ -407,6 +407,17 @@ const RPC_HOST = process.env.RPC_HOST || 'sslabs-bitcoin-cash-node_bitcoind_1';
 const RPC_PORT = process.env.RPC_PORT || '8332';
 const RPC_USER = process.env.RPC_USER || 'bchn';
 const RPC_PASS = process.env.RPC_PASS || 'bchn_local_rpc_pw_2f9c';
+// The node's per-device login first. The old shared login (RPC_LEGACY_*) is a
+// fallback only while the Bitcoin Cash Node app may still be on a release that
+// knows nothing else; the next release drops it. On a 401 the next login is
+// tried and remembered; the per-device one is retried every 10 minutes so the
+// dashboard moves back to it once the node has updated.
+const RPC_LOGINS = [[RPC_USER, RPC_PASS]];
+if (process.env.RPC_LEGACY_USER && process.env.RPC_LEGACY_PASS
+    && `${process.env.RPC_LEGACY_USER}:${process.env.RPC_LEGACY_PASS}` !== `${RPC_USER}:${RPC_PASS}`) {
+  RPC_LOGINS.push([process.env.RPC_LEGACY_USER, process.env.RPC_LEGACY_PASS]);
+}
+let rpcLogin = 0, rpcLoginAt = 0;
 
 // ---- helpers -------------------------------------------------------------
 const SUFFIX = { E:1e18, P:1e15, T:1e12, G:1e9, M:1e6, K:1e3 };
@@ -1073,23 +1084,42 @@ function sv2SolveDiffFromLog(hash) {
 }
 
 // minimal JSON-RPC call to BCHN
-function rpc(method, params = []) {
+function rpcAs(login, method, params) {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify({ jsonrpc: '1.0', id: 'ssc', method, params });
     const req = http.request({
       host: RPC_HOST, port: RPC_PORT, method: 'POST', path: '/',
-      auth: `${RPC_USER}:${RPC_PASS}`,
+      auth: `${login[0]}:${login[1]}`,
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
       timeout: 4000,
     }, res => {
       let d = '';
       res.on('data', c => d += c);
-      res.on('end', () => { try { const j = JSON.parse(d); j.error ? reject(j.error) : resolve(j.result); } catch (e) { reject(e); } });
+      res.on('end', () => {
+        if (res.statusCode === 401) { const e = new Error('rpc login refused'); e.rpcAuth = true; return reject(e); }
+        try { const j = JSON.parse(d); j.error ? reject(j.error) : resolve(j.result); } catch (e) { reject(e); }
+      });
     });
     req.on('error', reject);
     req.on('timeout', () => req.destroy(new Error('rpc timeout')));
     req.write(body); req.end();
   });
+}
+async function rpc(method, params = []) {
+  if (rpcLogin !== 0 && Date.now() - rpcLoginAt > 10 * 60 * 1000) rpcLogin = 0;
+  for (let n = 0; n < RPC_LOGINS.length; n++) {
+    const i = (rpcLogin + n) % RPC_LOGINS.length;
+    try {
+      const r = await rpcAs(RPC_LOGINS[i], method, params);
+      if (i !== rpcLogin) {
+        rpcLogin = i; rpcLoginAt = Date.now();
+        console.log(`[rpc] node accepted ${i === 0 ? 'its per-device login' : 'only the old shared login (update the Bitcoin Cash Node app)'}`);
+      }
+      return r;
+    } catch (e) {
+      if (!(e && e.rpcAuth) || n === RPC_LOGINS.length - 1) throw e;
+    }
+  }
 }
 
 
