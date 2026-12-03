@@ -1,6 +1,7 @@
 'use strict';
 
 const express = require('express');
+const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -13,7 +14,6 @@ const geo = require('./geo/geo.js');
 const GEO_OK = geo.load(path.join(__dirname, 'geo'));
 
 const app = express();
-app.use(express.json());
 const PORT = Number(process.env.PORT || 3000);
 
 // --- Bitcoin Cash Node RPC (internal network only) ---
@@ -125,7 +125,83 @@ async function recentBlocks(tip, n) {
 }
 
 // ---- Tor mode (off | onion | full) -----------------------------------------
-const NODE_CONF = '/nodedata/bitcoin.conf';
+// overridable so the test suite can run the real server against a temp dir
+const NODE_CONF = process.env.NODE_CONF_PATH || '/nodedata/bitcoin.conf';
+
+// ---- settings auth ----------------------------------------------------------
+// Umbrel's app proxy authenticates BROWSERS. Every other app on
+// umbrel_main_network can reach this container directly, and up to 29.1.37 any
+// of them could ban every peer for ten years, dial an onion address of its
+// choosing, rewrite the Tor mode and stop the node -- with one unauthenticated
+// POST each. Every state-changing request now needs the app password in an
+// X-Api-Key header; reads stay open (the page itself needs them).
+//
+// On Umbrel the password is ${APP_PASSWORD}: HMAC'd from the device seed and
+// the app id, never served over the network, and shown to the owner by umbrelOS
+// (deterministicPassword: true) when the app opens and on right-click of the
+// app icon. Without it a random password is generated beside the node conf, so
+// a misconfigured install fails CLOSED. Same design as LoneStrike Cash 1.4.74.
+const AUTH_KEY_FILE = path.join(path.dirname(NODE_CONF), 'dashboard_app_password');
+const AUTH = (() => {
+  const env = String(process.env.APP_PASSWORD || '').trim();
+  if (env.length >= 16) return { key: env, source: 'umbrel' };
+  if (env) console.warn('[auth] APP_PASSWORD is shorter than 16 characters; ignoring it');
+  try {
+    const k = fs.readFileSync(AUTH_KEY_FILE, 'utf8').trim();
+    if (k.length >= 32) return { key: k, source: 'file' };
+  } catch (_) {}
+  const k = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.writeFileSync(AUTH_KEY_FILE, k + '\n', { mode: 0o600 });
+    console.log('[auth] no APP_PASSWORD from umbrelOS; generated one in ' + AUTH_KEY_FILE);
+  } catch (e) {
+    console.error('[auth] could not save the generated app password: ' + e.message);
+  }
+  return { key: k, source: 'file' };
+})();
+const AUTH_DIGEST = crypto.createHash('sha256').update(AUTH.key).digest();
+function authOk(k) {
+  if (typeof k !== 'string' || !k.trim()) return false;
+  return crypto.timingSafeEqual(crypto.createHash('sha256').update(k.trim()).digest(), AUTH_DIGEST);
+}
+const authRejectLog = new Map();
+app.use((req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  if (authOk(req.get('x-api-key'))) return next();
+  const p = req.path.length > 64 ? '(long path)' : req.path, now = Date.now();
+  if (now - (authRejectLog.get(p) || 0) > 60000) {
+    if (authRejectLog.size > 200) authRejectLog.clear();
+    authRejectLog.set(p, now);
+    console.warn(`[auth] refused ${req.method} ${p} from ${req.socket.remoteAddress || '?'}: missing or wrong app password`);
+  }
+  res.status(401).json({ ok: false, auth: true, error: 'app password required' });
+});
+app.use(express.json());
+
+// Backstop for HTML injection: only the page's own scripts may run -- globe.js
+// from this origin and the inline blocks, pinned by hash at boot. Fonts come
+// from Google, as the page already loads them.
+const CSP = (() => {
+  try {
+    const html = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+    const hashes = [];
+    for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      const body = m[1].replace(/\r\n?/g, '\n');
+      hashes.push(`'sha256-${crypto.createHash('sha256').update(body, 'utf8').digest('base64')}'`);
+    }
+    if (!hashes.length) return '';
+    return ["default-src 'self'", `script-src 'self' ${hashes.join(' ')}`,
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+            "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data:",
+            "connect-src 'self'", "object-src 'none'", "base-uri 'none'",
+            "form-action 'self'"].join('; ');
+  } catch (_) { return ''; }
+})();
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  if (CSP && (req.path === '/' || req.path.endsWith('.html'))) res.set('Content-Security-Policy', CSP);
+  next();
+});
 const dnsp = require('dns').promises;
 // bitcoind's -torcontrol cannot resolve hostnames — we resolve the sidecar IP and write numbers
 async function torSidecarIp() {
@@ -479,6 +555,14 @@ app.post('/api/tor', async (req, res) => {
   res.json({ ok: true, mode, note: 'node restarting' });
 });
 
+// The unlock prompt tests a candidate password here; the gate has already
+// answered 401 if it is wrong.
+app.post('/api/auth/check', (_req, res) => res.json({ ok: true }));
+// Where the prompt should send the user for the password. Nothing secret.
+app.get('/api/auth', (_req, res) => res.json({ ok: true, source: AUTH.source }));
+// The RPC login for connecting other tools, for the owner only (behind the gate).
+app.post('/api/connect/rpc', (_req, res) => res.json({ ok: true, user: RPC_USER, pass: RPC_PASS }));
+
 app.get('/api/status', async (_req, res) => {
   const out = {
     ready: false,
@@ -498,7 +582,8 @@ app.get('/api/status', async (_req, res) => {
       electrum_tcp_port: FULCRUM_TCP_PORT,
       rpc: `${RPC_HOST}:${RPC_PORT}`,
       rpc_user: RPC_USER,
-      rpc_pass: RPC_PASS,
+      // rpc_pass deliberately absent: an open GET handed the node's RPC password
+      // to every app on the network. POST /api/connect/rpc (app password) has it.
     },
     stage: 'starting',
     dash_version: APP_VERSION,
