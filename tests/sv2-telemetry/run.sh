@@ -17,6 +17,15 @@ node test_peer_disconnect.js
 node test_tor_apply_label.js
 node test_peer_row_stability.js
 node test_sv2_saved_vs_active.js
+# GHSA-m3p8-h8vg-ffp2: miner-supplied text must never be parsed as HTML, and
+# no settings route may work without the app password. test_write_auth boots
+# the real dashboard server, so it needs express (CI-only, like geo above).
+node test_safe_rendering.js
+if [ ! -d ../../sslabs-solostrike-cash/dashboard/node_modules/express ]; then
+  (cd ../../sslabs-solostrike-cash/dashboard \
+    && npm install --no-save --no-audit --no-fund --silent)
+fi
+node test_write_auth.js
 
 python3 test_frame_bounds.py
 python3 test_bridge_submit.py
