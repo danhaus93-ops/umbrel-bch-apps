@@ -45,8 +45,15 @@ services:
       - -port=8335
       - -rpcbind=0.0.0.0
       - -rpcallowip=0.0.0.0/0
-      - -rpcuser=bchn
-      - -rpcpassword=bchn_local_rpc_pw_2f9c
+      # Per-device login (exports.sh). Every other app on umbrel_main_network
+      # can reach this port, so the password is what keeps them out.
+      - -rpcuser=${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
+      - -rpcpassword=${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
+      # The login every LoneStrike app used up to 29.1.37, published in this
+      # repo. Still accepted for THIS release only, so mining never stops while
+      # apps update in whatever order; the next release removes this line.
+      # (rpcauth keeps just a salted hash; $$ is compose's escape for $.)
+      - -rpcauth=bchn:0bd4b4214c79eb5a0e70e298ef4d8f5e$$7572963fb9e4137282a2fd978f44c34685671974667a091b0a2402229e2b3ac7
       - -rpcworkqueue=512
       - -rpcthreads=64          # default is 4 — plenty of headroom, idle threads are nearly free
       - -dbcache=512
@@ -68,10 +75,13 @@ services:
       - bitcoind
     environment:
       PORT: 3000
-      APP_VERSION: v29.1.37
+      APP_VERSION: v29.1.38
       TOR_IP: ${APP_SSLABS_BITCOIN_CASH_NODE_TOR_IP}
       RPC_HOST: bitcoind
       RPC_PORT: "8332"
-      RPC_USER: bchn
-      RPC_PASS: bchn_local_rpc_pw_2f9c
+      RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
+      RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
+      # Settings password. umbrelOS shows it to the owner (deterministicPassword
+      # in umbrel-app.yml); other apps never see it.
+      APP_PASSWORD: ${APP_PASSWORD}
       PUBLIC_HOST: ${DEVICE_DOMAIN_NAME}
