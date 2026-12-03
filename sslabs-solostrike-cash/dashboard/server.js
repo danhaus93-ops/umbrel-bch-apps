@@ -9,10 +9,10 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const crypto = require('crypto');
 const express = require('express');
 
 const app = express();
-app.use(express.json());
 const PORT = process.env.PORT || 3000;
 
 const POOL_LOGDIR  = process.env.POOL_LOGDIR  || '/pool/logs';
@@ -22,6 +22,91 @@ const VERSION      = process.env.APP_VERSION  || 'v1.0.0';
 
 const POOL_DIR  = path.dirname(POOL_LOGDIR);            // /pool
 const ADDR_FILE = path.join(POOL_DIR, 'config', 'bch_address');
+
+// ---- settings auth (GHSA-m3p8-h8vg-ffp2) ----------------------------------
+// Umbrel's app_proxy authenticates BROWSERS. It is not the only way in: every
+// other app on umbrel_main_network can reach this container on :3000 directly,
+// and up to 1.4.73 one unauthenticated POST /api/address from any of them
+// rewrote where block rewards pay. Every state-changing request now needs the
+// app password in an X-Api-Key header. Reads stay open (the Umbrel widget and
+// the page itself need them, and they change nothing).
+//
+// On Umbrel the password is ${APP_PASSWORD}: HMAC'd from the device seed and
+// the app id, never served over the network, and shown to the owner by umbrelOS
+// itself (deterministicPassword: true) -- in the dialog when the app opens, and
+// again by right-clicking the app icon. Deliberately NOT the trust-on-first-use
+// key LoneStrike BTC uses: an app already running on the network when this
+// container restarts for an update could claim a TOFU key before the owner's
+// browser does. If APP_PASSWORD is missing (run outside Umbrel, or a compose
+// file that does not pass it) a random password is generated into the data
+// volume, so a misconfigured install fails CLOSED, never open.
+const AUTH_KEY_FILE = path.join(POOL_DIR, 'config', 'app_password');
+const AUTH = (() => {
+  const env = String(process.env.APP_PASSWORD || '').trim();
+  if (env.length >= 16) return { key: env, source: 'umbrel' };
+  if (env) console.warn('[auth] APP_PASSWORD is shorter than 16 characters; ignoring it');
+  try {
+    const k = fs.readFileSync(AUTH_KEY_FILE, 'utf8').trim();
+    if (k.length >= 32) return { key: k, source: 'file' };
+  } catch (_) {}
+  const k = crypto.randomBytes(32).toString('hex');
+  try {
+    fs.mkdirSync(path.dirname(AUTH_KEY_FILE), { recursive: true });
+    fs.writeFileSync(AUTH_KEY_FILE, k + '\n', { mode: 0o600 });
+    console.log('[auth] no APP_PASSWORD from umbrelOS; generated one in ' + AUTH_KEY_FILE);
+  } catch (e) {
+    // Still closed: the password lives in memory only and settings stay locked
+    // until the volume is writable. Never degrade to "no password".
+    console.error('[auth] could not save the generated app password: ' + e.message);
+  }
+  return { key: k, source: 'file' };
+})();
+const AUTH_DIGEST = crypto.createHash('sha256').update(AUTH.key).digest();
+function authOk(k) {
+  if (typeof k !== 'string' || !k.trim()) return false;
+  // compare fixed-length digests: no early exit, no length leak
+  return crypto.timingSafeEqual(crypto.createHash('sha256').update(k.trim()).digest(), AUTH_DIGEST);
+}
+const authRejectLog = new Map();   // path -> last log ms (one line per path per minute)
+app.use((req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  if (authOk(req.get('x-api-key'))) return next();
+  const p = req.path.length > 64 ? '(long path)' : req.path, now = Date.now();
+  if (now - (authRejectLog.get(p) || 0) > 60000) {
+    if (authRejectLog.size > 200) authRejectLog.clear();
+    authRejectLog.set(p, now);
+    console.warn(`[auth] refused ${req.method} ${p} from ${req.socket.remoteAddress || '?'}: missing or wrong app password`);
+  }
+  res.status(401).json({ ok: false, auth: true, error: 'app password required' });
+});
+// After the gate: request bodies are only parsed once the caller is known.
+app.use(express.json());
+
+// Defense in depth for the XSS half of the advisory: if an edit ever puts
+// miner-supplied text back into innerHTML, the browser still refuses to run any
+// script but the page's own inline block, pinned here by hash at boot (so an
+// edited index.html can never drift from its own policy).
+const CSP = (() => {
+  try {
+    const html = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+    const hashes = [];
+    for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      // browsers hash the script text after HTML newline normalization
+      const body = m[1].replace(/\r\n?/g, '\n');
+      hashes.push(`'sha256-${crypto.createHash('sha256').update(body, 'utf8').digest('base64')}'`);
+    }
+    if (!hashes.length) return '';
+    return ["default-src 'self'", `script-src 'self' ${hashes.join(' ')}`,
+            "style-src 'self' 'unsafe-inline'", "img-src 'self' data:",
+            "connect-src 'self'", "font-src 'self'", "object-src 'none'",
+            "base-uri 'none'", "form-action 'self'"].join('; ');
+  } catch (_) { return ''; }
+})();
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  if (CSP && (req.path === '/' || req.path.endsWith('.html'))) res.set('Content-Security-Policy', CSP);
+  next();
+});
 
 const SV2_DIR       = process.env.SV2_DIR || '/sv2';
 const SV2_ADDR_FILE = path.join(SV2_DIR, 'payout_address');
@@ -1308,6 +1393,12 @@ async function scanBlocks() {
 setInterval(scanBlocks, 60 * 1000);
 setTimeout(scanBlocks, 8 * 1000);
 // ---- api -----------------------------------------------------------------
+// The unlock prompt tests a candidate password here before keeping it; the
+// gate at the top has already answered 401 if it is wrong.
+app.post('/api/auth/check', (_req, res) => res.json({ ok: true }));
+// Tells the prompt where to send the user for the password. Nothing secret.
+app.get('/api/auth', (_req, res) => res.json({ ok: true, source: AUTH.source }));
+
 app.get('/api/status', async (_req, res) => {
   const out = {
     poolUp: false, nodeUp: false,

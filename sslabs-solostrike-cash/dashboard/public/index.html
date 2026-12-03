@@ -97,6 +97,18 @@
   .wcol-r{text-align:right}
   .empty{padding:26px 16px;text-align:center;font-family:var(--fm);font-size:12px;color:var(--dim)}
 
+  .lockfx{position:fixed;inset:0;z-index:500;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(4,20,15,.86);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+  .lockfx.on{display:flex}
+  .lockbox{width:100%;max-width:430px;border:1px solid var(--line2);border-radius:var(--r);background:linear-gradient(180deg,var(--surface),var(--bg-deep));padding:20px 18px 16px}
+  .lockbox h2{font-family:var(--fd);font-size:17px;font-weight:600;margin-bottom:8px}
+  .lockbox p{font-family:var(--fm);font-size:11.5px;line-height:1.65;color:var(--muted);margin-bottom:12px}
+  .lockbox input{width:100%;background:var(--bg-deep);border:1px solid var(--line2);border-radius:var(--r);color:var(--text);font-family:var(--fm);font-size:14px;padding:10px 12px;outline:none}
+  .lockmsg{font-family:var(--fm);font-size:11px;color:var(--red);min-height:15px;margin-top:7px}
+  .lockbtns{display:flex;justify-content:flex-end;gap:9px;margin-top:6px}
+  .lockbtn{border:1px solid var(--line2);background:rgba(16,185,129,.08);color:var(--mint);font-family:var(--fm);font-size:11px;padding:9px 15px;border-radius:var(--r);cursor:pointer;text-transform:uppercase;letter-spacing:.05em}
+  .lockbtn:disabled{opacity:.5}
+  #lockLink{color:var(--dim);text-decoration:underline}
+
   footer{margin-top:24px;text-align:center;font-family:var(--fm);font-size:11px;color:var(--dim);line-height:1.9}
   .badge{display:inline-block;border:1px solid var(--line2);border-radius:var(--r);padding:3px 9px;color:var(--mint);margin:0 3px;letter-spacing:.04em}
   @media(max-width:520px){
@@ -326,8 +338,20 @@
 
   <footer>
     <span class="badge">solo</span><span class="badge">zero-fee</span><span class="badge">your node</span><br/>
-    <span id="ver">v1.4.48</span> · SV1 powered by asicseer-pool · SV2 powered by LoneStrike Cash-Pool<br/><span style="font-size:10px;color:var(--dim)">the first Stratum V2 pool for Bitcoin Cash, written from scratch</span><br/><span style="font-size:10px;color:var(--dim)">donations never expected, always fuel: <span style="color:var(--muted)">qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt</span></span>
+    <span id="ver">v1.4.48</span> · SV1 powered by asicseer-pool · SV2 powered by LoneStrike Cash-Pool<br/><span style="font-size:10px;color:var(--dim)">the first Stratum V2 pool for Bitcoin Cash, written from scratch</span><br/><span style="font-size:10px;color:var(--dim)">donations never expected, always fuel: <span style="color:var(--muted)">qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt</span></span><br/><a href="#" id="lockLink" style="font-size:10px">settings locked &middot; unlock</a>
   </footer>
+</div>
+
+<!-- Settings unlock. Every change needs the app password (GHSA-m3p8-h8vg-ffp2);
+     the browser asks once and keeps it on this device. -->
+<div class="lockfx" id="lockfx" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+  <form class="lockbox" id="lockForm">
+    <h2 id="lockTitle">Enter the app password</h2>
+    <p id="lockHint">Changing settings needs the LoneStrike Cash app password. umbrelOS shows it when you open the app. To see it again, right-click (or long-press) the LoneStrike Cash icon on your Umbrel home screen. You only need to enter it once on each device.</p>
+    <input id="lockInput" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="app password"/>
+    <div class="lockmsg" id="lockMsg"></div>
+    <div class="lockbtns"><button type="button" class="lockbtn" id="lockCancel">Cancel</button><button type="submit" class="lockbtn" id="lockOk">Unlock</button></div>
+  </form>
 </div>
 
 <!-- block-found celebration overlay -->
@@ -361,14 +385,34 @@
   <div class="celdismiss">tap anywhere to close &middot; stays up for screenshots</div>
 </div>
 <script>
+/* Miner- and network-supplied text (worker names, solvedby, SV2 identities,
+   block hashes) never goes through innerHTML: anyone who can reach a stratum
+   port picks their own worker name (GHSA-m3p8-h8vg-ffp2). h() builds elements
+   directly -- strings become text nodes, attribute values go through
+   setAttribute -- so "<img src=x onerror=...>" shows as those characters. */
+function h(tag,attrs,...kids){
+  const el=document.createElement(tag);
+  if(attrs)for(const k in attrs){const v=attrs[k];if(v==null||v===false)continue;
+    if(k==='class')el.className=String(v);else el.setAttribute(k,String(v));}
+  for(const c of kids.flat(Infinity)){if(c==null||c===false||c==='')continue;
+    el.appendChild(c instanceof Node?c:document.createTextNode(String(c)));}
+  return el;
+}
 function spark(t){
-  if(!t||!t.some(v=>v>0))return '';
-  const max=Math.max.apply(null,t)||1;
-  const pts=t.map((v,i)=>`${4+i*10},${17-Math.max(1,v/max*13)}`).join(' ');
-  return `<svg width="46" height="19" viewBox="0 0 46 19" style="vertical-align:middle;margin-right:6px;opacity:.8"><polyline points="${pts}" fill="none" stroke="var(--mint)" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+  if(!Array.isArray(t))return null;
+  const v=t.map(x=>Number(x)||0);
+  if(!v.some(x=>x>0))return null;
+  const max=Math.max.apply(null,v)||1,NS='http://www.w3.org/2000/svg';
+  const svg=document.createElementNS(NS,'svg'),pl=document.createElementNS(NS,'polyline');
+  [['width','46'],['height','19'],['viewBox','0 0 46 19'],['style','vertical-align:middle;margin-right:6px;opacity:.8']].forEach(a=>svg.setAttribute(a[0],a[1]));
+  pl.setAttribute('points',v.map((x,i)=>(4+i*10)+','+(17-Math.max(1,x/max*13))).join(' '));
+  [['fill','none'],['stroke','var(--mint)'],['stroke-width','1.6'],['stroke-linecap','round']].forEach(a=>pl.setAttribute(a[0],a[1]));
+  svg.appendChild(pl);
+  return svg;
 }
 function fmtDiff(n){
-  if(n==null||isNaN(n))return"—";
+  if(n==null||n===''||isNaN(n))return"—";
+  n=Number(n);
   const u=[[1e18,"E"],[1e15,"P"],[1e12,"T"],[1e9,"G"],[1e6,"M"],[1e3,"K"]];
   for(const[v,s]of u){if(n>=v)return(n/v).toFixed(n/v>=100?0:2)+s;}
   return n.toFixed(0);
@@ -399,7 +443,9 @@ function render(d){
   const ai=document.getElementById('addrInput');
   if(ai&&document.activeElement!==ai&&d.address&&ai.value!==d.address)ai.value=d.address;
   const uh=document.getElementById('userHint');
-  if(uh)uh.innerHTML=d.address?`<span style="color:var(--mint)">${d.address}</span>`:'your BCH address — <span style="color:var(--muted)">set it above</span>';
+  if(uh){uh.textContent='';
+    if(d.address)uh.appendChild(h('span',{style:'color:var(--mint)'},d.address));
+    else uh.append('your BCH address — ',h('span',{style:'color:var(--muted)'},'set it above'));}
   const frac=Math.min(1,Math.max((d.netDiff>0&&d.bestShare>0)?d.bestShare/d.netDiff:0,0.004));
   document.getElementById('arc').style.strokeDashoffset=628*(1-frac);
   const lin=(d.netDiff>0&&d.bestShare>0)?(d.bestShare/d.netDiff*100):0;
@@ -441,9 +487,25 @@ function render(d){
   if(d.workerList&&d.workerList.length){
     emp.style.display='none';
     d.workerList.forEach(w=>{
-      const r=document.createElement('div');r.className='wr';
-      r.innerHTML=`<div class="name"><span class="wn">${w.idle?'<span style="color:#FB7185;margin-right:4px" title="no shares in 5+ min">\u25CF</span>':''}<span class="wnn" title="${w.name}">${w.name}</span>${w.conns>1?` <span style=\"font-size:9px;color:var(--dim)\">${w.conns} conns</span>`:''}${w.proto==='SV2'&&w.declared===0?' <span title=\"miner declares 0 hashrate - vardiff cannot engage\" style=\"font-size:9px;color:#FB7185\">decl:0</span>':''}${(typeof w.accepted==='number'||typeof w.rejected==='number')?` <span style=\"font-size:9px;color:var(--dim)\" title=\"accepted / rejected shares since this miner was last reset\">${typeof w.accepted==='number'?fmtDiff(w.accepted):'—'}<span style=\"opacity:.6\">a</span> / ${typeof w.rejected==='number'?w.rejected:'—'}<span style=\"opacity:.6\">r</span></span>`:''}${w.proto==='SV2'?' <span style=\"font-size:9px;color:var(--mint);border:1px solid var(--line2);border-radius:3px;padding:1px 4px;vertical-align:middle\">SV2</span>':''}</span><span class="wup">up ${fmtUp(w.uptime)}</span></div><div class="hr wcol-r">${spark(w.trend)}${w.hashrate}</div><div class="bd wcol-r bd-col">${fmtDiff(w.best)}</div><div class="ls">${ago(w.last)}</div><div style="display:flex;gap:4px;justify-content:flex-end"><button class="wreset" data-w="${w.name}" title="reset this miner's best">⟲</button><button class="wreset whide" data-h="${w.name}" title="remove from list">✕</button></div>`;
-      t.appendChild(r);
+      const name=String(w.name==null?'':w.name),tiny='font-size:9px;color:var(--dim)';
+      t.appendChild(h('div',{class:'wr'},
+        h('div',{class:'name'},
+          h('span',{class:'wn'},
+            w.idle?h('span',{style:'color:#FB7185;margin-right:4px',title:'no shares in 5+ min'},'\u25CF'):null,
+            h('span',{class:'wnn',title:name},name),
+            w.conns>1?[' ',h('span',{style:tiny},Number(w.conns)+' conns')]:null,
+            w.proto==='SV2'&&w.declared===0?[' ',h('span',{title:'miner declares 0 hashrate - vardiff cannot engage',style:'font-size:9px;color:#FB7185'},'decl:0')]:null,
+            (typeof w.accepted==='number'||typeof w.rejected==='number')?[' ',h('span',{style:tiny,title:'accepted / rejected shares since this miner was last reset'},
+              typeof w.accepted==='number'?fmtDiff(w.accepted):'\u2014',h('span',{style:'opacity:.6'},'a'),' / ',
+              typeof w.rejected==='number'?String(w.rejected):'\u2014',h('span',{style:'opacity:.6'},'r'))]:null,
+            w.proto==='SV2'?[' ',h('span',{style:'font-size:9px;color:var(--mint);border:1px solid var(--line2);border-radius:3px;padding:1px 4px;vertical-align:middle'},'SV2')]:null),
+          h('span',{class:'wup'},'up '+fmtUp(w.uptime))),
+        h('div',{class:'hr wcol-r'},spark(w.trend),w.hashrate==null?'':String(w.hashrate)),
+        h('div',{class:'bd wcol-r bd-col'},fmtDiff(w.best)),
+        h('div',{class:'ls'},ago(w.last)),
+        h('div',{style:'display:flex;gap:4px;justify-content:flex-end'},
+          h('button',{class:'wreset','data-w':name,title:"reset this miner's best"},'\u27F2'),
+          h('button',{class:'wreset whide','data-h':name,title:'remove from list'},'\u2715'))));
     });
   }else{emp.style.display='block';}
   try{celebCheck(d.blockList)}catch(_){}
@@ -454,13 +516,19 @@ function render(d){
     bemp.style.display='none';
     document.getElementById('blocks').textContent=d.blockList.length;
     d.blockList.slice(0,blocksShown).forEach(b=>{
-      const r=document.createElement('div');r.className='wr';
-      r.style.gridTemplateColumns='1fr 1fr .8fr .9fr 1.5fr';
-      const short=b.hash?b.hash.slice(0,8)+'\u2026'+b.hash.slice(-6):'\u2014';
+      // the explorer link is only ever built from a 64-hex hash
+      const hex=/^[0-9a-f]{64}$/i.test(String(b.hash||''))?String(b.hash):'';
+      const short=hex?hex.slice(0,8)+'\u2026'+hex.slice(-6):'\u2014';
       const eff=(b.effort!=null)?((b.effort>=100?b.effort.toFixed(0):b.effort.toFixed(1))+'%'):'\u2014';
       const effCol=(b.effort==null)?'var(--muted)':(b.effort<100?'var(--mint)':b.effort<250?'#FCD34D':'#FB7185');
-      r.innerHTML=`<div class="bd">${b.height.toLocaleString()}<span style="display:block;color:var(--muted);font-size:11px;font-weight:400;margin-top:2px">${b.external?'<span style="opacity:.55">external</span>':(b.worker||'\u2014')}</span></div><div class="ls wcol-r">${ago(b.time)} ago</div><div class="wcol-r" style="color:${effCol};font-family:var(--fm)">${eff}</div><div class="hr wcol-r">${fmtDiff(b.best)}</div><div class="wcol-r"><a href="https://blockchair.com/bitcoin-cash/block/${b.hash}" target="_blank" rel="noopener" style="color:var(--mint);text-decoration:none;font-family:var(--fm)">${short}</a></div>`;
-      bt.appendChild(r);
+      bt.appendChild(h('div',{class:'wr',style:'grid-template-columns:1fr 1fr .8fr .9fr 1.5fr'},
+        h('div',{class:'bd'},(Number(b.height)||0).toLocaleString(),
+          h('span',{style:'display:block;color:var(--muted);font-size:11px;font-weight:400;margin-top:2px'},
+            b.external?h('span',{style:'opacity:.55'},'external'):String(b.worker||'\u2014'))),
+        h('div',{class:'ls wcol-r'},ago(b.time)+' ago'),
+        h('div',{class:'wcol-r',style:'color:'+effCol+';font-family:var(--fm)'},eff),
+        h('div',{class:'hr wcol-r'},fmtDiff(b.best)),
+        h('div',{class:'wcol-r'},hex?h('a',{href:'https://blockchair.com/bitcoin-cash/block/'+hex,target:'_blank',rel:'noopener noreferrer',style:'color:var(--mint);text-decoration:none;font-family:var(--fm)'},short):short)));
     });
   }else{bemp.style.display='block';}
   var _bm=document.getElementById('blocksMore'); if(_bm){ if(d.blockList&&d.blockList.length>blocksShown){_bm.style.display='block';_bm.querySelector('button').textContent='Show more ('+(d.blockList.length-blocksShown)+' more)';} else {_bm.style.display='none';} }
@@ -492,6 +560,59 @@ document.addEventListener('click',e=>{
   copyText(txt).catch(()=>{});
   const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200);
 });
+/* ---- settings auth (GHSA-m3p8-h8vg-ffp2) ----------------------------------
+   Every change goes through post(), which sends the app password this device
+   was unlocked with. No password yet, or a stale one (401): the unlock prompt
+   opens, checks the candidate against the server, and the request is retried
+   once. Reads never need it. */
+const KEY_LS='lsc_app_password_v1';
+let authSource='umbrel';
+function getKey(){try{return localStorage.getItem(KEY_LS)||'';}catch(_){return '';}}
+function setKey(k){try{if(k)localStorage.setItem(KEY_LS,k);else localStorage.removeItem(KEY_LS);}catch(_){}lockShow();}
+function lockShow(){const a=document.getElementById('lockLink');
+  if(a)a.textContent=getKey()?'settings unlocked on this device · lock':'settings locked · unlock';}
+const LOCKED=()=>new Response(JSON.stringify({ok:false,error:'locked — enter the app password to change settings'}),{status:401,headers:{'Content-Type':'application/json'}});
+let unlockWaiters=null;
+function unlock(){
+  if(unlockWaiters)return new Promise(r=>unlockWaiters.push(r));   // one prompt serves every waiting caller
+  unlockWaiters=[];
+  const fx=document.getElementById('lockfx'),inp=document.getElementById('lockInput'),msg=document.getElementById('lockMsg');
+  msg.textContent='';inp.value='';
+  if(authSource==='file')document.getElementById('lockHint').textContent='This install did not get a password from umbrelOS, so the dashboard generated one: it is in the app\'s data folder at data/pool/config/app_password. You only need to enter it once on each device.';
+  fx.classList.add('on');setTimeout(()=>{try{inp.focus();}catch(_){}},60);
+  return new Promise(r=>unlockWaiters.push(r));
+}
+function unlockDone(ok){
+  document.getElementById('lockfx').classList.remove('on');
+  const w=unlockWaiters||[];unlockWaiters=null;w.forEach(r=>r(ok));
+}
+document.getElementById('lockForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const inp=document.getElementById('lockInput'),msg=document.getElementById('lockMsg'),btn=document.getElementById('lockOk');
+  const k=(inp.value||'').trim();
+  if(!k){msg.style.color='var(--red)';msg.textContent='paste the app password';return;}
+  // a header can only carry plain ASCII; a stray smart quote from a phone paste would otherwise read as "unreachable"
+  if(/[^\x20-\x7e]/.test(k)){msg.style.color='var(--red)';msg.textContent='That has characters the app password never contains. Copy it again from umbrelOS.';return;}
+  btn.disabled=true;msg.style.color='var(--muted)';msg.textContent='checking…';
+  try{
+    const r=await fetch('/api/auth/check',{method:'POST',headers:{'X-Api-Key':k}});
+    if(r.ok){setKey(k);unlockDone(true);}
+    else{msg.style.color='var(--red)';msg.textContent=r.status===401?'That password did not work. Copy it again from umbrelOS.':'Could not check it (HTTP '+r.status+').';}
+  }catch(_){msg.style.color='var(--red)';msg.textContent='Could not reach the dashboard.';}
+  btn.disabled=false;
+});
+document.getElementById('lockCancel').addEventListener('click',()=>unlockDone(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&unlockWaiters)unlockDone(false);});
+document.getElementById('lockLink').addEventListener('click',e=>{e.preventDefault();if(getKey())setKey('');else unlock();});
+async function post(url,body){
+  const send=k=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':k},body:JSON.stringify(body||{})});
+  const k=getKey();
+  if(k){const r=await send(k);if(r.status!==401)return r;setKey('');}   // stale: forget it and ask
+  if(!(await unlock()))return LOCKED();
+  return send(getKey());
+}
+fetch('/api/auth').then(r=>r.json()).then(j=>{if(j&&j.source)authSource=j.source;}).catch(()=>{});
+lockShow();
 function loadSv2(){
   fetch('/api/sv2').then(r=>r.json()).then(d=>{
     const u=document.getElementById('sv2url'),p=document.getElementById('sv2pub'),
@@ -534,7 +655,7 @@ async function saveSv2(){
   const ai=document.getElementById('sv2AddrInput'),msg=document.getElementById('sv2Msg');
   const a=ai.value.trim();
   try{
-    const r=await fetch('/api/sv2',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:a,sharesPerMinute:parseFloat(document.getElementById('sv2SpmInput').value)||undefined,extranonce2Bytes:parseInt(document.getElementById('sv2XnInput').value,10)||undefined,workerTtlMin:parseInt(document.getElementById('sv2TtlInput').value,10)||undefined})});
+    const r=await post('/api/sv2',{address:a,sharesPerMinute:parseFloat(document.getElementById('sv2SpmInput').value)||undefined,extranonce2Bytes:parseInt(document.getElementById('sv2XnInput').value,10)||undefined,workerTtlMin:parseInt(document.getElementById('sv2TtlInput').value,10)||undefined});
     const j=await r.json();
     if(j.ok){msg.style.color='var(--mint)';msg.textContent=j.enabled?'SV2 enabled \u2014 endpoint live in ~10s':'SV2 disabled (restart the app to stop the pool)';loadSv2();}
     else{msg.style.color='var(--red)';msg.textContent=j.error||'invalid address';}
@@ -548,7 +669,7 @@ async function saveAddr(){
   if(!a){msg.style.color='var(--red)';msg.textContent='enter an address';return;}
   msg.style.color='var(--muted)';msg.textContent='saving…';
   try{
-    const r=await fetch('/api/address',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address:a})});
+    const r=await post('/api/address',{address:a});
     const j=await r.json();
     if(j.ok){msg.style.color='var(--mint)';msg.textContent='saved — pool restarting (~10s)…';}
     else{msg.style.color='var(--red)';msg.textContent=j.error||'invalid address';}
@@ -558,11 +679,11 @@ async function doReset(scope,btn){
   if(btn.dataset.arm!=='1'){btn.dataset.arm='1';const o=btn.textContent;btn.textContent='Sure?';btn.style.color='var(--red)';
     setTimeout(()=>{btn.dataset.arm='';btn.textContent=o;btn.style.color='';},2500);return;}
   btn.dataset.arm='';
-  try{await fetch('/api/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope})});
-    btn.textContent='Resetting…';setTimeout(tick,8000);}catch{}
+  try{const r=await post('/api/reset',{scope});
+    if(r.ok){btn.textContent='Resetting…';setTimeout(tick,8000);}}catch{}
 }
 document.getElementById('resetAll').addEventListener('click',e=>doReset('all',e.target));
-(function(){var t=document.getElementById('logSharesToggle');if(!t)return;fetch('/api/logshares').then(function(r){return r.json();}).then(function(d){t.checked=!!d.on;}).catch(function(){});t.addEventListener('change',function(){fetch('/api/logshares',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:t.checked})}).catch(function(){});});})();
+(function(){var t=document.getElementById('logSharesToggle');if(!t)return;fetch('/api/logshares').then(function(r){return r.json();}).then(function(d){t.checked=!!d.on;}).catch(function(){});t.addEventListener('change',function(){var want=t.checked;post('/api/logshares',{on:want}).then(function(r){if(!r.ok)t.checked=!want;}).catch(function(){t.checked=!want;});});})();
 var elecHs=0, elecDiff=0;
 function elecCalc(){
   var rt=document.getElementById('elRate'), wt=document.getElementById('elWatts');
@@ -575,8 +696,9 @@ function elecCalc(){
   var b=document.getElementById('elBlock');
   if(dc>0&&elecHs>0&&elecDiff>0){
     var days=elecDiff*Math.pow(2,32)/elecHs/86400;
-    b.innerHTML='Avg-luck energy cost to find one block: <b style="color:var(--mint)">'+m(dc*days)+'</b><br><span style="color:var(--dim)">~'+(days<730?days.toFixed(0)+' days':(days/365).toFixed(1)+' yr')+' at this hashrate \u00b7 solo variance is enormous</span>';
-  } else if(dc>0){ b.innerHTML='<span style="color:var(--dim)">block estimate appears once the pool reports hashrate</span>'; }
+    b.textContent='';b.append('Avg-luck energy cost to find one block: ',h('b',{style:'color:var(--mint)'},m(dc*days)),h('br'),
+      h('span',{style:'color:var(--dim)'},'~'+(days<730?days.toFixed(0)+' days':(days/365).toFixed(1)+' yr')+' at this hashrate \u00b7 solo variance is enormous'));
+  } else if(dc>0){ b.textContent='';b.appendChild(h('span',{style:'color:var(--dim)'},'block estimate appears once the pool reports hashrate')); }
   else { b.textContent='enter your rate and rig watts above'; }
 }
 (function(){
@@ -586,7 +708,7 @@ function elecCalc(){
   bd.style.display='none'; cv.style.transform='rotate(-90deg)';
   hd.addEventListener('click',function(){var open=bd.style.display!=='none';bd.style.display=open?'none':'block';cv.style.transform=open?'rotate(-90deg)':'none';});
   fetch('/api/electricity').then(function(r){return r.json();}).then(function(d){if(d.rate!=null)rt.value=d.rate;if(d.watts!=null)wt.value=d.watts;elecCalc();}).catch(function(){});
-  function save(){fetch('/api/electricity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rate:parseFloat(rt.value)||0,watts:parseFloat(wt.value)||0})}).catch(function(){});}
+  function save(){post('/api/electricity',{rate:parseFloat(rt.value)||0,watts:parseFloat(wt.value)||0}).catch(function(){});}
   [rt,wt].forEach(function(el){el.addEventListener('input',elecCalc);el.addEventListener('change',save);});
 })();
 let diffLoaded=false;
@@ -601,17 +723,17 @@ document.getElementById('diffSave').addEventListener('click',async e=>{
   const btn=e.target,body={min:+document.getElementById('diffMin').value||1,
     start:+document.getElementById('diffStart').value||42,max:+document.getElementById('diffMax').value||0};
   btn.textContent='Saving…';
-  try{await fetch('/api/diff',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    btn.textContent='Saved ✓';}catch(_){btn.textContent='Failed';}
+  try{const r=await post('/api/diff',body);
+    btn.textContent=r.ok?'Saved ✓':(r.status===401?'Locked':'Failed');}catch(_){btn.textContent='Failed';}
   setTimeout(()=>btn.textContent='Save',1800);
 });
 document.getElementById('workersTable').addEventListener('click',async e=>{
-  const h=e.target.closest('.whide');
-  if(h){
-    if(h.dataset.arm!=='1'){h.dataset.arm='1';h.textContent='?';h.style.color='var(--red)';
-      setTimeout(()=>{h.dataset.arm='';h.textContent='✕';h.style.color='';},2500);return;}
-    h.dataset.arm='';
-    try{await fetch('/api/worker/hide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:h.dataset.h})});setTimeout(tick,600);}catch(_){}
+  const hb=e.target.closest('.whide');
+  if(hb){
+    if(hb.dataset.arm!=='1'){hb.dataset.arm='1';hb.textContent='?';hb.style.color='var(--red)';
+      setTimeout(()=>{hb.dataset.arm='';hb.textContent='✕';hb.style.color='';},2500);return;}
+    hb.dataset.arm='';
+    try{const r=await post('/api/worker/hide',{name:hb.dataset.h});if(r.ok)setTimeout(tick,600);}catch(_){}
     return;
   }
   const b=e.target.closest('.wreset');if(b)doReset(b.dataset.w,b);

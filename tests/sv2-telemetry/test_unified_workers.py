@@ -699,8 +699,10 @@ def test_external_blocks_paid_not_found():
     check("effort heal skips external", "if (!b.external && b.effortSrc !== 'pool'" in SRC)
     check("client: external never celebrates",
           "if(b.external){celebSeen.add(celebKey(b));continue;}" in HTML)
+    # 1.4.74 (GHSA-m3p8-h8vg-ffp2): block rows are built with DOM calls, not
+    # innerHTML -- the solver's worker name comes from the miner
     check("client: external labeled muted in the table",
-          "b.external?'<span style=\"opacity:.55\">external</span>'" in HTML)
+          "b.external?h('span',{style:'opacity:.55'},'external')" in HTML)
 
 
 def test_block_best_is_chain_authoritative():
