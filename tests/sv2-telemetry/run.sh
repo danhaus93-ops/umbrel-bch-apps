@@ -36,6 +36,7 @@ node test_node_write_auth.js
 
 python3 test_frame_bounds.py
 python3 test_bridge_submit.py
+python3 test_rpc_login_fallback.py
 python3 test_pool_signature.py
 python3 test_extranonce2.py
 python3 test_addr_to_script.py

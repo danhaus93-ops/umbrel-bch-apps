@@ -8,8 +8,13 @@
 #   bash sv2-preflight.sh
 APP=sslabs-solostrike-cash
 NODE=sslabs-bitcoin-cash-node
-RPCUSER="${RPCUSER:-bchn}"
-RPCPASS="${RPCPASS:-bchn_local_rpc_pw_2f9c}"
+# The node's RPC login is per device since 29.1.38 (derived from the Umbrel
+# seed). Read it off the running bitcoind's own command line, so this works on
+# any node release without a password living in this script.
+nodearg(){ sudo docker inspect ${NODE}_bitcoind_1 --format '{{range .Args}}{{println .}}{{end}}' 2>/dev/null \
+  | sed -n "s/^-$1=//p" | head -n1; }
+RPCUSER="${RPCUSER:-$(nodearg rpcuser)}"
+RPCPASS="${RPCPASS:-$(nodearg rpcpassword)}"
 PASS=0; FAIL=0; WARN=0
 ok(){   echo "  PASS  $1"; PASS=$((PASS+1)); }
 bad(){  echo "  FAIL  $1"; FAIL=$((FAIL+1)); }
