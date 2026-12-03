@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.4.73"
+version: "1.4.74"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -43,6 +43,8 @@ dependencies:
 repo: https://github.com/danhaus93-ops/umbrel-bch-apps
 support: https://github.com/danhaus93-ops/umbrel-bch-apps/issues
 port: 3000
+defaultUsername: ""
+deterministicPassword: true
 gallery: []
 widgets:
   - id: "stats"
@@ -76,10 +78,12 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  A found block now resets the round for the whole fleet regardless of which
-  protocol solved it - previously a Stratum V2 block left the V1 side's
-  round climbing. Rented hashrate that cycles many connections for one
-  worker name (such as Braiins) now shows a steady rate computed across all
-  of that worker's connections instead of swinging as connections rotate.
+  Security fix - please update. Other apps on your Umbrel could change your
+  payout address without asking, and a miner could send a worker name that ran
+  code in your dashboard. Changing any setting now needs the app password.
+  umbrelOS shows it when you open LoneStrike Cash, and you can see it again by
+  right-clicking the app icon. Enter it once on each device and the dashboard
+  remembers it. Worker names and other text sent by miners now always show as
+  plain text. Thanks to nmfretz for the report.
 submitter: LoneStrike Labs
 submission: https://github.com/danhaus93-ops/umbrel-bch-apps
