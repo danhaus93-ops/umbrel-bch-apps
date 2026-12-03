@@ -26,6 +26,13 @@ if [ ! -d ../../sslabs-solostrike-cash/dashboard/node_modules/express ]; then
     && npm install --no-save --no-audit --no-fund --silent)
 fi
 node test_write_auth.js
+# Same two guarantees for the Bitcoin Cash Node dashboard: coinbase miner tags
+# and peer text render as text, and every node setting needs the app password.
+node test_node_safe_rendering.js
+if [ ! -d ../../dashboard/node_modules/express ]; then
+  (cd ../../dashboard && npm install --no-save --no-audit --no-fund --silent)
+fi
+node test_node_write_auth.js
 
 python3 test_frame_bounds.py
 python3 test_bridge_submit.py

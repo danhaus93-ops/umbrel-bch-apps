@@ -23,6 +23,17 @@
     --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   }
   *{box-sizing:border-box}
+  .lockfx{position:fixed;inset:0;z-index:500;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(5,12,9,.86);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+  .lockfx.on{display:flex}
+  .lockbox{width:100%;max-width:430px;border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:20px 18px 16px}
+  .lockbox h2{font-family:var(--disp);font-size:17px;font-weight:600;margin:0 0 8px}
+  .lockbox p{font-size:13px;line-height:1.6;color:var(--muted);margin:0 0 12px}
+  .lockbox input{width:100%;background:var(--ink);border:1px solid var(--line);border-radius:8px;color:var(--text);font-family:var(--mono);font-size:14px;padding:10px 12px;outline:none}
+  .lockmsg{font-family:var(--mono);font-size:12px;color:#ff9d9d;min-height:16px;margin-top:7px}
+  .lockbtns{display:flex;justify-content:flex-end;gap:9px;margin-top:6px}
+  .lockbtn{border:1px solid var(--line);background:rgba(10,193,142,.1);color:var(--green);font-family:var(--mono);font-size:12px;padding:8px 15px;border-radius:8px;cursor:pointer}
+  .lockbtn:disabled{opacity:.5}
+  #lockLink{color:var(--muted);text-decoration:underline}
   html,body{margin:0}
   body{
     background:
@@ -620,7 +631,19 @@
   <footer>
     <span id="fulStatus"><span class="dot no"></span>Electrum server</span>
     <span>Refreshes every 5s · <a href="https://bitcoincashnode.org" target="_blank" rel="noopener">BCHN</a> + <a href="https://github.com/cculianu/Fulcrum" target="_blank" rel="noopener">Fulcrum</a> · <span id="dashVer">—</span></span>
+    <span><a href="#" id="lockLink">settings locked &middot; unlock</a></span>
   </footer>
+</div>
+
+<!-- Settings unlock: every change needs the app password; the browser asks once per device. -->
+<div class="lockfx" id="lockfx" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+  <form class="lockbox" id="lockForm">
+    <h2 id="lockTitle">Enter the app password</h2>
+    <p id="lockHint">Changing node settings needs the Bitcoin Cash Node app password. umbrelOS shows it when you open the app. To see it again, right-click (or long-press) the Bitcoin Cash Node icon on your Umbrel home screen. You only need to enter it once on each device.</p>
+    <input id="lockInput" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="app password"/>
+    <div class="lockmsg" id="lockMsg"></div>
+    <div class="lockbtns"><button type="button" class="lockbtn" id="lockCancel">Cancel</button><button type="submit" class="lockbtn" id="lockOk">Unlock</button></div>
+  </form>
 </div>
 
 <script>
@@ -653,6 +676,83 @@ const _gone = { textContent:'', innerHTML:'', className:'', style:{}, hidden:fal
 const _GONE_IDS = new Set(['headline','blurb','blab']);
 const $ = (id) => document.getElementById(id) || (_GONE_IDS.has(id) ? _gone : null);
 
+/* Values from the node and the network (coinbase miner tags, onion addresses,
+   counts) never go through innerHTML: a block's coinbase text is chosen by
+   whoever mined it. h() builds elements directly -- strings become text nodes,
+   attributes go through setAttribute -- and setKids() replaces an element's
+   contents the same way. */
+function h(tag,attrs,...kids){
+  const el=document.createElement(tag);
+  if(attrs)for(const k in attrs){const v=attrs[k];if(v==null||v===false)continue;
+    if(k==='class')el.className=String(v);else el.setAttribute(k,String(v));}
+  for(const c of kids.flat(Infinity)){if(c==null||c===false||c==='')continue;
+    el.appendChild(c instanceof Node?c:document.createTextNode(String(c)));}
+  return el;
+}
+function setKids(el,...kids){
+  if(!el||!el.appendChild)return;
+  el.textContent='';
+  for(const c of kids.flat(Infinity)){if(c==null||c===false||c==='')continue;
+    el.appendChild(c instanceof Node?c:document.createTextNode(String(c)));}
+}
+
+/* ---- settings auth ----------------------------------------------------------
+   Every change goes through post(), which sends the app password this device
+   was unlocked with. No password yet, or a stale one (401): the prompt opens,
+   checks the candidate with the server, and the request is retried once. */
+const KEY_LS='bchn_app_password_v1';
+let authSource='umbrel';
+function getKey(){try{return localStorage.getItem(KEY_LS)||'';}catch(_){return '';}}
+function setKey(k){try{if(k)localStorage.setItem(KEY_LS,k);else localStorage.removeItem(KEY_LS);}catch(_){}
+  if(!k){ // locking also forgets the RPC password this page fetched
+    const p=document.getElementById('rpcPass'),t=document.getElementById('passToggle');
+    if(p){p.dataset.real='';p.dataset.shown='';p.textContent='\u2022'.repeat(8);} if(t)t.textContent='Show';
+  }
+  lockShow();}
+function lockShow(){const a=document.getElementById('lockLink');
+  if(a)a.textContent=getKey()?'settings unlocked on this device · lock':'settings locked · unlock';}
+const LOCKED=()=>new Response(JSON.stringify({ok:false,error:'locked — enter the app password to change node settings'}),{status:401,headers:{'Content-Type':'application/json'}});
+let unlockWaiters=null;
+function unlock(){
+  if(unlockWaiters)return new Promise(r=>unlockWaiters.push(r));
+  unlockWaiters=[];
+  const fx=document.getElementById('lockfx'),inp=document.getElementById('lockInput'),msg=document.getElementById('lockMsg');
+  msg.textContent='';inp.value='';
+  if(authSource==='file')document.getElementById('lockHint').textContent='This install did not get a password from umbrelOS, so the dashboard generated one: it is in the node data folder as dashboard_app_password. You only need to enter it once on each device.';
+  fx.classList.add('on');setTimeout(()=>{try{inp.focus();}catch(_){}},60);
+  return new Promise(r=>unlockWaiters.push(r));
+}
+function unlockDone(ok){
+  document.getElementById('lockfx').classList.remove('on');
+  const w=unlockWaiters||[];unlockWaiters=null;w.forEach(r=>r(ok));
+}
+document.getElementById('lockForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const inp=document.getElementById('lockInput'),msg=document.getElementById('lockMsg'),btn=document.getElementById('lockOk');
+  const k=(inp.value||'').trim();
+  if(!k){msg.textContent='paste the app password';return;}
+  if(/[^\x20-\x7e]/.test(k)){msg.textContent='That has characters the app password never contains. Copy it again from umbrelOS.';return;}
+  btn.disabled=true;msg.textContent='checking…';
+  try{
+    const r=await fetch('/api/auth/check',{method:'POST',headers:{'X-Api-Key':k}});
+    if(r.ok){setKey(k);unlockDone(true);}
+    else msg.textContent=r.status===401?'That password did not work. Copy it again from umbrelOS.':'Could not check it (HTTP '+r.status+').';
+  }catch(_){msg.textContent='Could not reach the dashboard.';}
+  btn.disabled=false;
+});
+document.getElementById('lockCancel').addEventListener('click',()=>unlockDone(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&unlockWaiters)unlockDone(false);});
+document.getElementById('lockLink').addEventListener('click',e=>{e.preventDefault();if(getKey())setKey('');else unlock();});
+async function post(url,body,opts){
+  const send=k=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':k},body:JSON.stringify(body||{})});
+  const k=getKey();
+  if(k){const r=await send(k);if(r.status!==401)return r;setKey('');}
+  if((opts&&opts.quiet)||!(await unlock()))return LOCKED();
+  return send(getKey());
+}
+fetch('/api/auth').then(r=>r.json()).then(j=>{if(j&&j.source)authSource=j.source;}).catch(()=>{});
+lockShow();
+
 // ---- peer rows -------------------------------------------------------------
 // Onion first, lowest ping at the top. BCH knows ~23 .onion addresses out of
 // 33,048, so the scarce ones go where they can be seen rather than under a
@@ -683,8 +783,7 @@ function peerHush(){
 async function disconnectPeer(addr, btn){
   btn.disabled=true; btn.textContent='dropping';
   try{
-    const r=await fetch('/api/peers/disconnect',{method:'POST',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({addr})});
+    const r=await post('/api/peers/disconnect',{addr});
     let j={}; try{ j=await r.json(); }catch(_){ }
     if(!r.ok){
       btn.disabled=false; btn.textContent='Disconnect'; btn.dataset.busy='';
@@ -712,7 +811,7 @@ function renderBlocked(list){
   for(const host of list){
     const row=document.createElement('div');
     row.style.cssText='display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);align-items:center';
-    row.innerHTML='<span class="pa" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)"></span>';
+    row.appendChild(h('span',{class:'pa',style:'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)'}));
     row.querySelector('.pa').textContent=host;   // peer-controlled bytes: textContent only
     const b=document.createElement('button');
     b.className='dc'; b.textContent='Allow';
@@ -720,8 +819,7 @@ function renderBlocked(list){
     b.addEventListener('click',async()=>{
       b.disabled=true; b.textContent='allowing';
       try{
-        const r=await fetch('/api/peers/allow',{method:'POST',
-          headers:{'Content-Type':'application/json'},body:JSON.stringify({addr:host})});
+        const r=await post('/api/peers/allow',{addr:host});
         if(!r.ok){ b.disabled=false; b.textContent='Allow';
           const j=await r.json().catch(()=>({}));
           peerSay('could not allow '+host+' \u2014 '+(j.error||('HTTP '+r.status))); return; }
@@ -754,11 +852,10 @@ function renderPeerRows(list){
     if(!row){
       row=document.createElement('div');
       row.style.cssText='display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);align-items:center';
-      row.innerHTML=
-        '<span class="dir" style="min-width:28px"></span>'+
-        '<span class="pa" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>'+
-        '<span class="pg" style="color:var(--muted)"></span>'+
-        '<span class="ag" style="color:var(--muted);min-width:46px;text-align:right"></span>';
+      row.append(h('span',{class:'dir',style:'min-width:28px'}),
+        h('span',{class:'pa',style:'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'}),
+        h('span',{class:'pg',style:'color:var(--muted)'}),
+        h('span',{class:'ag',style:'color:var(--muted);min-width:46px;text-align:right'}));
       const btn=document.createElement('button');
       btn.className='dc'; btn.textContent='Disconnect';
       btn.dataset.addr=p.addr;
@@ -862,7 +959,7 @@ function applyMode(mode, chain, fulOk){
   // 8th telemetry slot adapts
   if(pruned){
     $('cSlotK').textContent = 'Pruned from';
-    $('cSlot').innerHTML = chain.pruneheight != null ? ('#'+fmtInt(chain.pruneheight)) : '<small>pruning</small>';
+    setKids($('cSlot'), chain.pruneheight != null ? '#'+fmtInt(chain.pruneheight) : h('small',null,'pruning'));
   }else{
     $('cSlotK').textContent = 'Electrum index';
   }
@@ -904,7 +1001,7 @@ async function tick(){
     const hb=(d.zmq||[]).find(z=>/hashblock/i.test(z.type||''));
     if(hb){
       const port=(hb.address||'').split(':').pop();
-      zmqEl.innerHTML='<span class="dot ok"></span>ZMQ hashblock live on :'+port+' — LoneStrike Cash can subscribe.';
+      setKids(zmqEl, h('span',{class:'dot ok'}), 'ZMQ hashblock live on :'+port+' \u2014 LoneStrike Cash can subscribe.');
       zmqEl.style.display='';
     }else{ zmqEl.style.display='none'; }
   }
@@ -941,31 +1038,29 @@ async function tick(){
   }
   if(d.recent_blocks){
     renderBlocks(d.recent_blocks);
-    document.getElementById('blocksTable').innerHTML=d.recent_blocks.map(b=>
-      '<div style="display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);align-items:center">'+
-      '<span style="color:var(--green);min-width:64px">'+b.height.toLocaleString()+'</span>'+
-      '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)">'+b.tag+'</span>'+
-      '<span style="color:var(--muted)">'+b.txs+' tx</span>'+
-      '<span style="color:var(--muted);min-width:46px;text-align:right">'+fmtAge(Math.floor(Date.now()/1000)-b.time)+'</span></div>'
-    ).join('');
+    // b.tag is the coinbase text of whoever mined the block -- anyone on the BCH
+    // network can put markup there. Text only.
+    setKids(document.getElementById('blocksTable'), d.recent_blocks.map(b=>
+      h('div',{style:'display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);align-items:center'},
+        h('span',{style:'color:var(--green);min-width:64px'},Number(b.height).toLocaleString()),
+        h('span',{style:'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)'},String(b.tag==null?'':b.tag)),
+        h('span',{style:'color:var(--muted)'},Number(b.txs)+' tx'),
+        h('span',{style:'color:var(--muted);min-width:46px;text-align:right'},fmtAge(Math.floor(Date.now()/1000)-b.time)))));
   }
   var sb=document.getElementById('staleBanner');
   if(sb){
     if(d.node&&d.node.tipStale){
       sb.style.display='block';
-      sb.innerHTML='<strong>Node is not receiving new blocks.</strong><br>'+
-        'The chain tip has not moved for '+(d.node.tipStaleMinutes||0)+' minutes. '+
-        (d.node.tipStaleReason||'')+
-        '<br><span style="opacity:.85">Any mining against this node is being '+
-        'wasted \u2014 blocks found now would be built on a stale parent.</span>';
+      setKids(sb, h('strong',null,'Node is not receiving new blocks.'), h('br'),
+        'The chain tip has not moved for '+Number(d.node.tipStaleMinutes||0)+' minutes. '+String(d.node.tipStaleReason||''),
+        h('br'), h('span',{style:'opacity:.85'},'Any mining against this node is being wasted \u2014 blocks found now would be built on a stale parent.'));
     } else { sb.style.display='none'; }
   }
   if(d.node&&d.node.torMode&&!window.__torTouched){
     const r=document.querySelector('input[name="torMode"][value="'+d.node.torMode+'"]');
     if(r)r.checked=true;
   }
-  const pp=$('rpcPass'); pp.dataset.real=d.connect.rpc_pass||'';
-  if(pp.dataset.shown==='1')pp.textContent=pp.dataset.real;
+  // the RPC password is no longer in /api/status; Show/Copy fetch it behind the app password
 
   const pruned = d.mode === 'pruned';
   let fulOk = false;
@@ -973,8 +1068,8 @@ async function tick(){
     $('elSsl').textContent = d.connect.electrum_ssl;
     $('elTcp').textContent = d.connect.electrum_tcp;
     fulOk = d.fulcrum.reachable_ssl || d.fulcrum.reachable_tcp;
-    $('fulStatus').innerHTML = '<span class="dot '+((pruned)?'no':(fulOk?'ok':'no'))+'"></span>Electrum server '+
-      (pruned ? 'disabled (pruned)' : (fulOk ? 'listening' : (d.fulcrum.stats ? 'indexing' : 'starting')));
+    setKids($('fulStatus'), h('span',{class:'dot '+((pruned)?'no':(fulOk?'ok':'no'))}), 'Electrum server '+
+      (pruned ? 'disabled (pruned)' : (fulOk ? 'listening' : (d.fulcrum.stats ? 'indexing' : 'starting'))));
   }
 
   if(!d.ready){
@@ -997,8 +1092,8 @@ async function tick(){
 
   // Electrum index card (full mode only; skipped when Fulcrum is a separate app)
   if(!pruned && !fulcrumOff){
-    $('cSlot').innerHTML = d.fulcrum.height != null ? fmtInt(d.fulcrum.height)
-      : (fulOk ? 'ready' : '<small>syncing</small>');
+    setKids($('cSlot'), d.fulcrum.height != null ? fmtInt(d.fulcrum.height)
+      : (fulOk ? 'ready' : h('small',null,'syncing')));
   }
 
   const synced = !c.initialblockdownload;
@@ -1025,13 +1120,13 @@ async function tick(){
 
   $('cBlocks').textContent = fmtInt(c.blocks);
   $('cHeaders').textContent = fmtInt(c.headers);
-  $('cConn').innerHTML = fmtInt(d.network.connections) +
-    ' <small>'+fmtInt(d.network.connections_in)+' in / '+fmtInt(d.network.connections_out)+' out</small>';
-  $('cMempool').innerHTML = fmtInt(d.mempool.size) + ' <small>txs</small>';
-  $('cMemMB').innerHTML = (d.mempool.usage!=null) ? fmtBytes(d.mempool.usage)
+  setKids($('cConn'), fmtInt(d.network.connections)+' ',
+    h('small',null,fmtInt(d.network.connections_in)+' in / '+fmtInt(d.network.connections_out)+' out'));
+  setKids($('cMempool'), fmtInt(d.mempool.size)+' ', h('small',null,'txs'));
+  $('cMemMB').textContent = (d.mempool.usage!=null) ? fmtBytes(d.mempool.usage)
     : (d.mempool.bytes!=null ? fmtBytes(d.mempool.bytes) : '—');
   $('cTx').textContent = (d.txstats&&d.txstats.count!=null) ? fmtInt(d.txstats.count) : '—';
-  $('cTxRate').innerHTML = (d.txstats&&d.txstats.rate!=null) ? fmtRate(d.txstats.rate) : '—';
+  $('cTxRate').textContent = (d.txstats&&d.txstats.rate!=null) ? fmtRate(d.txstats.rate) : '—';
   $('cRecv').textContent = d.nettotals ? fmtBytes(d.nettotals.totalbytesrecv) : '—';
   $('cSent').textContent = d.nettotals ? fmtBytes(d.nettotals.totalbytessent) : '—';
   $('cDiff').textContent = fmtDiff(c.difficulty);
@@ -1072,29 +1167,33 @@ setInterval(tick, 5000);
       var r=await fetch('/api/onion'); var j=await r.json();
       if(!j||!j.peers)return;
       pin.checked=!!j.pin;
-      list.innerHTML=j.peers.map(function(o){
-        return '<div style="display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)">'+
-          '<span style="width:8px;height:8px;border-radius:50%;background:'+(o.connected?'#34D399':'var(--line2)')+'"></span>'+
-          '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)">'+o.address.slice(0,16)+'\u2026onion</span>'+
-          '<span style="color:var(--dim)">'+ago(o.seenAgo)+'</span>'+
-          (o.connected?'<span style="color:#34D399;width:64px;text-align:right">connected</span>'
-            :'<button data-a="'+o.address+'" data-p="'+o.port+'" class="onionGo" style="width:64px;background:none;border:1px solid var(--line2);border-radius:6px;color:var(--muted);font-family:var(--fm);font-size:10px;padding:3px 0;cursor:pointer">connect</button>')+
-          '</div>';
-      }).join('')||'<div style="color:var(--dim)">no onion addresses known yet</div>';
-      Array.prototype.forEach.call(list.querySelectorAll('.onionGo'),function(b){
-        b.onclick=async function(){
-          b.textContent='\u2026';
-          await fetch('/api/onion',{method:'POST',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({connect:b.dataset.a,port:Number(b.dataset.p)})}).catch(function(){});
-          setTimeout(draw,4000);
-        };
+      var rows=j.peers.map(function(o){
+        var right;
+        if(o.connected){
+          right=h('span',{style:'color:#34D399;width:64px;text-align:right'},'connected');
+        }else{
+          right=h('button',{class:'onionGo',style:'width:64px;background:none;border:1px solid var(--line2);border-radius:6px;color:var(--muted);font-family:var(--fm);font-size:10px;padding:3px 0;cursor:pointer'},'connect');
+          var addr=String(o.address||''), port=Number(o.port)||8333;
+          right.onclick=async function(){
+            right.textContent='…';
+            await post('/api/onion',{connect:addr,port:port}).catch(function(){});
+            setTimeout(draw,4000);
+          };
+        }
+        return h('div',{style:'display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)'},
+          h('span',{style:'width:8px;height:8px;border-radius:50%;background:'+(o.connected?'#34D399':'var(--line2)')}),
+          h('span',{style:'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)'},String(o.address||'').slice(0,16)+'…onion'),
+          h('span',{style:'color:var(--dim)'},ago(o.seenAgo)),
+          right);
       });
+      setKids(list, rows.length?rows:h('div',{style:'color:var(--dim)'},'no onion addresses known yet'));
     }catch(e){}
   }
   pin.onchange=async function(){
     window.__onionTouched=true;
-    await fetch('/api/onion',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({pin:pin.checked})}).catch(function(){});
+    var want=pin.checked;
+    var r=await post('/api/onion',{pin:want}).catch(function(){return null;});
+    if(!r||!r.ok)pin.checked=!want;   // refused or cancelled: show the real state
     setTimeout(draw,2000);
   };
   box.addEventListener('toggle',draw);
@@ -1104,15 +1203,41 @@ setInterval(tick, 5000);
 <script>
 (function(){
   var t=document.getElementById('passToggle'),p=document.getElementById('rpcPass');
-  if(t&&p){t.addEventListener('click',function(){
-    if(p.dataset.shown==='1'){p.dataset.shown='';p.innerHTML='&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;';t.textContent='Show';}
-    else{p.dataset.shown='1';p.textContent=p.dataset.real;t.textContent='Hide';}
+  // The node's RPC password used to ride along in the open /api/status. It now
+  // comes from POST /api/connect/rpc, which needs the app password.
+  async function real(){
+    if(p.dataset.real)return p.dataset.real;
+    var r=await post('/api/connect/rpc',{});
+    if(!r.ok)return '';
+    var j=await r.json().catch(function(){return {};});
+    p.dataset.real=j.pass||'';
+    return p.dataset.real;
+  }
+  // Already unlocked on this device: fetch it now, quietly, so Copy can write
+  // the clipboard inside the tap itself (iOS refuses a write after an await).
+  if(p&&getKey())post('/api/connect/rpc',{},{quiet:true}).then(function(r){return r.ok?r.json():null;})
+    .then(function(j){if(j&&j.pass)p.dataset.real=j.pass;}).catch(function(){});
+  if(t&&p){t.addEventListener('click',async function(){
+    if(p.dataset.shown==='1'){p.dataset.shown='';p.textContent='•'.repeat(8);t.textContent='Show';return;}
+    var v=await real(); if(!v)return;
+    p.dataset.shown='1';p.textContent=v;t.textContent='Hide';
   });}
   document.addEventListener('click',function(e){
     var b=e.target.closest('[data-copy="rpcPass"]');
-    if(b&&p&&p.dataset.real){copyText(p.dataset.real).catch(function(){});
+    if(!b||!p)return;
+    e.stopImmediatePropagation();
+    if(p.dataset.real){
+      copyText(p.dataset.real).catch(function(){});
       var o=b.textContent;b.textContent='Copied';setTimeout(function(){b.textContent=o;},1200);
-      e.stopImmediatePropagation();}
+      return;
+    }
+    // First fetch (may ask for the app password). That tap is spent as far as
+    // the clipboard is concerned, so show the password and ask for one more.
+    real().then(function(v){
+      if(!v)return;
+      p.dataset.shown='1';p.textContent=v;if(t)t.textContent='Hide';
+      var o=b.textContent;b.textContent='Tap to copy';setTimeout(function(){b.textContent=o;},3000);
+    });
   },true);
 })();
 </script>
@@ -1130,7 +1255,7 @@ setInterval(tick, 5000);
       setTimeout(function(){b.dataset.arm='';b.textContent='Apply';},3000);return;}
     b.dataset.arm='';b.textContent='Applying\u2026';
     try{
-      var r=await fetch('/api/tor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:sel.value})});
+      var r=await post('/api/tor',{mode:sel.value});
       if(!r.ok){var j=null;try{j=await r.json();}catch(_){ }
         var tn=document.getElementById('torNote');
         if(tn){tn.style.color='#ff9d9d';

@@ -288,6 +288,25 @@ function createGlobeWebGL(canvas) {
 //              from a real result on a globe.
 // ============================================================================
 const D2R = Math.PI / 180;
+
+// DOM building for this file. Strings always become text, never markup: block
+// tags come from coinbase text and peer fields from the network. Self-contained
+// on purpose -- index.html has its own h(), but this file is also loaded alone.
+function gNode(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const k in attrs) {
+    if (attrs[k] == null) continue;
+    if (k === 'class') e.className = String(attrs[k]); else e.setAttribute(k, String(attrs[k]));
+  }
+  return gFill(e, kids);
+}
+function gFill(e, kids) {
+  const list = kids.flat(Infinity).filter((c) => c != null && c !== false && c !== '');
+  if (list.length <= 1 && typeof list[0] !== 'object') { e.textContent = list.length ? String(list[0]) : ''; return e; }
+  e.textContent = '';
+  for (const c of list) e.appendChild(typeof c === 'object' ? c : document.createTextNode(String(c)));
+  return e;
+}
 let live = [];
 let torCount = 0, unplaced = 0, clearCount = 0, total = 0;
 let maxAge = 1;
@@ -585,13 +604,13 @@ function renderPeers() {
   for (const o of on) {
     const row = document.createElement('div');
     row.className = 'prow' + (o.p.inbound ? ' in' : '') + (o.p.tor ? ' tor' : '');
-    row.innerHTML =
-      '<span class="io">' + (o.p.inbound ? 'IN' : 'OUT') + '</span>' +
-      '<span class="a"></span>' +
-      '<span class="ms">' + (o.p.ping != null ? o.p.ping + 'ms' : '') + '</span>' +
-      '<span class="ag">' + (o.p.age != null ? fmtAge(o.p.age) : '') + '</span>';
-    // Peer-controlled string -> textContent, never innerHTML.
-    row.querySelector('.a').textContent = (o.p.tor ? '[tor] ' : '') + o.p.addr;
+    // Peer-controlled strings -> text nodes, never markup.
+    gFill(row, [
+      gNode('span', { class: 'io' }, o.p.inbound ? 'IN' : 'OUT'),
+      gNode('span', { class: 'a' }, (o.p.tor ? '[tor] ' : '') + o.p.addr),
+      gNode('span', { class: 'ms' }, o.p.ping != null ? Number(o.p.ping) + 'ms' : ''),
+      gNode('span', { class: 'ag' }, o.p.age != null ? fmtAge(o.p.age) : ''),
+    ]);
     const btn = document.createElement('button');
     btn.className = 'dc'; btn.textContent = 'Disconnect';
     btn.setAttribute('aria-label', 'Disconnect peer ' + o.p.addr);
@@ -608,12 +627,15 @@ function paint() {
     seg(segClear, clearCount, 0);
     seg(segTor, torCount, clearCount);
   });
-  legendEl.innerHTML =
-    '<div class="row"><span class="sw" style="background:#0AC18E"></span><span class="nm">Clearnet</span><span class="ct">' + clearCount + '</span></div>' +
-    '<div class="row"><span class="sw" style="background:#C9A227"></span><span class="nm">Tor</span><span class="ct">' + torCount + '</span></div>';
-  truthEl.innerHTML = torCount === 0
-    ? '<b>No peers via Tor.</b> BCH\u2019s onion network is small — about 0.07% of known addresses are .onion — so zero is normal, not a fault.'
-    : torCount + ' Tor peer' + (torCount > 1 ? 's' : '') + ' orbit the node marker: onion addresses have no location, by design.' +
+  gFill(legendEl, [
+    gNode('div', { class: 'row' }, gNode('span', { class: 'sw', style: 'background:#0AC18E' }),
+      gNode('span', { class: 'nm' }, 'Clearnet'), gNode('span', { class: 'ct' }, String(clearCount))),
+    gNode('div', { class: 'row' }, gNode('span', { class: 'sw', style: 'background:#C9A227' }),
+      gNode('span', { class: 'nm' }, 'Tor'), gNode('span', { class: 'ct' }, String(torCount))),
+  ]);
+  if (torCount === 0) gFill(truthEl, [gNode('b', null, 'No peers via Tor.'),
+    ' BCH\u2019s onion network is small — about 0.07% of known addresses are .onion — so zero is normal, not a fault.']);
+  else truthEl.textContent = torCount + ' Tor peer' + (torCount > 1 ? 's' : '') + ' orbit the node marker: onion addresses have no location, by design.' +
       (unplaced ? ' ' + unplaced + ' peer isn\u2019t in the country table and is left unplaced.' : '');
 }
 
@@ -626,7 +648,7 @@ function setSync(progress, ibd) {
   if (syncGone) return;
   const pct = Math.min(100, progress * 100);
   document.getElementById('syncArc').style.strokeDashoffset = RING_C * (1 - pct / 100);
-  document.getElementById('syncPct').innerHTML = pct.toFixed(pct >= 99.95 ? 0 : 1) + '<small>%</small>';
+  gFill(document.getElementById('syncPct'), [pct.toFixed(pct >= 99.95 ? 0 : 1), gNode('small', null, '%')]);
   if (!ibd && progress >= 0.9999) {
     syncGone = true;
     const w = document.getElementById('syncwrap');
@@ -673,14 +695,15 @@ function renderBlocks(list) {
     el.className = 'blk' + (ours ? ' ours' : '');
     const mins = Math.max(0, Math.round((Date.now() / 1000 - b.time) / 60));
     const mb = (b.size / 1e6).toFixed(1);
-    el.innerHTML =
-      '<div class="face"></div>' +
-      '<div class="pool' + (b.tag && b.tag !== 'Unknown' ? '' : ' none') + '"></div>' +
-      '<div class="lab"><div class="h">' + b.height.toLocaleString() + '</div>' +
-      '<div class="s">' + mb + ' MB \u00b7 ' + (mins < 60 ? mins + 'm' : (mins / 60).toFixed(1) + 'h') + ' ago</div></div>';
-    // tag comes from the coinbase — peer-controlled bytes. textContent only.
-    el.querySelector('.pool').textContent = (b.tag && b.tag !== 'Unknown') ? b.tag : 'Unknown';
-    el.querySelector('.face').appendChild(faceCanvas(b, ours));
+    // tag comes from the coinbase — whoever mined the block chose it. Text only.
+    const named = !!(b.tag && b.tag !== 'Unknown');
+    gFill(el, [
+      gNode('div', { class: 'face' }, faceCanvas(b, ours)),
+      gNode('div', { class: 'pool' + (named ? '' : ' none') }, named ? String(b.tag) : 'Unknown'),
+      gNode('div', { class: 'lab' },
+        gNode('div', { class: 'h' }, Number(b.height).toLocaleString()),
+        gNode('div', { class: 's' }, mb + ' MB \u00b7 ' + (mins < 60 ? mins + 'm' : (mins / 60).toFixed(1) + 'h') + ' ago')),
+    ]);
     rail.appendChild(el);
   }
 }
