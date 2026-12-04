@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.41"
+version: "29.1.42"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -19,12 +19,10 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  Bitcoin Cash Node is updated to v29.2.0 (from v29.0.0), the current BCHN
-  release, which BCHN strongly recommends. It brings the RPC, REST and
-  performance improvements of v29.1.0 and v29.2.0. Your node keeps its chain
-  and index; no resync or reindex is needed. The node now runs from an image
-  built in this repo straight from BCHN's release files, so future BCHN
-  releases no longer wait on a third-party image.
+  Retires the old shared RPC password. Only the password unique to your Umbrel
+  works now. If you have not updated them since early December 2026, update
+  LoneStrike Cash (1.4.75 or later), Fulcrum (1.3.7 or later) and the Explorer
+  (3.11.27 or later) first, or they will lose their connection to the node.
 developer: LoneStrike Labs
 website: https://bitcoincashnode.org
 dependencies: []
