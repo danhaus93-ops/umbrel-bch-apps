@@ -1,7 +1,7 @@
 {
-  "bchn-dashboard": {"digest": "sha256:7c292722411525908ddb80ac56915db88213e245ac0e3e8a683a3d4ebcd2ae24", "tags": ["8bb17f3689d837dbd370ac0d35e4a158ea12b75a", "latest"]},
-  "solostrike-cash-dashboard": {"digest": "sha256:58cd1a60cbbcad4eb6256841d6d542cdfd96645098f9edc68757c5e872e9e6ed", "tags": ["ffab65b7061b0a21142f557be6d1bb3628b9d897", "latest"]},
-  "asicseer-pool": {"digest": "sha256:a0bf1263de4e13fa5b0925c7c98333e6db18c3c642a8bbdc0384efd3dedbc208", "tags": ["56c54ace144de796cbd095f857ed9f051ea4d18b", "latest"]},
+  "bchn-dashboard": {"digest": "sha256:41c3989f19fe418be8af9d8442fd5ee9850f108cc318a1bd4433877abbae6fa1", "tags": ["db30e426ea243b426e5f5152f20941905352fc1d", "latest"]},
+  "solostrike-cash-dashboard": {"digest": "sha256:60b9fa670c70f37e4576aae4228a5a4673bdbd434efe5a8619a8b9db9ffffe8c", "tags": ["db30e426ea243b426e5f5152f20941905352fc1d", "latest"]},
+  "asicseer-pool": {"digest": "sha256:ea9e91834ae8d1ea9d90074349c93789fe0bb7bf15844e5a15c1bd96bbfb5188", "tags": ["db30e426ea243b426e5f5152f20941905352fc1d", "latest"]},
   "lonestrike-sv2-pool": {"digest": "sha256:2772216fdc33db965ad51251ee210df23f7ba43def00a11947634000b45678f5", "tags": ["e3e254ebf7d8fb12c74864f2495cff184d2340e7", "latest"]},
   "bchn-sv2-bridge": {"digest": "sha256:74fd731d11fc642832e0f80fdcae1e732394933ed64d74aaae8e1f375eae2d5d", "tags": ["db30e426ea243b426e5f5152f20941905352fc1d", "latest"]},
   "fulcrum-info": {"digest": "sha256:bfa970749aa7a876e82ca7b903f0efa77aaef1a05d7be37407af87f864fa1c6a", "tags": ["db30e426ea243b426e5f5152f20941905352fc1d", "latest"]},
