@@ -7,5 +7,5 @@
   "fulcrum-info": {"digest": "sha256:de8942c62e72c6d7c8f4988f3c5d45e58cfb34c901f3babc5bbfb81ccf10fd46", "tags": ["de5bab336c06fddf5c5a4acd71f303c865c46413", "latest"]},
   "bch-explorer-frontend": {"digest": "sha256:a504ba81ce5246073939023a6f5d6a9120ec0f88926308ae72712aec890c836b", "tags": ["a882733329df5bd80b5db9708b445c17de9925c5", "latest"]},
   "bch-explorer-backend": {"digest": "sha256:97324c7580ef5aa706ae01c184bd9197fe3d8d890939f156ff124fe4da2ded81", "tags": ["a882733329df5bd80b5db9708b445c17de9925c5", "latest"]},
-  "bitcoin-cash-node": null
+  "bitcoin-cash-node": {"digest": "sha256:3f57f32451ac269127b6b7a4246d508c5f34f7392de4eb1507c7573d079ca000", "tags": ["9da1eca284412e9e83d1b972fa68e60f2f1831e8", "v29.2.0"]}
 }
