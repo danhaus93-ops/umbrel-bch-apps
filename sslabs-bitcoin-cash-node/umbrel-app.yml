@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.38"
+version: "29.1.39"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -19,16 +19,11 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  Security fix - please update, and update LoneStrike Cash, Fulcrum and the
-  Explorer too. Other apps on your Umbrel could change this node's settings
-  (disconnect peers, switch Tor, restart the node) without asking, and could
-  read its RPC password. Text a miner puts in a block could also run code in
-  this dashboard. Changing a setting, or showing the RPC password, now needs
-  the app password: umbrelOS shows it when you open Bitcoin Cash Node, and you
-  can see it again by right-clicking the app icon. Enter it once on each
-  device. The node also gets its own RPC password, unique to your Umbrel. The
-  old shared one keeps working for this release so mining never stops while
-  your apps update; the next release retires it.
+  Security fix: the node's Tor helper now uses a control password unique to
+  your Umbrel. Until now it used one that was public, so another app on your
+  Umbrel could shut Tor down or change its settings, which in "All traffic via
+  Tor" mode would cut your node off. Nothing to do; Tor and your onion address
+  keep working.
 developer: LoneStrike Labs
 website: https://bitcoincashnode.org
 dependencies: []

@@ -45,3 +45,5 @@ python3 test_celebration.py
 python3 ../bchn-dashboard/test_onion_seeds.py
 python3 test_tor_health.py
 python3 test_manifests.py
+# No published secret may guard anything another app can reach (RPC, Tor control, Explorer DB).
+python3 test_app_secrets.py

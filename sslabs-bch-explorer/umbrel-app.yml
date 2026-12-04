@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bch-explorer
 category: networking
 name: Bitcoin Cash Explorer
-version: "3.11.27"
+version: "3.11.28"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bch-explorer/icon.svg
 tagline: A mempool-style block explorer for your own Bitcoin Cash node
 description: >-
@@ -24,10 +24,10 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  Uses the Bitcoin Cash Node app's new RPC password, which is unique to your
-  Umbrel, instead of the shared one every install used. Update Bitcoin Cash
-  Node to 29.1.38 too: until it is updated, the Explorer cannot read new
-  blocks. It carries on by itself as soon as the node is updated.
+  Security fix: the Explorer's database now uses passwords unique to your
+  Umbrel. Until now it used passwords that were public, on a database other
+  apps on your Umbrel could reach. Existing installs are switched over
+  automatically when this update starts; nothing to do and no reindexing.
 developer: LoneStrike Labs
 website: https://bchexplorer.cash
 dependencies:
