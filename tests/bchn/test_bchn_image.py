@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Run the bitcoin-cash-node image the way the Bitcoin Cash Node apps run it,
+and the other LoneStrike apps' own images against it, on regtest.
+
+Always (any platform):
+  - the image runs bitcoind as uid 1000 by default and reports the version
+    the Dockerfile names
+  - it starts with the app's exact bitcoind flags (rendered from the community
+    compose file, as umbrelOS would), answers RPC with the per-device login and
+    with the transition rpcauth login, publishes ZMQ hashblock, mines and
+    indexes regtest blocks, and shuts down cleanly
+
+--full (amd64) also:
+  - upgrade    data directories written by the image the apps ran before
+               (mainnet/bitcoin-cash-node:v29.0.0), as uid 1000 (App Store app)
+               and as root (community app), open in this image without a
+               reindex; chain and txindex intact
+  - pool       the LoneStrike Cash pool image gets work from this node, and a
+               block solved over stratum is accepted and pays the miner
+  - sv2        the SV2 bridge (this repo's code) builds templates from this
+               node; two refreshes of an unchanged mempool get different
+               coinbases (issue #1), and a block solved on a template is
+               accepted through the bridge's own submit path
+  - fulcrum    Fulcrum v2.1.4 (the image both Fulcrum apps run) indexes this
+               node's chain and logs the line its progress tap reads
+  - dashboard  the node dashboard image reports this node, version and height
+"""
+import argparse, base64, hashlib, json, os, shutil, socket, struct, subprocess, sys, tempfile, time
+import urllib.error, urllib.request
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OLD_IMAGE = ('mainnet/bitcoin-cash-node:v29.0.0'
+             '@sha256:5144a579369cbab859119b04c86e4e078cf8ef830a1cb721be96bdc0b7498a35')
+POOL_IMAGE = 'ghcr.io/danhaus93-ops/asicseer-pool:latest'
+DASH_IMAGE = 'ghcr.io/danhaus93-ops/bchn-dashboard:latest'
+FULCRUM_IMAGE = ('cculianu/fulcrum:v2.1.4'
+                 '@sha256:3de5dc10d6fd331a61adf54bc238bc01d1fc9618f2f763e2454e21b4e6d888b1')
+PY_IMAGE = 'python:3.12-slim'
+NET = 'bchn-test'
+RPC_USER, RPC_PASS = 'lonestrike', 'a1' * 32
+TOR_PASS = 'b2' * 32
+LEGACY = ('bchn', 'bchn_local_rpc_pw_2f9c')   # the community compose's transition rpcauth entry
+RPC_PORT = 18443                             # regtest
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--image', required=True)
+ap.add_argument('--platform', default='linux/amd64')
+ap.add_argument('--full', action='store_true')
+args = ap.parse_args()
+PLAT = args.platform
+SLOW = 1 if PLAT.endswith('amd64') else 6     # arm64 runs under QEMU on the runner
+
+results = []
+def check(name, cond, detail=''):
+    results.append(bool(cond))
+    print(('  ok   ' if cond else '  FAIL ') + name + ('' if cond or detail == '' else '  -> ' + str(detail)[:600]), flush=True)
+
+def sh(*cmd, check=True, env=None, timeout=900):
+    r = subprocess.run(list(cmd), capture_output=True, text=True, env=env, timeout=timeout)
+    if check and r.returncode != 0:
+        raise RuntimeError(f'{" ".join(cmd[:6])}... exited {r.returncode}: {r.stderr[-800:]}')
+    return r
+
+def docker(*a, **k):
+    return sh('docker', *a, **k)
+
+def sudo(*cmd):
+    return sh(*(([] if os.geteuid() == 0 else ['sudo', '-n']) + list(cmd)))
+
+# ---- cashaddr (BCH address format), for a regtest payout address ----------------
+CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
+def _polymod(values):
+    c = 1
+    for d in values:
+        c0 = c >> 35
+        c = ((c & 0x07ffffffff) << 5) ^ d
+        for i, g in enumerate((0x98f2bc8e61, 0x79b76d99e2, 0xf33e5fb3c4, 0xae2eabe2a8, 0x1e4f43e470)):
+            if (c0 >> i) & 1:
+                c ^= g
+    return c ^ 1
+def _bits(data, frm, to):
+    acc = bits = 0; out = []
+    for b in data:
+        acc = (acc << frm) | b; bits += frm
+        while bits >= to:
+            bits -= to; out.append((acc >> bits) & ((1 << to) - 1))
+    if bits:
+        out.append((acc << (to - bits)) & ((1 << to) - 1))
+    return out
+def cashaddr(prefix, hash160):
+    data = _bits(bytes([0]) + hash160, 8, 5)                    # version 0: P2PKH, 160-bit
+    cs = _polymod([ord(c) & 0x1f for c in prefix] + [0] + data + [0] * 8)
+    return prefix + ':' + ''.join(CHARSET[d] for d in data + [(cs >> 5 * (7 - i)) & 0x1f for i in range(8)])
+# the cashaddr spec's own test vector
+assert cashaddr('bitcoincash', bytes.fromhex('f5bf48b397dae70be82b3cca4793f8eb2b6cdac9')) == \
+    'bitcoincash:qr6m7j9njldwwzlg9v7v53unlr4jkmx6eylep8ekg2'
+H160 = hashlib.sha256(b'lonestrike-regtest-miner').digest()[:20]   # any 20 bytes will do
+ADDR = cashaddr('bchreg', H160)
+SPK = '76a914' + H160.hex() + '88ac'
+
+def dsha(b):
+    return hashlib.sha256(hashlib.sha256(b).digest()).digest()
+
+# ---- the app's bitcoind flags, rendered as umbrelOS would --------------------------
+def app_flags():
+    ovr = tempfile.mktemp(suffix='.yml')
+    open(ovr, 'w').write('services:\n  app_proxy:\n    image: getumbrel/app-proxy:test\n')
+    env = dict(os.environ, APP_DATA_DIR='/umbrel/app-data/sslabs-bitcoin-cash-node', APP_PASSWORD='p' * 64,
+               DEVICE_DOMAIN_NAME='umbrel.local',
+               APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER=RPC_USER, APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS=RPC_PASS,
+               APP_SSLABS_BITCOIN_CASH_NODE_TOR_CONTROL_PASS=TOR_PASS,
+               APP_SSLABS_BITCOIN_CASH_NODE_TOR_IP='10.21.22.50', APP_SSLABS_BITCOIN_CASH_NODE_NODE_IP='10.21.21.50')
+    r = sh('docker', 'compose', '-f', f'{REPO}/sslabs-bitcoin-cash-node/docker-compose.yml', '-f', ovr,
+           'config', '--format', 'json', env=env)
+    svc = json.loads(r.stdout)['services']['bitcoind']
+    assert svc['entrypoint'] == ['bitcoind'], svc['entrypoint']
+    # `compose config` writes a literal $ back as $$
+    return [a.replace('$$', '$') for a in svc['command']]
+FLAGS = app_flags()
+check('app flags rendered from the compose file', '-txindex=1' in FLAGS and f'-rpcpassword={RPC_PASS}' in FLAGS
+      and any(f.startswith('-zmqpubhashblock=') for f in FLAGS), FLAGS)
+
+# ---- node helpers ---------------------------------------------------------------
+def rpc(port, method, params=None, auth=(RPC_USER, RPC_PASS), timeout=120):
+    req = urllib.request.Request(
+        f'http://127.0.0.1:{port}/', data=json.dumps({'jsonrpc': '1.0', 'id': 1, 'method': method,
+                                                       'params': params or []}).encode(),
+        headers={'Authorization': 'Basic ' + base64.b64encode(f'{auth[0]}:{auth[1]}'.encode()).decode(),
+                 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            out = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        body = e.read()
+        try:
+            out = json.loads(body)
+        except Exception:
+            raise RuntimeError(f'HTTP {e.code}')
+    if out.get('error'):
+        raise RuntimeError(out['error'])
+    return out['result']
+
+def wait(pred, timeout, what):
+    t0, last = time.time(), None
+    while time.time() - t0 < timeout:
+        try:
+            v = pred()
+            if v:
+                return v
+        except Exception as e:
+            last = e
+        time.sleep(1)
+    raise RuntimeError(f'timed out waiting for {what}: {last}')
+
+def datadir(owner):
+    d = tempfile.mkdtemp(prefix='bchn-data-')
+    os.chmod(d, 0o755)
+    if owner:
+        sudo('chown', owner, d)
+    return d
+
+def start_node(name, image, data, user=None, extra=()):
+    docker('rm', '-f', name, check=False)
+    cmd = ['run', '-d', '--name', name, '--network', NET, '--platform', PLAT,
+           '-p', f'127.0.0.1::{RPC_PORT}', '-v', f'{data}:/data', '--entrypoint', 'bitcoind']
+    if user:
+        cmd += ['--user', user]
+    docker(*cmd, image, *FLAGS, '-regtest', *extra)
+    port = int(docker('port', name, f'{RPC_PORT}/tcp').stdout.strip().splitlines()[0].rsplit(':', 1)[1])
+    wait(lambda: rpc(port, 'getblockchaininfo'), 300 * SLOW, f'{name} RPC')
+    return port
+
+def stop_node(name):
+    docker('stop', '-t', str(120 * SLOW), name)
+    code = docker('inspect', '-f', '{{.State.ExitCode}}', name).stdout.strip()
+    logs = docker('logs', name, check=False)
+    return code, logs.stdout + logs.stderr
+
+def cleanup():
+    ids = docker('ps', '-aq', '--filter', f'network={NET}', check=False).stdout.split()
+    if ids:
+        docker('rm', '-f', *ids, check=False)
+
+docker('network', 'rm', NET, check=False)
+docker('network', 'create', NET)
+
+# ---- every platform: the image itself ---------------------------------------------
+want_version = None
+for line in open(f'{REPO}/bchn/Dockerfile'):
+    if line.startswith('ARG BCHN_VERSION='):
+        want_version = line.split('=', 1)[1].strip()
+        break
+print(f'image {args.image} on {PLAT}: BCHN {want_version}', flush=True)
+cfg_user = docker('inspect', '-f', '{{.Config.User}}', args.image).stdout.strip()
+check('runs as uid 1000 unless told otherwise (USER 1000:1000)', cfg_user == '1000:1000', cfg_user)
+ver = docker('run', '--rm', '--platform', PLAT, args.image, '-version').stdout.splitlines()[:1]
+check(f'bitcoind reports v{want_version}', ver and f'v{want_version}' in ver[0], ver)
+
+d = datadir('1000:1000')
+try:
+    port = start_node('bchn-new', args.image, d, user='1000:1000')
+    ni = rpc(port, 'getnetworkinfo')
+    check('starts with the app\'s exact flags, as uid 1000', True)
+    check(f'subversion is BCHN {want_version}', f'Bitcoin Cash Node:{want_version}' in ni.get('subversion', ''), ni.get('subversion'))
+    check('the transition rpcauth login is accepted too', rpc(port, 'getblockcount', auth=LEGACY) == 0)
+    try:
+        rpc(port, 'getblockcount', auth=('bchn', 'wrong'))
+        check('a wrong password is refused', False)
+    except Exception:
+        check('a wrong password is refused', True)
+    hashes = rpc(port, 'generatetoaddress', [3, ADDR])
+    check('mines regtest blocks to a cashaddr', len(hashes) == 3 and rpc(port, 'getblockcount') == 3)
+    cb = rpc(port, 'getblock', [hashes[0]])['tx'][0]
+    check('txindex serves a coinbase by txid', rpc(port, 'getrawtransaction', [cb, True]).get('blockhash') == hashes[0])
+    z = rpc(port, 'getzmqnotifications')
+    check('ZMQ hashblock is published', any(n['type'] == 'pubhashblock' and n['address'].endswith(':28332') for n in z), z)
+    check('validateaddress works with the wallet disabled (the pool needs it)',
+          rpc(port, 'validateaddress', [ADDR]).get('isvalid') is True)
+    gbt = rpc(port, 'getblocktemplate', [{'capabilities': ['coinbasetxn', 'workid', 'coinbase/append'], 'rules': []}])
+    check('getblocktemplate answers the pool\'s request', gbt.get('height') == 4 and 'coinbasevalue' in gbt)
+    code, logs = stop_node('bchn-new')
+    check('shuts down cleanly (exit 0)', code == '0', (code, logs[-500:]))
+finally:
+    cleanup()
+
+# ---- --full: upgrade from the previous image, and the apps on top -------------------
+if args.full:
+    def upgrade(label, user):
+        print(f'upgrade from 29.0.0 ({label})', flush=True)
+        d = datadir(user if user != '0:0' else None)
+        p = start_node('bchn-old', OLD_IMAGE, d, user=user)
+        old_sub = rpc(p, 'getnetworkinfo')['subversion']
+        hashes = rpc(p, 'generatetoaddress', [110, ADDR])
+        tip = rpc(p, 'getbestblockhash')
+        cb101 = rpc(p, 'getblock', [hashes[100]])['tx'][0]
+        code, _ = stop_node('bchn-old')
+        check(f'[{label}] the old node ({old_sub}) wrote 110 blocks and stopped cleanly', code == '0' and len(hashes) == 110)
+        p = start_node('bchn-new', args.image, d, user=user)
+        check(f'[{label}] {want_version} opens the same chain', rpc(p, 'getblockcount') == 110 and rpc(p, 'getbestblockhash') == tip)
+        check(f'[{label}] txindex carried over', rpc(p, 'getrawtransaction', [cb101, True]).get('blockhash') == hashes[100])
+        rpc(p, 'generatetoaddress', [1, ADDR])
+        check(f'[{label}] and keeps mining on it', rpc(p, 'getblockcount') == 111)
+        logs = docker('logs', 'bchn-new', check=False)
+        text = (logs.stdout + logs.stderr).lower()
+        bad = [l for l in text.splitlines() if 'please restart with -reindex' in l or 'corrupt' in l or 'error opening block database' in l]
+        check(f'[{label}] no reindex or database error reported', not bad, bad[:5])
+        return p
+
+    try:
+        upgrade('community app, runs as root', '0:0')
+    finally:
+        cleanup()
+    node_port = upgrade('App Store app, runs as uid 1000', '1000:1000')
+
+    # the App Store-style node is still running as bchn-new
+    print('LoneStrike Cash pool on this node', flush=True)
+    try:
+        docker('rm', '-f', 'pool', check=False)
+        docker('run', '-d', '--name', 'pool', '--network', NET, '-p', '127.0.0.1::3333',
+               '-e', 'RPC_HOST=bchn-new', '-e', f'RPC_PORT={RPC_PORT}', '-e', f'RPC_USER={RPC_USER}',
+               '-e', f'RPC_PASS={RPC_PASS}', '-e', 'ZMQ_ENDPOINT=tcp://bchn-new:28332', '-e', f'BCH_ADDRESS={ADDR}',
+               POOL_IMAGE)
+        sport = int(docker('port', 'pool', '3333/tcp').stdout.strip().splitlines()[0].rsplit(':', 1)[1])
+
+        def stratum_session():
+            s = socket.create_connection(('127.0.0.1', sport), timeout=10)
+            f = s.makefile('rwb')
+            def send(o):
+                f.write((json.dumps(o) + '\n').encode()); f.flush()
+            send({'id': 1, 'method': 'mining.subscribe', 'params': ['lonestrike-test/1.0']})
+            send({'id': 2, 'method': 'mining.authorize', 'params': [ADDR, 'x']})
+            sub = auth = notify = None
+            t0 = time.time()
+            while time.time() - t0 < 60 and not (sub and auth is not None and notify):
+                line = f.readline()
+                if not line:
+                    raise RuntimeError('pool closed the connection')
+                m = json.loads(line)
+                if m.get('id') == 1:
+                    sub = m['result']
+                elif m.get('id') == 2:
+                    auth = m.get('result')
+                elif m.get('method') == 'mining.notify':
+                    notify = m['params']
+            if not (sub and notify):
+                raise RuntimeError(f'no work from the pool: sub={sub} auth={auth}')
+            return s, f, send, sub, auth, notify
+        s, f, send, sub, auth, notify = wait(stratum_session, 180, 'stratum work from the pool')
+        check('the pool authorizes the miner\'s regtest address', auth is True, auth)
+        check('the pool hands out work built from this node', bool(notify))
+        h0 = rpc(node_port, 'getblockcount')
+        job, prevhash, coinb1, coinb2, branch, version, nbits, ntime = notify[:8]
+        en1, en2size = sub[1], sub[2]
+        en2 = '00' * en2size
+        cbtx = bytes.fromhex(coinb1 + en1 + en2 + coinb2)
+        root = dsha(cbtx)
+        for b in branch:
+            root = dsha(root + bytes.fromhex(b))
+        pb = bytes.fromhex(prevhash)
+        tip = rpc(node_port, 'getbestblockhash')
+        swapped = b''.join(pb[i:i + 4][::-1] for i in range(0, 32, 4))
+        hprev = swapped if swapped[::-1].hex() == tip else pb[::-1] if pb.hex() == tip else None
+        check('the job builds on this node\'s tip', hprev is not None, (prevhash, tip))
+        target = (int(nbits, 16) & 0xffffff) << (8 * ((int(nbits, 16) >> 24) - 3))
+        for nonce in range(1 << 22):
+            hdr = (struct.pack('<I', int(version, 16)) + hprev + root + struct.pack('<I', int(ntime, 16))
+                   + struct.pack('<I', int(nbits, 16)) + struct.pack('<I', nonce))
+            if int.from_bytes(dsha(hdr)[::-1], 'big') <= target:
+                break
+        send({'id': 4, 'method': 'mining.submit', 'params': [ADDR, job, en2, ntime, f'{nonce:08x}']})
+        bh = dsha(hdr)[::-1].hex()
+        got = wait(lambda: rpc(node_port, 'getblockcount') > h0 and rpc(node_port, 'getbestblockhash'), 60,
+                   'the block the pool submitted')
+        check('a block solved over stratum is accepted by this node', got == bh, (got, bh))
+        blk = rpc(node_port, 'getblock', [bh, 2])
+        coinbase = blk['tx'][0]
+        check('it pays the miner\'s address (solo)', any(o['scriptPubKey']['hex'] == SPK for o in coinbase['vout']),
+              [o['scriptPubKey'].get('hex') for o in coinbase['vout']])
+        check('it carries the /LoneStrike Cash/ tag', '/LoneStrike Cash/'.encode().hex() in coinbase['vin'][0]['coinbase'])
+        s.close()
+    finally:
+        docker('rm', '-f', 'pool', check=False)
+
+    print('SV2 bridge (this repo\'s code) on this node', flush=True)
+    r = docker('run', '--rm', '--network', NET, '-v', f'{REPO}/sv2/bridge:/app:ro', '-v', f'{REPO}/tests/bchn:/t:ro',
+               '-e', f'URL=http://bchn-new:{RPC_PORT}', '-e', f'U={RPC_USER}', '-e', f'P={RPC_PASS}', '-e', f'SPK={SPK}',
+               PY_IMAGE, 'python3', '/t/bridge_block.py', check=False)
+    out = r.stdout + r.stderr
+    kv = dict(l.split(' ', 1) for l in r.stdout.splitlines() if l.startswith(('SAME_MEMPOOL ', 'PREFIX_DIFFERS ', 'ACCEPTED ', 'HEIGHTS ')))
+    check('bridge: two refreshes of an unchanged mempool get different coinbases (issue #1)',
+          kv.get('SAME_MEMPOOL') == 'True' and kv.get('PREFIX_DIFFERS') == 'True', out[-1500:])
+    check('bridge: a block solved on its template is accepted through its submit path',
+          kv.get('ACCEPTED') == 'True', out[-1500:])
+
+    print('Fulcrum v2.1.4 on this node', flush=True)
+    fd = tempfile.mkdtemp(prefix='fulcrum-')
+    os.chmod(fd, 0o777)
+    open(f'{fd}/fulcrum.conf', 'w').write(
+        f'datadir = /data\nbitcoind = bchn-new:{RPC_PORT}\nrpcuser = {RPC_USER}\nrpcpassword = {RPC_PASS}\n'
+        'tcp = 0.0.0.0:50001\nstats = 0.0.0.0:8080\npeering = false\nannounce = false\n')
+    try:
+        # started the way both Fulcrum apps start it (sh -c, so the image's
+        # entrypoint adds nothing to the command line)
+        docker('run', '-d', '--name', 'fulcrum', '--network', NET, '-p', '127.0.0.1::8080', '-v', f'{fd}:/data',
+               FULCRUM_IMAGE, 'sh', '-c', 'exec Fulcrum /data/fulcrum.conf')
+        h = rpc(node_port, 'getblockcount')
+        line = f'Block height {h}, up-to-date'
+        def synced():
+            l = docker('logs', 'fulcrum', check=False)
+            return line in (l.stdout + l.stderr)
+        try:
+            wait(synced, 300, 'Fulcrum to index the chain')
+            ok = True
+        except Exception:
+            ok = False
+        l = docker('logs', 'fulcrum', check=False)
+        check(f'Fulcrum indexes all {h} blocks and logs "{line}" (the line its progress tap reads)', ok,
+              (l.stdout + l.stderr)[-1200:])
+    finally:
+        docker('rm', '-f', 'fulcrum', check=False)
+
+    print('node dashboard on this node', flush=True)
+    try:
+        docker('run', '-d', '--name', 'dash', '--network', NET, '-p', '127.0.0.1::3000',
+               '-e', 'PORT=3000', '-e', 'RPC_HOST=bchn-new', '-e', f'RPC_PORT={RPC_PORT}',
+               '-e', f'RPC_USER={RPC_USER}', '-e', f'RPC_PASS={RPC_PASS}', '-e', 'APP_PASSWORD=' + 'c3' * 16,
+               '-e', 'APP_VERSION=vtest', '-e', 'TOR_IP=127.0.0.1', '-e', 'PUBLIC_HOST=umbrel.local', DASH_IMAGE)
+        dport = int(docker('port', 'dash', '3000/tcp').stdout.strip().splitlines()[0].rsplit(':', 1)[1])
+        def status():
+            with urllib.request.urlopen(f'http://127.0.0.1:{dport}/api/status', timeout=30) as r:
+                j = json.loads(r.read())
+            return j if j.get('ready') else None
+        st = wait(status, 120, 'the dashboard status')
+        h = rpc(node_port, 'getblockcount')
+        check('dashboard: reports the node online', st['node']['online'] is True)
+        check(f'dashboard: shows BCHN {want_version}', want_version in (st['node'].get('subversion') or ''), st['node'])
+        check('dashboard: shows the chain height', st['chain'].get('blocks') == h, st.get('chain'))
+        check('dashboard: sees the ZMQ publisher', any('hashblock' in (z.get('type') or '') for z in (st.get('zmq') or [])), st.get('zmq'))
+    finally:
+        docker('rm', '-f', 'dash', check=False)
+        cleanup()
+
+docker('network', 'rm', NET, check=False)
+print()
+print(f'{sum(results)}/{len(results)} checks passed')
+sys.exit(0 if results and all(results) else 1)

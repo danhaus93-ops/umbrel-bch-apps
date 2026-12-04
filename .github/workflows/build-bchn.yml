@@ -1,0 +1,81 @@
+name: Build bitcoin-cash-node
+
+# The node image both Bitcoin Cash Node apps run (community and App Store).
+# Every push that touches it is tested first, on both architectures; only a
+# push to master publishes, and only after the tests pass.
+#
+#   test (amd64, arm64)  build the image for that platform and run
+#                        tests/bchn/test_bchn_image.py against it. On amd64 the
+#                        test also upgrades a 29.0.0 data directory, mines a
+#                        block through the real LoneStrike Cash pool and the SV2
+#                        bridge, and runs Fulcrum and the node dashboard on it.
+#   publish              multi-arch build and push, tagged v<version> and <sha>
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'bchn/**'
+      - 'tests/bchn/**'
+      - '.github/workflows/build-bchn.yml'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build for linux/${{ matrix.arch }}
+        run: |
+          docker buildx build --platform linux/${{ matrix.arch }} --load -t bchn-under-test:local ./bchn
+      - name: Test
+        run: |
+          python3 tests/bchn/test_bchn_image.py --image bchn-under-test:local --platform linux/${{ matrix.arch }} \
+            ${{ matrix.arch == 'amd64' && '--full' || '' }}
+      - name: Logs on failure
+        if: failure()
+        run: |
+          for c in $(docker ps -aq); do echo "===== $(docker inspect -f '{{.Name}}' $c)"; docker logs --tail 200 $c 2>&1; done
+
+  publish:
+    needs: test
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: echo "version=$(sed -n 's/^ARG BCHN_VERSION=//p' bchn/Dockerfile | head -n 1)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        uses: docker/build-push-action@v5
+        with:
+          context: ./bchn
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          tags: |
+            ghcr.io/danhaus93-ops/bitcoin-cash-node:v${{ steps.v.outputs.version }}
+            ghcr.io/danhaus93-ops/bitcoin-cash-node:${{ github.sha }}
+      - name: Anyone can pull it, on both architectures
+        run: |
+          docker logout ghcr.io
+          for p in linux/amd64 linux/arm64; do
+            docker pull --platform "$p" "ghcr.io/danhaus93-ops/bitcoin-cash-node@${{ steps.push.outputs.digest }}"
+            docker run --rm --platform "$p" "ghcr.io/danhaus93-ops/bitcoin-cash-node@${{ steps.push.outputs.digest }}" -version | head -n 1
+          done
+          echo "digest: ${{ steps.push.outputs.digest }}"
