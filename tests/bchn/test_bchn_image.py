@@ -272,7 +272,10 @@ if args.full:
 
     def pool_probe(image, label):
         try:
-            pa = start_node('main-a', image, datadir('1000:1000'), user='1000:1000', extra=MAIN_EXTRA, chain='main')
+            # -connect=0: no real mainnet peers (the runner is online); main-b is
+            # its only peer, so the chain stays at genesis.
+            pa = start_node('main-a', image, datadir('1000:1000'), user='1000:1000',
+                            extra=MAIN_EXTRA + ('-connect=0',), chain='main')
             docker('run', '-d', '--name', 'main-b', '--network', NET, '--platform', PLAT, '--user', '1000:1000',
                    '-v', f'{datadir("1000:1000")}:/data', '--entrypoint', 'bitcoind', image,
                    '-datadir=/data', '-printtoconsole', '-connect=main-a:8335', '-port=8336', *MAIN_EXTRA)
@@ -339,8 +342,10 @@ if args.full:
     check('the pool authorizes a mainnet payout address on this node', new['auth'] is True, new)
     check('the pool gets mainnet work from this node, built on its tip', new['connected'] and new['on_tip'], new)
     check('and runs without crashing or restarting', new['fpe'] == 0 and new['restarts'] <= 1, new)
-    check('it gets the same job from this node as from the 29.0.0 node (height, version, bits)',
+    check('it gets the same job from this node as from the 29.0.0 node (height 1, version, bits)',
           new['job'] == old['job'] and new['gbt_height'] == old['gbt_height'] == 1 and old['on_tip'], (old, new))
+    check('the pool behaves the same on both (no crash, no restart)',
+          (old['fpe'], old['restarts'] <= 1, old['auth']) == (new['fpe'], new['restarts'] <= 1, new['auth']), (old, new))
 
     print('SV2 bridge (this repo\'s code) on this node', flush=True)
     r = docker('run', '--rm', '--network', NET, '-v', f'{REPO}/sv2/bridge:/app:ro', '-v', f'{REPO}/tests/bchn:/t:ro',
