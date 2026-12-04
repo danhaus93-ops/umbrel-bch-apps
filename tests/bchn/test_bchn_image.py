@@ -159,19 +159,20 @@ def datadir(owner):
         sudo('chown', owner, d)
     return d
 
-def start_node(name, image, data, user=None, extra=()):
+def start_node(name, image, data, user=None, extra=(), chain='regtest'):
     # Test-only: a regtest node has no peers, and BCHN refuses getblocktemplate
     # ("Bitcoin is not connected!") without one unless told otherwise. Not an
-    # app flag; only the image under test gets it (the pool and bridge need GBT).
-    if image == args.image:
+    # app flag; only the image under test gets it on regtest (the bridge needs GBT).
+    if image == args.image and chain == 'regtest':
         extra = ('-allowunconnectedmining=1',) + tuple(extra)
+    rpc_port = RPC_PORT if chain == 'regtest' else 8332
     docker('rm', '-f', name, check=False)
     cmd = ['run', '-d', '--name', name, '--network', NET, '--platform', PLAT,
-           '-p', f'127.0.0.1::{RPC_PORT}', '-v', f'{data}:/data', '--entrypoint', 'bitcoind']
+           '-p', f'127.0.0.1::{rpc_port}', '-v', f'{data}:/data', '--entrypoint', 'bitcoind']
     if user:
         cmd += ['--user', user]
-    docker(*cmd, image, *FLAGS, '-regtest', *extra)
-    port = int(docker('port', name, f'{RPC_PORT}/tcp').stdout.strip().splitlines()[0].rsplit(':', 1)[1])
+    docker(*cmd, image, *FLAGS, *(['-regtest'] if chain == 'regtest' else []), *extra)
+    port = int(docker('port', name, f'{rpc_port}/tcp').stdout.strip().splitlines()[0].rsplit(':', 1)[1])
     wait(lambda: rpc(port, 'getblockchaininfo'), 300 * SLOW, f'{name} RPC')
     return port
 
@@ -257,72 +258,87 @@ if args.full:
         cleanup()
     node_port = upgrade('App Store app, runs as uid 1000', '1000:1000')
 
-    # The pool on regtest: asicseer-pool keeps network difficulty in integer
-    # stats, and regtest's (~5e-10) rounds to 0 there, so the pool cannot mine
-    # a regtest block (it dies with SIGFPE once difficulty enters its stats).
-    # So the block path is proven through the SV2 bridge below, and here the
-    # pool is run A/B: the same pool image against the 29.0.0 node the apps ran
-    # before and against this one. It must get work built on the node's tip
-    # from both, and behave the same way on both.
-    def pool_probe(node_name, node_rpc_port, label):
-        docker('rm', '-f', 'pool', check=False)
-        docker('run', '-d', '--name', 'pool', '--network', NET, '-p', '127.0.0.1::3333',
-               '-e', f'RPC_HOST={node_name}', '-e', f'RPC_PORT={RPC_PORT}', '-e', f'RPC_USER={RPC_USER}',
-               '-e', f'RPC_PASS={RPC_PASS}', '-e', f'ZMQ_ENDPOINT=tcp://{node_name}:28332', '-e', f'BCH_ADDRESS={ADDR}',
-               POOL_IMAGE)
-        sport = int(docker('port', 'pool', '3333/tcp').stdout.strip().splitlines()[0].rsplit(':', 1)[1])
+    # The pool. asicseer-pool keeps network difficulty in integer stats, and
+    # regtest's (~5e-10) rounds to 0 there: on regtest it dies with SIGFPE.
+    # So it runs on MAINNET parameters instead: a node holding only the genesis
+    # block, peered with a second node of the same image (BCHN serves no
+    # template to a node without peers), told the empty chain is current
+    # (-minimumchainwork=0, -maxtipage) so it is not in initial download. That
+    # gives real mainnet templates at difficulty 1. Nothing can be mined there
+    # in a test, so the block path is proven through the SV2 bridge below; here
+    # the pool is run A/B, the 29.0.0 node the apps ran before against this one.
+    MAIN_ADDR = cashaddr('bitcoincash', H160)
+    MAIN_EXTRA = ('-minimumchainwork=0', '-maxtipage=2000000000')
 
-        def session():
-            # In solo mode the pool sends each authorized miner its own job
-            # (its coinbase pays that miner): the notify after the authorize answer.
-            sock = socket.create_connection(('127.0.0.1', sport), timeout=10)
-            f = sock.makefile('rwb')
-            for o in ({'id': 1, 'method': 'mining.subscribe', 'params': ['lonestrike-test/1.0']},
-                      {'id': 2, 'method': 'mining.authorize', 'params': [ADDR, 'x']}):
-                f.write((json.dumps(o) + '\n').encode()); f.flush()
-            auth = notify = None
-            t0 = time.time()
-            while time.time() - t0 < 30 and not (auth is not None and notify):
-                line = f.readline()
-                if not line:
-                    raise RuntimeError('pool closed the connection')
-                m = json.loads(line)
-                if m.get('id') == 2:
-                    auth = m.get('result')
-                elif m.get('method') == 'mining.notify' and auth is not None:
-                    notify = m['params']
-            sock.close()
-            if not notify:
-                raise RuntimeError(f'no work: auth={auth}')
-            return auth, notify
-        auth, notify = wait(session, 180, f'stratum work from the pool ({label})')
-        tip = rpc(node_rpc_port, 'getbestblockhash')
-        pb = bytes.fromhex(notify[1])
-        swapped = b''.join(pb[i:i + 4][::-1] for i in range(0, 32, 4))
-        on_tip = swapped[::-1].hex() == tip or pb.hex() == tip
-        time.sleep(20)
-        log = docker('logs', 'pool', check=False)
-        text = log.stdout + log.stderr
-        docker('rm', '-f', 'pool', check=False)
-        return {'auth': auth, 'on_tip': on_tip, 'gbt_ok': 'Connected to bitcoind' in text,
-                'fpe': text.count('Floating point exception'), 'notify_ver': notify[5], 'notify_bits': notify[6]}
+    def pool_probe(image, label):
+        try:
+            pa = start_node('main-a', image, datadir('1000:1000'), user='1000:1000', extra=MAIN_EXTRA, chain='main')
+            docker('run', '-d', '--name', 'main-b', '--network', NET, '--platform', PLAT, '--user', '1000:1000',
+                   '-v', f'{datadir("1000:1000")}:/data', '--entrypoint', 'bitcoind', image,
+                   '-datadir=/data', '-printtoconsole', '-connect=main-a:8335', '-port=8336', *MAIN_EXTRA)
+            wait(lambda: rpc(pa, 'getconnectioncount') >= 1, 120 * SLOW, f'the second node to connect ({label})')
+            gbt = rpc(pa, 'getblocktemplate', [{'capabilities': ['coinbasetxn', 'workid', 'coinbase/append'], 'rules': []}])
+            docker('rm', '-f', 'pool', check=False)
+            docker('run', '-d', '--name', 'pool', '--network', NET, '-p', '127.0.0.1::3333',
+                   '-e', 'RPC_HOST=main-a', '-e', 'RPC_PORT=8332', '-e', f'RPC_USER={RPC_USER}',
+                   '-e', f'RPC_PASS={RPC_PASS}', '-e', 'ZMQ_ENDPOINT=tcp://main-a:28332', '-e', f'BCH_ADDRESS={MAIN_ADDR}',
+                   POOL_IMAGE)
+            sport = int(docker('port', 'pool', '3333/tcp').stdout.strip().splitlines()[0].rsplit(':', 1)[1])
 
-    print('LoneStrike Cash pool: 29.0.0 node vs this node (A/B)', flush=True)
-    new = pool_probe('bchn-new', node_port, 'this node')
-    try:
-        d_old = datadir('1000:1000')
-        p_old = start_node('bchn-old', OLD_IMAGE, d_old, user='1000:1000')
-        rpc(p_old, 'generatetoaddress', [111, ADDR])
-        old = pool_probe('bchn-old', p_old, '29.0.0 node')
-    finally:
-        docker('rm', '-f', 'bchn-old', check=False)
+            def session():
+                # In solo mode each authorized miner gets its own job (its coinbase
+                # pays that miner): the notify after the authorize answer.
+                sock = socket.create_connection(('127.0.0.1', sport), timeout=10)
+                f = sock.makefile('rwb')
+                for o in ({'id': 1, 'method': 'mining.subscribe', 'params': ['lonestrike-test/1.0']},
+                          {'id': 2, 'method': 'mining.authorize', 'params': [MAIN_ADDR, 'x']}):
+                    f.write((json.dumps(o) + '\n').encode()); f.flush()
+                auth = notify = None
+                t0 = time.time()
+                while time.time() - t0 < 30 and not (auth is not None and notify):
+                    line = f.readline()
+                    if not line:
+                        raise RuntimeError('pool closed the connection')
+                    m = json.loads(line)
+                    if m.get('id') == 2:
+                        auth = m.get('result')
+                    elif m.get('method') == 'mining.notify' and auth is not None:
+                        notify = m['params']
+                sock.close()
+                if not notify:
+                    raise RuntimeError(f'no work: auth={auth}')
+                return auth, notify
+            try:
+                auth, notify = wait(session, 120, f'stratum work from the pool ({label})')
+            except Exception as e:
+                auth, notify = None, None
+                print(f'    ({label}) no work: {e}', flush=True)
+            tip = rpc(pa, 'getbestblockhash')
+            on_tip = False
+            if notify:
+                pb = bytes.fromhex(notify[1])
+                swapped = b''.join(pb[i:i + 4][::-1] for i in range(0, 32, 4))
+                on_tip = swapped[::-1].hex() == tip or pb.hex() == tip
+            time.sleep(15)
+            log = docker('logs', 'pool', check=False)
+            text = log.stdout + log.stderr
+            return {'auth': auth, 'on_tip': on_tip, 'connected': 'Connected to bitcoind' in text,
+                    'fpe': text.count('Floating point exception'), 'restarts': text.count('(re)starting'),
+                    'gbt_height': gbt.get('height'), 'gbt_bits': gbt.get('bits'),
+                    'job': (notify[5], notify[6]) if notify else None}
+        finally:
+            for c in ('pool', 'main-a', 'main-b'):
+                docker('rm', '-f', c, check=False)
+
+    print('LoneStrike Cash pool, mainnet templates: 29.0.0 node vs this node (A/B)', flush=True)
+    old = pool_probe(OLD_IMAGE, '29.0.0 node')
+    new = pool_probe(args.image, 'this node')
     print(f'    29.0.0: {old}\n    {want_version}: {new}', flush=True)
-    check('the pool authorizes the miner\'s address on this node', new['auth'] is True, new)
-    check('the pool gets work from this node, built on its tip', new['gbt_ok'] and new['on_tip'], new)
-    check('and the job matches what the 29.0.0 node gives it (version, bits)',
-          (new['notify_ver'], new['notify_bits']) == (old['notify_ver'], old['notify_bits']), (old, new))
-    check('the pool behaves the same on both nodes (the regtest-only SIGFPE is not new)',
-          (new['fpe'] > 0) == (old['fpe'] > 0) and old['on_tip'] and old['auth'] is True, (old, new))
+    check('the pool authorizes a mainnet payout address on this node', new['auth'] is True, new)
+    check('the pool gets mainnet work from this node, built on its tip', new['connected'] and new['on_tip'], new)
+    check('and runs without crashing or restarting', new['fpe'] == 0 and new['restarts'] <= 1, new)
+    check('it gets the same job from this node as from the 29.0.0 node (height, version, bits)',
+          new['job'] == old['job'] and new['gbt_height'] == old['gbt_height'] == 1 and old['on_tip'], (old, new))
 
     print('SV2 bridge (this repo\'s code) on this node', flush=True)
     r = docker('run', '--rm', '--network', NET, '-v', f'{REPO}/sv2/bridge:/app:ro', '-v', f'{REPO}/tests/bchn:/t:ro',
