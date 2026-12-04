@@ -1,8 +1,0 @@
-#!/bin/sh
-# Sourced by nginx's entrypoint before it renders /etc/nginx/templates. Turns
-# the node login from the environment into the Basic-auth value /tip sends, so
-# no credential is baked into this image. Must never fail: the entrypoint runs
-# with `set -e`, and an unset RPC_BASIC_AUTH would leave a literal ${...} that
-# nginx refuses to start with.
-RPC_BASIC_AUTH="$(printf '%s:%s' "${RPC_USER:-}" "${RPC_PASS:-}" | base64 | tr -d '\n')" || RPC_BASIC_AUTH=""
-export RPC_BASIC_AUTH

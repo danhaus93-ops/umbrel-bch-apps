@@ -47,3 +47,5 @@ python3 test_tor_health.py
 python3 test_manifests.py
 # No published secret may guard anything another app can reach (RPC, Tor control, Explorer DB).
 python3 test_app_secrets.py
+# Containers are reached by names no other app can own (not bare service aliases).
+python3 test_unique_hosts.py

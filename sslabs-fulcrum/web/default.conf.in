@@ -10,13 +10,15 @@ server {
     add_header Cache-Control no-store;
   }
 
-  # chain tip straight from the node (always responsive)
+  # chain tip straight from the node (always responsive). Node address and login
+  # come from the app's settings (16-settings.envsh), so the same image serves
+  # the community app and the App Store app.
   location = /tip {
     resolver 127.0.0.11 valid=10s;
-    set $node_upstream http://sslabs-bitcoin-cash-node_bitcoind_1:8332;
+    set $node_upstream ${NODE_RPC_URL};
     proxy_pass $node_upstream/;
     proxy_method POST;
-    # This Umbrel's own node login (RPC_USER/RPC_PASS -> 16-rpc-auth.envsh). The
+    # This Umbrel's own node login (RPC_USER/RPC_PASS -> 16-settings.envsh). The
     # request is fixed below, so this can only ever ask for the block count.
     proxy_set_header Authorization "Basic ${RPC_BASIC_AUTH}";
     proxy_set_header Content-Type application/json;
@@ -25,9 +27,11 @@ server {
     proxy_read_timeout 10s;
   }
 
+  # Fulcrum's own stats, by a unique name: the bare "fulcrum" alias is shared on
+  # umbrel_main_network (the Bitcoin Fulcrum app uses it too).
   location /stats {
     resolver 127.0.0.11 valid=10s;
-    set $fulcrum_upstream http://fulcrum:8081;
+    set $fulcrum_upstream ${FULCRUM_STATS_URL};
     proxy_pass $fulcrum_upstream/stats;
     proxy_connect_timeout 3s;
     proxy_read_timeout 30s;
