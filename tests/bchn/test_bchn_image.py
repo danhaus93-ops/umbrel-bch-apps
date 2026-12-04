@@ -257,94 +257,72 @@ if args.full:
         cleanup()
     node_port = upgrade('App Store app, runs as uid 1000', '1000:1000')
 
-    # the App Store-style node is still running as bchn-new
-    print('LoneStrike Cash pool on this node', flush=True)
-    try:
+    # The pool on regtest: asicseer-pool keeps network difficulty in integer
+    # stats, and regtest's (~5e-10) rounds to 0 there, so the pool cannot mine
+    # a regtest block (it dies with SIGFPE once difficulty enters its stats).
+    # So the block path is proven through the SV2 bridge below, and here the
+    # pool is run A/B: the same pool image against the 29.0.0 node the apps ran
+    # before and against this one. It must get work built on the node's tip
+    # from both, and behave the same way on both.
+    def pool_probe(node_name, node_rpc_port, label):
         docker('rm', '-f', 'pool', check=False)
         docker('run', '-d', '--name', 'pool', '--network', NET, '-p', '127.0.0.1::3333',
-               '-e', 'RPC_HOST=bchn-new', '-e', f'RPC_PORT={RPC_PORT}', '-e', f'RPC_USER={RPC_USER}',
-               '-e', f'RPC_PASS={RPC_PASS}', '-e', 'ZMQ_ENDPOINT=tcp://bchn-new:28332', '-e', f'BCH_ADDRESS={ADDR}',
+               '-e', f'RPC_HOST={node_name}', '-e', f'RPC_PORT={RPC_PORT}', '-e', f'RPC_USER={RPC_USER}',
+               '-e', f'RPC_PASS={RPC_PASS}', '-e', f'ZMQ_ENDPOINT=tcp://{node_name}:28332', '-e', f'BCH_ADDRESS={ADDR}',
                POOL_IMAGE)
         sport = int(docker('port', 'pool', '3333/tcp').stdout.strip().splitlines()[0].rsplit(':', 1)[1])
 
-        def stratum_session():
-            s = socket.create_connection(('127.0.0.1', sport), timeout=10)
-            f = s.makefile('rwb')
-            def send(o):
+        def session():
+            # In solo mode the pool sends each authorized miner its own job
+            # (its coinbase pays that miner): the notify after the authorize answer.
+            sock = socket.create_connection(('127.0.0.1', sport), timeout=10)
+            f = sock.makefile('rwb')
+            for o in ({'id': 1, 'method': 'mining.subscribe', 'params': ['lonestrike-test/1.0']},
+                      {'id': 2, 'method': 'mining.authorize', 'params': [ADDR, 'x']}):
                 f.write((json.dumps(o) + '\n').encode()); f.flush()
-            send({'id': 1, 'method': 'mining.subscribe', 'params': ['lonestrike-test/1.0']})
-            send({'id': 2, 'method': 'mining.authorize', 'params': [ADDR, 'x']})
-            sub = auth = notify = None
+            auth = notify = None
             t0 = time.time()
-            while time.time() - t0 < 60 and not (sub and auth is not None and notify):
+            while time.time() - t0 < 30 and not (auth is not None and notify):
                 line = f.readline()
                 if not line:
                     raise RuntimeError('pool closed the connection')
                 m = json.loads(line)
-                if m.get('id') == 1:
-                    sub = m['result']
-                elif m.get('id') == 2:
+                if m.get('id') == 2:
                     auth = m.get('result')
-                elif m.get('method') == 'mining.notify':
+                elif m.get('method') == 'mining.notify' and auth is not None:
                     notify = m['params']
-            if not (sub and notify):
-                raise RuntimeError(f'no work from the pool: sub={sub} auth={auth}')
-            return s, f, send, sub, auth, notify
-        s, f, send, sub, auth, notify = wait(stratum_session, 180, 'stratum work from the pool')
-        check('the pool authorizes the miner\'s regtest address', auth is True, auth)
-        check('the pool hands out work built from this node', bool(notify))
-        h0 = rpc(node_port, 'getblockcount')
-        job, prevhash, coinb1, coinb2, branch, version, nbits, ntime = notify[:8]
-        en1, en2size = sub[1], sub[2]
-        en2 = '00' * en2size
-        cbtx = bytes.fromhex(coinb1 + en1 + en2 + coinb2)
-        root = dsha(cbtx)
-        for b in branch:
-            root = dsha(root + bytes.fromhex(b))
-        pb = bytes.fromhex(prevhash)
-        tip = rpc(node_port, 'getbestblockhash')
+            sock.close()
+            if not notify:
+                raise RuntimeError(f'no work: auth={auth}')
+            return auth, notify
+        auth, notify = wait(session, 180, f'stratum work from the pool ({label})')
+        tip = rpc(node_rpc_port, 'getbestblockhash')
+        pb = bytes.fromhex(notify[1])
         swapped = b''.join(pb[i:i + 4][::-1] for i in range(0, 32, 4))
-        hprev = swapped if swapped[::-1].hex() == tip else pb[::-1] if pb.hex() == tip else None
-        check('the job builds on this node\'s tip', hprev is not None, (prevhash, tip))
-        target = (int(nbits, 16) & 0xffffff) << (8 * ((int(nbits, 16) >> 24) - 3))
-        for nonce in range(1 << 22):
-            hdr = (struct.pack('<I', int(version, 16)) + hprev + root + struct.pack('<I', int(ntime, 16))
-                   + struct.pack('<I', int(nbits, 16)) + struct.pack('<I', nonce))
-            if int.from_bytes(dsha(hdr)[::-1], 'big') <= target:
-                break
-        send({'id': 4, 'method': 'mining.submit', 'params': [ADDR, job, en2, ntime, f'{nonce:08x}']})
-        bh = dsha(hdr)[::-1].hex()
-        verdict = None
-        s.settimeout(15)
-        try:
-            while verdict is None:
-                m = json.loads(f.readline())
-                if m.get('id') == 4:
-                    verdict = m
-        except Exception as e:
-            verdict = f'no answer: {e}'
-        print('    pool answered the submit:', json.dumps(verdict)[:300], flush=True)
-        try:
-            got = wait(lambda: rpc(node_port, 'getblockcount') > h0 and rpc(node_port, 'getbestblockhash'), 60,
-                       'the block the pool submitted')
-        except Exception as e:
-            got = None
-            l = docker('logs', '--tail', '120', 'pool', check=False)
-            print('---- pool log ----\n' + l.stdout + l.stderr, flush=True)
-            l = docker('logs', '--tail', '40', 'bchn-new', check=False)
-            print('---- node log ----\n' + l.stdout + l.stderr, flush=True)
-            print(f'---- ours: header {hdr.hex()} hash {bh}\n     coinbase {cbtx.hex()}\n     notify {json.dumps(notify)[:900]}', flush=True)
-        check('a block solved over stratum is accepted by this node', got == bh, (got, bh))
-        if got != bh:
-            raise RuntimeError('pool block not accepted; see logs above')
-        blk = rpc(node_port, 'getblock', [bh, 2])
-        coinbase = blk['tx'][0]
-        check('it pays the miner\'s address (solo)', any(o['scriptPubKey']['hex'] == SPK for o in coinbase['vout']),
-              [o['scriptPubKey'].get('hex') for o in coinbase['vout']])
-        check('it carries the /LoneStrike Cash/ tag', '/LoneStrike Cash/'.encode().hex() in coinbase['vin'][0]['coinbase'])
-        s.close()
-    finally:
+        on_tip = swapped[::-1].hex() == tip or pb.hex() == tip
+        time.sleep(20)
+        log = docker('logs', 'pool', check=False)
+        text = log.stdout + log.stderr
         docker('rm', '-f', 'pool', check=False)
+        return {'auth': auth, 'on_tip': on_tip, 'gbt_ok': 'Connected to bitcoind' in text,
+                'fpe': text.count('Floating point exception'), 'notify_ver': notify[5], 'notify_bits': notify[6]}
+
+    print('LoneStrike Cash pool: 29.0.0 node vs this node (A/B)', flush=True)
+    new = pool_probe('bchn-new', node_port, 'this node')
+    try:
+        d_old = datadir('1000:1000')
+        p_old = start_node('bchn-old', OLD_IMAGE, d_old, user='1000:1000')
+        rpc(p_old, 'generatetoaddress', [111, ADDR])
+        old = pool_probe('bchn-old', p_old, '29.0.0 node')
+    finally:
+        docker('rm', '-f', 'bchn-old', check=False)
+    print(f'    29.0.0: {old}\n    {want_version}: {new}', flush=True)
+    check('the pool authorizes the miner\'s address on this node', new['auth'] is True, new)
+    check('the pool gets work from this node, built on its tip', new['gbt_ok'] and new['on_tip'], new)
+    check('and the job matches what the 29.0.0 node gives it (version, bits)',
+          (new['notify_ver'], new['notify_bits']) == (old['notify_ver'], old['notify_bits']), (old, new))
+    check('the pool behaves the same on both nodes (the regtest-only SIGFPE is not new)',
+          (new['fpe'] > 0) == (old['fpe'] > 0) and old['on_tip'] and old['auth'] is True, (old, new))
 
     print('SV2 bridge (this repo\'s code) on this node', flush=True)
     r = docker('run', '--rm', '--network', NET, '-v', f'{REPO}/sv2/bridge:/app:ro', '-v', f'{REPO}/tests/bchn:/t:ro',
