@@ -120,18 +120,29 @@ def pow_ok(header80: bytes, nbits: int) -> bool:
     return int.from_bytes(dsha(header80), "little") <= target_from_nbits(nbits)
 
 # ---------------------------------------------- GBT -> NewTemplate mapping --
-def gbt_to_new_template(gbt: dict, extranonce_len: int = 8) -> dict:
+def gbt_to_new_template(gbt: dict, extranonce_len: int = 8,
+                        salt: int = None) -> dict:
     """Map BCHN getblocktemplate -> SV2 NewTemplate, SPEC SEMANTICS:
     - coinbase_prefix = start of the *scriptSig* (BIP34 height push), <= 8 bytes.
       The POOL builds the full coinbase and adds payout outputs itself.
     - coinbase_tx_outputs: EMPTY on BCH (no witness commitment to mandate).
     - value_remaining = full coinbasevalue (client spends it in its outputs).
     BCH deltas: no witness commitment allowed; txids verbatim; CTOR order kept.
+
+    salt: when given, a 2-byte push of it follows the height push, so every
+    template has its own coinbase -- and so its own merkle root -- even when
+    the mempool has not changed. Without it, a refresh on a quiet mempool is
+    byte-identical to the last one: the pool sends a "new" job with the same
+    header fields (SRI keeps min_ntime at the chain tip's), a miner that
+    restarts its search on each job re-finds the shares it already sent, and
+    SRI rejects them as duplicates (issue #1: Bitaxe on SV2).
     """
     # Explicit raises, not asserts: consensus guards must survive python -O.
     if "default_witness_commitment" in gbt:
         raise ValueError("witness commitment present: this is not a BCH template")
     prefix = bip34_height_push(gbt["height"])
+    if salt is not None:
+        prefix += push_data((int(salt) & 0xffff).to_bytes(2, "little"))
     if len(prefix) > 8:
         raise ValueError("coinbase_prefix exceeds spec 8-byte guidance")
     txids_le = [h2b_le(tx["txid"]) for tx in gbt["transactions"]]
@@ -313,6 +324,53 @@ def test_gbt_mapping_and_reconstruction():
     print("  ok: SPEC-SEMANTICS: pool-built coinbase -> mined -> reconstructed, "
           "verbatim carry, warn-not-refuse on prefix/PoW, witness guard")
 
+def test_salted_templates_are_distinct():
+    """Issue #1: two refreshes of the SAME getblocktemplate (quiet mempool)
+    must not give the pool two byte-identical jobs, or a miner that restarts
+    its search on each job re-submits the same shares (SRI: DuplicateShare)."""
+    fake_tx1 = "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0451515151ffffffff0100f2052a01000000045151515100000000"
+    gbt = {"version": 0x20000000, "height": 858001,
+           "previousblockhash": "11" * 32,
+           "curtime": 1752170000, "bits": "207fffff",
+           "coinbasevalue": 312501000,
+           "transactions": [{"txid": b2h_be(dsha(bytes.fromhex(fake_tx1))),
+                             "data": fake_tx1}]}
+    head = bip34_height_push(gbt["height"])
+    assert gbt_to_new_template(gbt)["coinbase_prefix"] == head   # unsalted: unchanged
+    def job_header(t):
+        # the header SRI would hand a standard channel, before the miner rolls
+        en = b"\x00" * 8
+        ssig = (t["coinbase_prefix"] + push_data(b"/LoneStrike Cash//")
+                + bytes([len(en)]) + en)
+        outs = varint(1) + struct.pack("<q", t["coinbase_tx_value_remaining"]) + varint(1) + b"\x51"
+        cb = (struct.pack("<i", 2) + varint(1) + b"\x00" * 32 + b"\xff" * 4
+              + varint(len(ssig)) + ssig + b"\xff" * 4 + outs + struct.pack("<I", 0))
+        assert len(ssig) <= 100
+        root = fold_coinbase_with_path(dsha(cb), t["merkle_path"])
+        return serialize_header(gbt["version"], gbt["previousblockhash"], root,
+                                gbt["curtime"], t["nbits"], 0), cb
+    seen = set()
+    for tid in (1752170000, 1752170001, 1752170002, 0x1ffff):
+        t = gbt_to_new_template(gbt, salt=tid)
+        p = t["coinbase_prefix"]
+        assert p.startswith(head), "BIP34 height push must stay first"
+        assert len(p) <= 8, "coinbase_prefix over the 8-byte spec guidance"
+        hdr, cb = job_header(t)
+        assert hdr not in seen, f"salt {tid:#x}: job header repeats an earlier one"
+        seen.add(hdr)
+        # a block mined on a salted template still reconstructs cleanly
+        for nonce in range(200000):
+            blk, warns = reconstruct_block_from_coinbase(t, cb, gbt["version"],
+                                                         gbt["curtime"], nonce)
+            if not warns:
+                break
+        assert not warns and pow_ok(blk[:80], t["nbits"]), warns
+    # the largest BIP34 push this chain will see for a century still fits
+    big = {**gbt, "height": 8_388_607}
+    assert len(gbt_to_new_template(big, salt=0xffff)["coinbase_prefix"]) <= 8
+    print("  ok: salted templates: unique job headers on an unchanged mempool, "
+          "height push first, <= 8 bytes, salted blocks reconstruct")
+
 if __name__ == "__main__":
     print("bch_tp_core self-tests:")
     test_genesis_golden()
@@ -321,4 +379,5 @@ if __name__ == "__main__":
     test_bip34_encoding()
     test_coinbase_roundtrip_and_scriptsig_limit()
     test_gbt_mapping_and_reconstruction()
+    test_salted_templates_are_distinct()
     print("ALL TESTS PASSED")

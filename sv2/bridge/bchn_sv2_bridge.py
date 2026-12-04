@@ -147,8 +147,12 @@ class Bridge:
         self.zmq_ok = False
 
     def map_template(self, gbt, future=False):
-        t = core.gbt_to_new_template(gbt)
-        t["template_id"] = self.next_id; self.next_id += 1
+        # Salted with the template id: every template, refreshes on a quiet
+        # mempool included, gets its own coinbase, so the pool never hands a
+        # miner a job identical to the last one (duplicate shares, issue #1).
+        tid = self.next_id; self.next_id += 1
+        t = core.gbt_to_new_template(gbt, salt=tid)
+        t["template_id"] = tid
         t["future_template"] = future
         return t
 
