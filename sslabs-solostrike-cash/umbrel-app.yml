@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.4.76"
+version: "1.4.77"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,8 +78,11 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  The Stratum V2 pool now finds its template provider by this app's own
-  container name. Before, it used a generic name that another app on your
-  Umbrel could share, so it could have connected to the wrong one.
+  Fixes duplicate shares on Stratum V2. When no new transactions had arrived,
+  the SV2 side refreshed each miner's job with one identical to the last, so a
+  miner that restarts its search on every job (a Bitaxe, for example) found
+  the same shares again and the pool rejected them as duplicates. Every job now
+  gets its own coinbase. No block could have been lost to this, but the miner
+  was redoing work while it happened.
 submitter: LoneStrike Labs
 submission: https://github.com/danhaus93-ops/umbrel-bch-apps
