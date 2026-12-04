@@ -45,7 +45,12 @@ services:
         ipv4_address: ${APP_SSLABS_BITCOIN_CASH_NODE_TOR_IP}
 
   bitcoind:
-    image: mainnet/bitcoin-cash-node:v29.0.0@sha256:5144a579369cbab859119b04c86e4e078cf8ef830a1cb721be96bdc0b7498a35
+    # BCHN v29.2.0, built in this repo from BCHN's own release tarballs (bchn/).
+    image: ghcr.io/danhaus93-ops/bitcoin-cash-node:v29.2.0@sha256:3f57f32451ac269127b6b7a4246d508c5f34f7392de4eb1507c7573d079ca000
+    # Root, so it can open this data directory whichever user earlier images
+    # wrote it as (root, or uid 999 on the oldest installs). The image itself
+    # defaults to uid 1000, which existing data here may not belong to.
+    user: "0:0"
     restart: always
     stop_grace_period: 1m
     volumes:
@@ -92,7 +97,7 @@ services:
       - bitcoind
     environment:
       PORT: 3000
-      APP_VERSION: v29.1.40
+      APP_VERSION: v29.1.41
       TOR_IP: ${APP_SSLABS_BITCOIN_CASH_NODE_TOR_IP}
       # By container name: "bitcoind" is shared on umbrel_main_network (the
       # Bitcoin and Knots apps have one too), so the bare name could reach theirs.
