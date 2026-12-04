@@ -208,7 +208,14 @@ try:
     ni = rpc(port, 'getnetworkinfo')
     check('starts with the app\'s exact flags, as uid 1000', True)
     check(f'subversion is BCHN {want_version}', f'Bitcoin Cash Node:{want_version}' in ni.get('subversion', ''), ni.get('subversion'))
-    check('the transition rpcauth login is accepted too', rpc(port, 'getblockcount', auth=LEGACY) == 0)
+    if any(f.startswith('-rpcauth=bchn:') for f in FLAGS):
+        check('the transition rpcauth login is accepted too', rpc(port, 'getblockcount', auth=LEGACY) == 0)
+    else:
+        try:
+            rpc(port, 'getblockcount', auth=LEGACY)
+            check('the retired shared login is refused', False)
+        except Exception:
+            check('the retired shared login is refused', True)
     try:
         rpc(port, 'getblockcount', auth=('bchn', 'wrong'))
         check('a wrong password is refused', False)
