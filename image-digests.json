@@ -1,10 +1,10 @@
 {
   "bchn-dashboard": {"digest": "sha256:41c3989f19fe418be8af9d8442fd5ee9850f108cc318a1bd4433877abbae6fa1", "tags": ["db30e426ea243b426e5f5152f20941905352fc1d", "latest"]},
-  "solostrike-cash-dashboard": {"digest": "sha256:60b9fa670c70f37e4576aae4228a5a4673bdbd434efe5a8619a8b9db9ffffe8c", "tags": ["db30e426ea243b426e5f5152f20941905352fc1d", "latest"]},
+  "solostrike-cash-dashboard": {"digest": "sha256:d87c10db9108caa1432c552b8c8025a041f16883ce53397c845ca824b449a901", "tags": ["de5bab336c06fddf5c5a4acd71f303c865c46413", "latest"]},
   "asicseer-pool": {"digest": "sha256:ea9e91834ae8d1ea9d90074349c93789fe0bb7bf15844e5a15c1bd96bbfb5188", "tags": ["db30e426ea243b426e5f5152f20941905352fc1d", "latest"]},
   "lonestrike-sv2-pool": {"digest": "sha256:2772216fdc33db965ad51251ee210df23f7ba43def00a11947634000b45678f5", "tags": ["e3e254ebf7d8fb12c74864f2495cff184d2340e7", "latest"]},
   "bchn-sv2-bridge": {"digest": "sha256:74fd731d11fc642832e0f80fdcae1e732394933ed64d74aaae8e1f375eae2d5d", "tags": ["db30e426ea243b426e5f5152f20941905352fc1d", "latest"]},
-  "fulcrum-info": {"digest": "sha256:bfa970749aa7a876e82ca7b903f0efa77aaef1a05d7be37407af87f864fa1c6a", "tags": ["db30e426ea243b426e5f5152f20941905352fc1d", "latest"]},
+  "fulcrum-info": {"digest": "sha256:de8942c62e72c6d7c8f4988f3c5d45e58cfb34c901f3babc5bbfb81ccf10fd46", "tags": ["de5bab336c06fddf5c5a4acd71f303c865c46413", "latest"]},
   "bch-explorer-frontend": {"digest": "sha256:a504ba81ce5246073939023a6f5d6a9120ec0f88926308ae72712aec890c836b", "tags": ["a882733329df5bd80b5db9708b445c17de9925c5", "latest"]},
   "bch-explorer-backend": {"digest": "sha256:97324c7580ef5aa706ae01c184bd9197fe3d8d890939f156ff124fe4da2ded81", "tags": ["a882733329df5bd80b5db9708b445c17de9925c5", "latest"]}
 }
