@@ -347,6 +347,122 @@ if args.full:
     check('the pool behaves the same on both (no crash, no restart)',
           (old['fpe'], old['restarts'] <= 1, old['auth']) == (new['fpe'], new['restarts'] <= 1, new['auth']), (old, new))
 
+    # A real block through the real pool. Mainnet rules, difficulty 1 (the
+    # lowest any non-test chain allows): a node holding only the genesis block,
+    # the pool image with its difficulty set to 1 the way the dashboard's
+    # "Pool difficulty" card writes it, and a small CPU miner (tests/bchn/
+    # miner.c) grinding the pool's own stratum job, about 2^32 hashes. The
+    # share the miner submits is a block solve; the pool must hand it to this
+    # node, and this node must make it the tip.
+    print('LoneStrike Cash pool mines a real difficulty-1 block on this node', flush=True)
+    import threading
+    miner_bin = tempfile.mktemp(prefix='miner-')
+    sh('gcc', '-O3', '-march=native', '-pthread', '-o', miner_bin, f'{REPO}/tests/bchn/miner.c', '-lcrypto')
+    pool_dir = tempfile.mkdtemp(prefix='pool-')
+    os.makedirs(f'{pool_dir}/config')
+    open(f'{pool_dir}/config/diff', 'w').write('1 1 0')
+    sudo('chmod', '-R', '777', pool_dir)
+    try:
+        pa = start_node('main-a', args.image, datadir('1000:1000'), user='1000:1000',
+                        extra=MAIN_EXTRA + ('-connect=0',), chain='main')
+        docker('run', '-d', '--name', 'main-b', '--network', NET, '--platform', PLAT, '--user', '1000:1000',
+               '-v', f'{datadir("1000:1000")}:/data', '--entrypoint', 'bitcoind', args.image,
+               '-datadir=/data', '-printtoconsole', '-connect=main-a:8335', '-port=8336', *MAIN_EXTRA)
+        wait(lambda: rpc(pa, 'getconnectioncount') >= 1, 120, 'the second node to connect')
+        genesis = rpc(pa, 'getbestblockhash')
+        docker('run', '-d', '--name', 'pool', '--network', NET, '-p', '127.0.0.1::3333', '-v', f'{pool_dir}:/pool',
+               '-e', 'RPC_HOST=main-a', '-e', 'RPC_PORT=8332', '-e', f'RPC_USER={RPC_USER}',
+               '-e', f'RPC_PASS={RPC_PASS}', '-e', 'ZMQ_ENDPOINT=tcp://main-a:28332', '-e', f'BCH_ADDRESS={MAIN_ADDR}',
+               POOL_IMAGE)
+        sport = int(docker('port', 'pool', '3333/tcp').stdout.strip().splitlines()[0].rsplit(':', 1)[1])
+
+        msgs, lock = [], threading.Lock()
+        def open_session():
+            sock = socket.create_connection(('127.0.0.1', sport), timeout=10)
+            f = sock.makefile('rwb')
+            for o in ({'id': 1, 'method': 'mining.subscribe', 'params': ['lonestrike-test/1.0']},
+                      {'id': 2, 'method': 'mining.authorize', 'params': [MAIN_ADDR, 'x']}):
+                f.write((json.dumps(o) + '\n').encode()); f.flush()
+            sub = auth = notify = None
+            t0 = time.time()
+            while time.time() - t0 < 30 and not (sub and auth is not None and notify):
+                line = f.readline()
+                if not line:
+                    raise RuntimeError('pool closed the connection')
+                m = json.loads(line)
+                if m.get('id') == 1:
+                    sub = m['result']
+                elif m.get('id') == 2:
+                    auth = m.get('result')
+                elif m.get('method') == 'mining.notify' and auth is not None:
+                    notify = m['params']
+            if not (sub and notify):
+                raise RuntimeError(f'no work: auth={auth}')
+            return sock, f, sub, auth, notify
+        sock, f, sub, auth, notify = wait(open_session, 180, 'stratum work from the pool')
+        sock.settimeout(None)
+        def reader():                     # keep draining the pool's messages while the miner grinds
+            try:
+                for line in f:
+                    with lock:
+                        msgs.append(json.loads(line))
+            except Exception:
+                pass
+        threading.Thread(target=reader, daemon=True).start()
+        check('the pool authorizes the miner (difficulty set to 1)', auth is True, auth)
+
+        job, prevhash, coinb1, coinb2, branch, version, nbits, ntime = notify[:8]
+        en1, en2size = sub[1], sub[2]
+        pb = bytes.fromhex(prevhash)
+        swapped = b''.join(pb[i:i + 4][::-1] for i in range(0, 32, 4))
+        hprev = swapped if swapped[::-1].hex() == genesis else pb[::-1]
+        check('the job builds on the genesis block', hprev[::-1].hex() == genesis, (prevhash, genesis))
+        target = (int(nbits, 16) & 0xffffff) << (8 * ((int(nbits, 16) >> 24) - 3))
+        threads = str(os.cpu_count() or 2)
+        t0, found = time.time(), None
+        for e2 in range(64):
+            en2 = e2.to_bytes(en2size, 'big').hex()
+            cbtx = bytes.fromhex(coinb1 + en1 + en2 + coinb2)
+            root = dsha(cbtx)
+            for b in branch:
+                root = dsha(root + bytes.fromhex(b))
+            hdr = (struct.pack('<I', int(version, 16)) + hprev + root + struct.pack('<I', int(ntime, 16))
+                   + struct.pack('<I', int(nbits, 16)) + b'\0' * 4)
+            out = sh(miner_bin, hdr.hex(), f'{target:064x}', threads, timeout=1800).stdout.split()
+            print(f'    extranonce2 {en2}: {" ".join(out)} after {time.time() - t0:.0f}s', flush=True)
+            if out and out[0] == 'FOUND':
+                found = (en2, out[1], hdr[:76] + struct.pack('<I', int(out[1], 16)))
+                break
+            if time.time() - t0 > 1500:
+                break
+        check('the miner finds a difficulty-1 solution for the pool\'s job', found is not None)
+        if found is None:
+            raise RuntimeError('no difficulty-1 solution found in the time allowed')
+        bh = dsha(found[2])[::-1].hex()
+        f.write((json.dumps({'id': 4, 'method': 'mining.submit',
+                             'params': [MAIN_ADDR, job, found[0], ntime, found[1]]}) + '\n').encode()); f.flush()
+        got = None
+        try:
+            got = wait(lambda: rpc(pa, 'getblockcount') == 1 and rpc(pa, 'getbestblockhash'), 60, 'the pool\'s block')
+        except Exception as e:
+            print(f'    not accepted: {e}', flush=True)
+        with lock:
+            verdict = next((m for m in msgs if m.get('id') == 4), None)
+        print(f'    pool answered the submit: {json.dumps(verdict)[:200]}', flush=True)
+        log = docker('logs', 'pool', check=False)
+        tail = [l for l in (log.stdout + log.stderr).splitlines() if 'H/s' not in l][-15:]
+        print('    ---- pool log ----\n      ' + '\n      '.join(tail), flush=True)
+        check('this node accepts the pool\'s block and makes it the tip', got == bh, (got, bh))
+        if got == bh:
+            cb = rpc(pa, 'getblock', [bh, 2])['tx'][0]
+            check('the block pays the miner\'s address (solo)',
+                  any(o['scriptPubKey']['hex'] == SPK for o in cb['vout']), [o['scriptPubKey'].get('hex') for o in cb['vout']])
+            check('and carries the /LoneStrike Cash/ tag', '/LoneStrike Cash/'.encode().hex() in cb['vin'][0]['coinbase'])
+        sock.close()
+    finally:
+        for c in ('pool', 'main-a', 'main-b'):
+            docker('rm', '-f', c, check=False)
+
     print('SV2 bridge (this repo\'s code) on this node', flush=True)
     r = docker('run', '--rm', '--network', NET, '-v', f'{REPO}/sv2/bridge:/app:ro', '-v', f'{REPO}/tests/bchn:/t:ro',
                '-e', f'URL=http://bchn-new:{RPC_PORT}', '-e', f'U={RPC_USER}', '-e', f'P={RPC_PASS}', '-e', f'SPK={SPK}',

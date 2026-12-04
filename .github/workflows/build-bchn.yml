@@ -9,7 +9,8 @@ name: Build bitcoin-cash-node
 #                        test also upgrades a 29.0.0 data directory, mines a
 #                        block through the real LoneStrike Cash pool and the SV2
 #                        bridge, and runs Fulcrum and the node dashboard on it.
-#   publish              multi-arch build and push, tagged v<version> and <sha>
+#   publish              multi-arch build and push, tagged v<version> and <sha>,
+#                        only when bchn/ itself changed
 
 on:
   workflow_dispatch:
@@ -46,9 +47,25 @@ jobs:
         run: |
           for c in $(docker ps -aq); do echo "===== $(docker inspect -f '{{.Name}}' $c)"; docker logs --tail 200 $c 2>&1; done
 
-  publish:
-    needs: test
+  # Publishes only when the image itself changed: a test-only push must not
+  # rebuild it under the same version tag with a new digest.
+  changes:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.filter.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            image:
+              - 'bchn/**'
+
+  publish:
+    needs: [test, changes]
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
