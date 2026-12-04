@@ -23,6 +23,20 @@ services:
     restart: on-failure
     environment:
       HOME: /tmp
+      TOR_CONTROL_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_TOR_CONTROL_PASS}
+    # The control port (9051) can be reached by every app on the network, so it
+    # gets this Umbrel's own password, hashed here at start. Without one, tor is
+    # not started at all: a control port with no password would be worse.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -z "$${TOR_CONTROL_PASS:-}" ]; then echo "[tor] no control password from umbrelOS; not starting" >&2; exit 1; fi
+        h="$$(tor --quiet --hash-password "$$TOR_CONTROL_PASS" | tail -n 1)"
+        case "$$h" in 16:*) ;; *) echo "[tor] could not hash the control password" >&2; exit 1 ;; esac
+        # Tor ADDS a command-line HashedControlPassword to any in the torrc, so
+        # drop those first: an older torrc held the published password's hash.
+        grep -v '^[[:space:]]*HashedControlPassword' /etc/tor/torrc > /tmp/torrc
+        exec tor -f /tmp/torrc HashedControlPassword "$$h"
     volumes:
       - ${APP_DATA_DIR}/torrc:/etc/tor/torrc:ro
       - ${APP_DATA_DIR}/data/tor:/data
@@ -62,6 +76,9 @@ services:
       - -disablewallet=1
       - -maxconnections=64
       - -zmqpubhashblock=tcp://0.0.0.0:28332   # for LoneStrike Cash (lowest-latency)
+      # Tor control password (exports.sh). On the command line it wins over the
+      # torpassword= line older dashboards wrote into bitcoin.conf.
+      - -torpassword=${APP_SSLABS_BITCOIN_CASH_NODE_TOR_CONTROL_PASS}
     ports:
       - 8335:8335   # BCH P2P — forward this on your router for clearnet inbound peers
 
@@ -75,7 +92,7 @@ services:
       - bitcoind
     environment:
       PORT: 3000
-      APP_VERSION: v29.1.38
+      APP_VERSION: v29.1.39
       TOR_IP: ${APP_SSLABS_BITCOIN_CASH_NODE_TOR_IP}
       RPC_HOST: bitcoind
       RPC_PORT: "8332"
