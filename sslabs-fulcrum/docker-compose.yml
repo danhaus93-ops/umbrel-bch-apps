@@ -77,8 +77,12 @@ services:
     restart: on-failure
     environment:
       # /tip asks the node for its height with this login (read-only, fixed request).
+      NODE_RPC_URL: http://sslabs-bitcoin-cash-node_bitcoind_1:8332
       RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
       RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
+      # By container name: the bare "fulcrum" alias is shared on
+      # umbrel_main_network (the Bitcoin Fulcrum app uses it too).
+      FULCRUM_STATS_URL: http://sslabs-fulcrum_fulcrum_1:8081
     volumes:
       - ${APP_DATA_DIR}/data/fulcrum:/fdata:ro
     depends_on:

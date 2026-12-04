@@ -1,0 +1,30 @@
+#!/bin/sh
+# Sourced by nginx's entrypoint before it renders /etc/nginx/templates.
+#
+#   NODE_RPC_URL       where /tip asks the node for its height
+#   FULCRUM_STATS_URL  where /stats reads Fulcrum's stats
+#   RPC_USER/RPC_PASS  the node login, turned into the Basic-auth value /tip sends
+#
+# Nothing is baked into the image. The defaults are the community app's
+# container names; the App Store app passes its own. Each URL must be
+# http(s)://host[:port], so a bad value cannot add nginx directives; anything
+# else falls back to the default. Must never fail: the entrypoint runs with
+# `set -e`, and an unset variable would leave a literal ${...} that nginx
+# refuses to start with.
+_lsc_url_ok() {
+  printf '%s' "$1" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?$'
+}
+if [ -z "${NODE_RPC_URL:-}" ]; then
+  NODE_RPC_URL="http://sslabs-bitcoin-cash-node_bitcoind_1:8332"
+elif ! _lsc_url_ok "$NODE_RPC_URL"; then
+  echo "16-settings.envsh: NODE_RPC_URL is not http(s)://host[:port]; using the default" >&2
+  NODE_RPC_URL="http://sslabs-bitcoin-cash-node_bitcoind_1:8332"
+fi
+if [ -z "${FULCRUM_STATS_URL:-}" ]; then
+  FULCRUM_STATS_URL="http://sslabs-fulcrum_fulcrum_1:8081"
+elif ! _lsc_url_ok "$FULCRUM_STATS_URL"; then
+  echo "16-settings.envsh: FULCRUM_STATS_URL is not http(s)://host[:port]; using the default" >&2
+  FULCRUM_STATS_URL="http://sslabs-fulcrum_fulcrum_1:8081"
+fi
+RPC_BASIC_AUTH="$(printf '%s:%s' "${RPC_USER:-}" "${RPC_PASS:-}" | base64 | tr -d '\n')" || RPC_BASIC_AUTH=""
+export NODE_RPC_URL FULCRUM_STATS_URL RPC_BASIC_AUTH

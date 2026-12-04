@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.39"
+version: "29.1.40"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -19,11 +19,9 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  Security fix: the node's Tor helper now uses a control password unique to
-  your Umbrel. Until now it used one that was public, so another app on your
-  Umbrel could shut Tor down or change its settings, which in "All traffic via
-  Tor" mode would cut your node off. Nothing to do; Tor and your onion address
-  keep working.
+  The dashboard now reaches this node by its own container name. Before, it
+  used the generic name "bitcoind", which the Bitcoin and Knots apps also use,
+  so with one of them installed it could talk to the wrong node.
 developer: LoneStrike Labs
 website: https://bitcoincashnode.org
 dependencies: []

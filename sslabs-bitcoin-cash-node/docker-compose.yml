@@ -92,9 +92,11 @@ services:
       - bitcoind
     environment:
       PORT: 3000
-      APP_VERSION: v29.1.39
+      APP_VERSION: v29.1.40
       TOR_IP: ${APP_SSLABS_BITCOIN_CASH_NODE_TOR_IP}
-      RPC_HOST: bitcoind
+      # By container name: "bitcoind" is shared on umbrel_main_network (the
+      # Bitcoin and Knots apps have one too), so the bare name could reach theirs.
+      RPC_HOST: sslabs-bitcoin-cash-node_bitcoind_1
       RPC_PORT: "8332"
       RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
       RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}

@@ -1,17 +1,32 @@
-## Umbrel Community App Store Template
+# LoneStrike Labs: Bitcoin Cash apps for Umbrel
 
-This repository is a template to create an Umbrel Community App Store. These additional app stores allow developers to distribute applications without submitting to the [Official Umbrel App Store](https://github.com/getumbrel/umbrel-apps).
+This repository is a community app store for [umbrelOS](https://umbrel.com). It also holds the source for every image those apps run.
 
-## How to use:
+| App | Folder | What it is |
+| --- | --- | --- |
+| Bitcoin Cash Node | `sslabs-bitcoin-cash-node/` | BCHN full node with a status dashboard (`dashboard/`) and an optional Tor sidecar |
+| LoneStrike Cash | `sslabs-solostrike-cash/` | Zero-fee solo mining pool: asicseer-pool for Stratum V1, plus a Stratum V2 pool fed by a BCHN template provider (`sv2/`) |
+| Fulcrum (BCH) | `sslabs-fulcrum/` | Electrum server for wallets, with a small status page (`sslabs-fulcrum/web/`) |
+| Bitcoin Cash Explorer | `sslabs-bch-explorer/` | Block explorer (`bch-explorer/`, a fork of mempool) |
 
-1. Start by clicking the "Use this template" button located above.
-2. Assign an ID and name to your app store within the `umbrel-app-store.yml` file. This file specifies two important attributes:
-    - `id` - Acts as a unique prefix for every app within your Community App Store. You must start your application's ID with your app store's ID. For instance, in this template, the app store ID is `sparkles`, and there's an app named `hello world`. Consequently, the app's ID should be: `sparkles-hello-world`.
-    - `name` - This is the name of the Community App Store displayed in the umbrelOS UI.
-3. Change the name of the `sparkles-hello-world` folder to match your app's ID. The app ID is for you to decide. For example, if your app store ID is `whistles`, and your app is named My Video Downloader, you could set its app ID to `whistles-my-video-downloader`, and rename the folder accordingly.
-4. Next, enter your app's listing details in the `whistles-my-video-downloader/umbrel-app.yml`. These are displayed in the umbrelOS UI.
-5. Include the necessary Docker services in `whistles-my-video-downloader/docker-compose.yml`.
-6. That's it! Your Community App Store, featuring your unique app, is now set up and ready to go. To use your Community App Store, you can add its GitHub url the umbrelOS user interface as shown in the following demo:
+Bitcoin Cash Node, Fulcrum (as `fulcrum-bch`) and the Explorer (as `bch-explorer`) are also in the official Umbrel App Store. LoneStrike Cash is under review there.
 
+To add this store in umbrelOS, go to **App Store → ⋯ → Community App Stores** and paste `https://github.com/danhaus93-ops/umbrel-bch-apps`.
 
-https://user-images.githubusercontent.com/10330103/197889452-e5cd7e96-3233-4a09-b475-94b754adc7a3.mp4
+## Images
+
+GitHub Actions builds every image from this repository and publishes it to `ghcr.io/danhaus93-ops/*`. Each image is tagged with the commit it was built from, and `image-digests.json` records the digests. Third-party source is pinned to a specific commit:
+- asicseer-pool: `sslabs-solostrike-cash/pool/Dockerfile`
+- SRI `sv2-apps`: `sv2/pool/Dockerfile`
+
+## Security
+
+Please report vulnerabilities privately through this repository's **Security → Report a vulnerability**.
+
+None of these apps takes credentials from this repository. RPC logins, Tor control and database passwords are derived per device from the Umbrel seed (`exports.sh`). Each dashboard asks for its umbrelOS app password before it changes anything.
+
+## License
+
+The code in this repository is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only), except where a directory says otherwise:
+- `bch-explorer/` is a fork of [mempool](https://github.com/mempool/mempool) and keeps its own notices and license (AGPL-3.0-or-later; see `bch-explorer/LICENSE`).
+- Third-party software built into the images, such as Bitcoin Cash Node, asicseer-pool, the Stratum V2 reference implementation, Fulcrum and Tor, stays under its own license.

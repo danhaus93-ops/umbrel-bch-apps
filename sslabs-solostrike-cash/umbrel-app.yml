@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.4.75"
+version: "1.4.76"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,13 +78,8 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  Uses the Bitcoin Cash Node app's new RPC password, which is unique to your
-  Umbrel. Until now every LoneStrike app reached the node with one shared
-  password that was public, and other apps on your Umbrel could use it too.
-  Mining keeps running whichever of the two apps you update first; update
-  Bitcoin Cash Node to 29.1.38 as well. The pool is now built from a pinned
-  asicseer-pool source. Coming from 1.4.73 or older: changing a setting now
-  needs the app password, which umbrelOS shows when you open the app (right-
-  click the icon to see it again).
+  The Stratum V2 pool now finds its template provider by this app's own
+  container name. Before, it used a generic name that another app on your
+  Umbrel could share, so it could have connected to the wrong one.
 submitter: LoneStrike Labs
 submission: https://github.com/danhaus93-ops/umbrel-bch-apps
