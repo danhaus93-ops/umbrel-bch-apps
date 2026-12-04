@@ -314,9 +314,29 @@ if args.full:
                 break
         send({'id': 4, 'method': 'mining.submit', 'params': [ADDR, job, en2, ntime, f'{nonce:08x}']})
         bh = dsha(hdr)[::-1].hex()
-        got = wait(lambda: rpc(node_port, 'getblockcount') > h0 and rpc(node_port, 'getbestblockhash'), 60,
-                   'the block the pool submitted')
+        verdict = None
+        s.settimeout(15)
+        try:
+            while verdict is None:
+                m = json.loads(f.readline())
+                if m.get('id') == 4:
+                    verdict = m
+        except Exception as e:
+            verdict = f'no answer: {e}'
+        print('    pool answered the submit:', json.dumps(verdict)[:300], flush=True)
+        try:
+            got = wait(lambda: rpc(node_port, 'getblockcount') > h0 and rpc(node_port, 'getbestblockhash'), 60,
+                       'the block the pool submitted')
+        except Exception as e:
+            got = None
+            l = docker('logs', '--tail', '120', 'pool', check=False)
+            print('---- pool log ----\n' + l.stdout + l.stderr, flush=True)
+            l = docker('logs', '--tail', '40', 'bchn-new', check=False)
+            print('---- node log ----\n' + l.stdout + l.stderr, flush=True)
+            print(f'---- ours: header {hdr.hex()} hash {bh}\n     coinbase {cbtx.hex()}\n     notify {json.dumps(notify)[:900]}', flush=True)
         check('a block solved over stratum is accepted by this node', got == bh, (got, bh))
+        if got != bh:
+            raise RuntimeError('pool block not accepted; see logs above')
         blk = rpc(node_port, 'getblock', [bh, 2])
         coinbase = blk['tx'][0]
         check('it pays the miner\'s address (solo)', any(o['scriptPubKey']['hex'] == SPK for o in coinbase['vout']),
