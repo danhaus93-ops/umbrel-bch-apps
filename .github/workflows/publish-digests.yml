@@ -10,9 +10,10 @@ name: Publish image digests
 on:
   workflow_dispatch:
   push:
+    branches: [ master, main ]
     paths: ['.github/workflows/publish-digests.yml']
   workflow_run:
-    workflows: ["Build app images", "Build bchn-sv2-bridge", "Build BCH Explorer images", "Build lonestrike-sv2-pool"]
+    workflows: ["Build app images", "Build bchn-sv2-bridge", "Build BCH Explorer images", "Build lonestrike-sv2-pool", "Build bitcoin-cash-node"]
     types: [completed]
 
 permissions:
@@ -29,7 +30,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          IMAGES="bchn-dashboard solostrike-cash-dashboard asicseer-pool lonestrike-sv2-pool bchn-sv2-bridge fulcrum-info bch-explorer-frontend bch-explorer-backend"
+          IMAGES="bchn-dashboard solostrike-cash-dashboard asicseer-pool lonestrike-sv2-pool bchn-sv2-bridge fulcrum-info bch-explorer-frontend bch-explorer-backend bitcoin-cash-node"
           echo '{' > image-digests.json
           first=1
           for img in $IMAGES; do
