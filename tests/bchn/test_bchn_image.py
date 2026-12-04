@@ -322,6 +322,8 @@ if args.full:
             time.sleep(15)
             log = docker('logs', 'pool', check=False)
             text = log.stdout + log.stderr
+            tail = [l for l in text.splitlines() if 'H/s' not in l][-25:]
+            print(f'    ---- pool log ({label}) ----\n      ' + '\n      '.join(tail), flush=True)
             return {'auth': auth, 'on_tip': on_tip, 'connected': 'Connected to bitcoind' in text,
                     'fpe': text.count('Floating point exception'), 'restarts': text.count('(re)starting'),
                     'gbt_height': gbt.get('height'), 'gbt_bits': gbt.get('bits'),
