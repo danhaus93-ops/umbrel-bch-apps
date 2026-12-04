@@ -160,6 +160,11 @@ def datadir(owner):
     return d
 
 def start_node(name, image, data, user=None, extra=()):
+    # Test-only: a regtest node has no peers, and BCHN refuses getblocktemplate
+    # ("Bitcoin is not connected!") without one unless told otherwise. Not an
+    # app flag; only the image under test gets it (the pool and bridge need GBT).
+    if image == args.image:
+        extra = ('-allowunconnectedmining=1',) + tuple(extra)
     docker('rm', '-f', name, check=False)
     cmd = ['run', '-d', '--name', name, '--network', NET, '--platform', PLAT,
            '-p', f'127.0.0.1::{RPC_PORT}', '-v', f'{data}:/data', '--entrypoint', 'bitcoind']
