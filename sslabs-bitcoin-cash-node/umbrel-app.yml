@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.43"
+version: "29.1.44"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -22,17 +22,10 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  Fixes onion peers after a restart. With "Keep onion peers connected" on, the
-  node could go about 80 minutes without them after the app updated or
-  restarted, or after a Tor or storage switch: the dashboard asked for them
-  while the node was still starting and did not ask again. It now checks what
-  the node really holds and asks again as soon as the node answers.
-
-
-  New in 29.1.42: Pruned mode, for a small disk. Under Storage mode in the
-  app, switch to Pruned and pick how much to keep (10 GB by default). Solo
-  mining with LoneStrike Cash keeps working; Fulcrum and the Bitcoin Cash
-  Explorer need the whole chain. Nothing changes unless you switch.
+  Retires the old shared RPC password. Only the password unique to your Umbrel
+  works now. If you have not updated them since early December 2026, update
+  LoneStrike Cash (1.4.75 or later), Fulcrum (1.3.7 or later) and the Explorer
+  (3.11.27 or later) first, or they will lose their connection to the node.
 developer: LoneStrike Labs
 website: https://bitcoincashnode.org
 dependencies: []

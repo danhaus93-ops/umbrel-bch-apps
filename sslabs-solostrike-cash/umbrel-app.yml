@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.4.78"
+version: "1.4.79"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,12 +78,8 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  Works with a pruned Bitcoin Cash Node (the node's new Pruned mode, 29.1.42).
-  The found-blocks list reads each new block from the node; a pruned node has
-  deleted its old blocks, and a list left behind them (easy while the node
-  syncs) stopped finding blocks altogether. It now starts from the oldest
-  block the node still has. A fresh install also waits for the node to finish
-  syncing before it starts looking, instead of crawling through years of
-  history first. Mining itself was never affected.
+  Stops carrying the old shared RPC password. LoneStrike Cash now only uses the
+  Bitcoin Cash Node password that is unique to your Umbrel; update Bitcoin Cash
+  Node to 29.1.38 or later if you have not already.
 submitter: LoneStrike Labs
 submission: https://github.com/danhaus93-ops/umbrel-bch-apps
