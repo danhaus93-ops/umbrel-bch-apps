@@ -644,7 +644,13 @@ function writeNodeMode(mode, mib) {
 // umbrel_main_network (a running container's name resolves there). Looked up
 // in the background at most once a minute: a slow resolver must never hold up
 // /api/status, so this returns the last answer at once.
-const FULL_NODE_APPS = [['Fulcrum', 'sslabs-fulcrum_fulcrum_1'], ['Bitcoin Cash Explorer', 'sslabs-bch-explorer_api_1']];
+// The defaults are this store's apps; an install whose Fulcrum and Explorer
+// have other names (the Umbrel App Store's) lists them in FULL_NODE_APPS:
+// "Fulcrum=fulcrum-bch_fulcrum_1,Bitcoin Cash Explorer=bch-explorer_api_1".
+const FULL_NODE_APPS = (process.env.FULL_NODE_APPS || '').split(',')
+  .map((e) => e.split('=').map((x) => x.trim()))
+  .filter((e) => e.length === 2 && e[0] && /^[a-z0-9][a-z0-9_.-]*$/i.test(e[1]));
+if (!FULL_NODE_APPS.length) FULL_NODE_APPS.push(['Fulcrum', 'sslabs-fulcrum_fulcrum_1'], ['Bitcoin Cash Explorer', 'sslabs-bch-explorer_api_1']);
 let fullNodeApps = { at: 0, names: [], busy: false };
 function fullNodeAppsInstalled() {
   if (!fullNodeApps.busy && Date.now() - fullNodeApps.at > 60000) {

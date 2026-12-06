@@ -91,7 +91,8 @@ function snapshot(dir) {
 (async () => {
   const rpcSrv = await fakeRpc.start({ user: RPC_USER, pass: RPC_PASS });
   const mutations = () => rpcSrv.calls.filter((c) => MUTATING.has(c.method));
-  const s = await boot(rpcSrv.port, { APP_PASSWORD: PASSWORD, STORAGE_MODE_SWITCH: 'on' });
+  // FULL_NODE_APPS: "localhost" stands in for an installed Fulcrum (any name that resolves)
+  const s = await boot(rpcSrv.port, { APP_PASSWORD: PASSWORD, STORAGE_MODE_SWITCH: 'on', FULL_NODE_APPS: 'Fulcrum=localhost' });
   try {
     // ---- reads stay open; the page and umbrelOS depend on them --------------
     check('GET /healthz is open', (await req(s.port, 'GET', '/healthz')).status === 200);
@@ -233,6 +234,9 @@ function snapshot(dir) {
     const sf = await req(s.port, 'GET', '/api/status');
     check('  ...status: set to full, applied', sf.json && sf.json.storage && sf.json.storage.configured.mode === 'full'
       && sf.json.storage.applied === true, sf.json && sf.json.storage);
+    const sa = await req(s.port, 'GET', '/api/status');
+    check('storage: an installed app that needs the whole chain is named (FULL_NODE_APPS)',
+      sa.json && sa.json.storage && JSON.stringify(sa.json.storage.apps_needing_full) === '["Fulcrum"]', sa.json && sa.json.storage);
     for (const [text, mode, mib] of [['pruned banana\n', 'pruned', 10000], ['pruned 100\n', 'pruned', 550], ['pruned 7000\r\n', 'pruned', 7000], [' pruned 7000\n', 'full', null]]) {
       fs.writeFileSync(modeFile, text);
       const r = await req(s.port, 'GET', '/api/status');
