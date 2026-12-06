@@ -159,7 +159,7 @@ services:
       - bitcoind
     environment:
       PORT: 3000
-      APP_VERSION: v29.1.42
+      APP_VERSION: v29.1.43
       # bitcoind above starts through the storage-mode script, so the
       # dashboard may offer the Full/Pruned switch (it writes data/bitcoind/node-mode).
       STORAGE_MODE_SWITCH: "on"

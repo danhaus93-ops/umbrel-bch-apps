@@ -36,6 +36,9 @@ if [ ! -d ../../dashboard/node_modules/express ]; then
   (cd ../../dashboard && npm install --no-save --no-audit --no-fund --silent)
 fi
 node test_node_write_auth.js
+# "Keep onion peers connected" survives an app update, a node restart and a
+# dashboard restart (it used to go dead for ~80 minutes after each).
+node test_onion_pin_restart.js
 
 python3 test_frame_bounds.py
 # The bridge's consensus core, incl. salted templates (no duplicate SV2 jobs, issue #1).

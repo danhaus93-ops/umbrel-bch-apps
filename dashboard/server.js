@@ -386,10 +386,21 @@ async function onionKnown() {
   // slice), then freshest-seen
   return list.sort((a, b) => (b.seed ? 1 : 0) - (a.seed ? 1 : 0) || b.time - a.time);
 }
-// Reconcile desired vs actual. Never re-add a peer that is already connected,
-// and never retry a dead hidden service in a tight loop: bitcoind's own retry
-// under `add` is the backoff, so we only ever add each address once per boot.
-const onionAdded = new Set();
+// Reconcile desired vs actual. What counts as pinned is bitcoind's own
+// added-node list (getaddednodeinfo), never this process's memory: bitcoind
+// forgets every addnode when it restarts (an app update, a Tor or storage
+// switch), and an addnode sent while it is still starting fails. Trusting
+// memory, either one left "Keep onion peers connected" doing nothing for ~80
+// minutes after every restart (20 to retire the "pin", 60 cooling down).
+// Never re-add a peer that is connected or already added, and never retry a
+// dead hidden service in a tight loop: bitcoind's own retry under `add` is the
+// backoff, so each address is added once per bitcoind run.
+const onionAdded = new Set();      // onion addresses bitcoind holds as added nodes
+const ONION_EVERY_MS = Number(process.env.ONION_RECONCILE_MS) || 5 * 60 * 1000;   // tests shorten these
+const ONION_RETRY_MS = Number(process.env.ONION_RETRY_MS) || 30 * 1000;
+const ONION_FIRST_MS = Number(process.env.ONION_FIRST_MS) || 15 * 1000;
+let onionRetryTimer = null;
+let onionBusy = false;
 // A pinned address that never connects is a dead service; bitcoind's addnode
 // retry loop will hammer it forever, and every failure deepens the addrman
 // penalty that hides GOOD addresses from getnodeaddresses (the decay bug
@@ -437,12 +448,33 @@ const hostOfAddr = (a) => {
 };
 async function onionReconcile() {
   if (!onionPinOn()) return;
+  if (onionBusy) return;           // one round at a time (the retry and the timer can meet)
+  onionBusy = true;
   try {
-    const peers = await rpc('getpeerinfo').catch(() => []);
+    let peers, added;
+    try {
+      [peers, added] = await Promise.all([rpc('getpeerinfo'), rpc('getaddednodeinfo')]);
+    } catch (_) {
+      // The node is down or still starting: an addnode now would fail, and
+      // the next round is minutes away. Look again shortly.
+      clearTimeout(onionRetryTimer);
+      onionRetryTimer = setTimeout(() => { onionReconcile().catch(() => {}); }, ONION_RETRY_MS);
+      return;
+    }
     const live = new Set((peers || [])
       .filter((p) => /\.onion/.test(p.addr || ''))
       .map((p) => (p.addr || '').split(':')[0]));
     const nowMs = Date.now();
+    // What bitcoind really holds. Gone from it (it restarted, or the add never
+    // landed): not pinned, so it is added again below. Held by it but not by
+    // us (this dashboard restarted and bitcoind did not): ours to manage.
+    const held = new Set((added || []).map((a) => hostOfAddr(a.addednode)).filter((h) => /\.onion$/i.test(h)));
+    for (const addr of [...onionAdded]) {
+      if (!held.has(addr)) { onionAdded.delete(addr); onionPinAt.delete(addr); }
+    }
+    for (const addr of held) {
+      if (!onionAdded.has(addr)) { onionAdded.add(addr); onionPinAt.set(addr, nowMs); }
+    }
     for (const addr of onionAdded) {
       if (!onionPinAt.has(addr) && !live.has(addr)) onionPinAt.set(addr, nowMs);
     }
@@ -470,11 +502,19 @@ async function onionReconcile() {
       // The instruction wins until the user connects again.
       if (drops.has(o.address)) continue;
       if ((onionCooldown.get(o.address) || 0) > nowMs) continue;
+      try {
+        await rpc('addnode', [o.address + ':' + o.port, 'add']);
+      } catch (e) {
+        // "already added" is the state we want; anything else did not land
+        if (!/already added/i.test(String((e && e.message) || e))) continue;
+      }
       onionAdded.add(o.address);
       onionPinAt.set(o.address, nowMs);
-      await rpc('addnode', [o.address + ':' + o.port, 'add']).catch(() => {});
     }
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    onionBusy = false;
+  }
 }
 // Enforce blocks. A ban should make this redundant, but "should" is what the
 // last two attempts ran on: I asserted setban would hold and shipped twice
@@ -495,8 +535,8 @@ async function enforceDrops() {
 }
 setInterval(() => { enforceDrops().catch(() => {}); }, 10 * 1000);
 
-setInterval(() => { onionReconcile().catch(() => {}); }, 5 * 60 * 1000);
-setTimeout(() => { onionReconcile().catch(() => {}); }, 15000);
+setInterval(() => { onionReconcile().catch(() => {}); }, ONION_EVERY_MS);
+setTimeout(() => { onionReconcile().catch(() => {}); }, ONION_FIRST_MS);
 
 app.get('/api/onion', async (_req, res) => {
   try {
@@ -604,7 +644,13 @@ function writeNodeMode(mode, mib) {
 // umbrel_main_network (a running container's name resolves there). Looked up
 // in the background at most once a minute: a slow resolver must never hold up
 // /api/status, so this returns the last answer at once.
-const FULL_NODE_APPS = [['Fulcrum', 'sslabs-fulcrum_fulcrum_1'], ['Bitcoin Cash Explorer', 'sslabs-bch-explorer_api_1']];
+// The defaults are this store's apps; an install whose Fulcrum and Explorer
+// have other names (the Umbrel App Store's) lists them in FULL_NODE_APPS:
+// "Fulcrum=fulcrum-bch_fulcrum_1,Bitcoin Cash Explorer=bch-explorer_api_1".
+const FULL_NODE_APPS = (process.env.FULL_NODE_APPS || '').split(',')
+  .map((e) => e.split('=').map((x) => x.trim()))
+  .filter((e) => e.length === 2 && e[0] && /^[a-z0-9][a-z0-9_.-]*$/i.test(e[1]));
+if (!FULL_NODE_APPS.length) FULL_NODE_APPS.push(['Fulcrum', 'sslabs-fulcrum_fulcrum_1'], ['Bitcoin Cash Explorer', 'sslabs-bch-explorer_api_1']);
 let fullNodeApps = { at: 0, names: [], busy: false };
 function fullNodeAppsInstalled() {
   if (!fullNodeApps.busy && Date.now() - fullNodeApps.at > 60000) {

@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.42"
+version: "29.1.43"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -22,13 +22,17 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  New: Pruned mode, for running the node on a small disk. Under Storage mode
-  in the app, switch to Pruned and pick how much to keep (10 GB by default).
-  The node still checks every block but deletes old ones, and solo mining
-  with LoneStrike Cash keeps working. Fulcrum and the Bitcoin Cash Explorer
-  need the whole chain, so they stop working on a pruned node; the app warns
-  you if either is installed. Switching back to Full downloads the whole chain
-  again. Nothing changes unless you switch: your node stays Full.
+  Fixes onion peers after a restart. With "Keep onion peers connected" on, the
+  node could go about 80 minutes without them after the app updated or
+  restarted, or after a Tor or storage switch: the dashboard asked for them
+  while the node was still starting and did not ask again. It now checks what
+  the node really holds and asks again as soon as the node answers.
+
+
+  New in 29.1.42: Pruned mode, for a small disk. Under Storage mode in the
+  app, switch to Pruned and pick how much to keep (10 GB by default). Solo
+  mining with LoneStrike Cash keeps working; Fulcrum and the Bitcoin Cash
+  Explorer need the whole chain. Nothing changes unless you switch.
 developer: LoneStrike Labs
 website: https://bitcoincashnode.org
 dependencies: []
