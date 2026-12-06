@@ -5,10 +5,14 @@ and the other LoneStrike apps' own images against it, on regtest.
 Always (any platform):
   - the image runs bitcoind as uid 1000 by default and reports the version
     the Dockerfile names
-  - it starts with the app's exact bitcoind flags (rendered from the community
-    compose file, as umbrelOS would), answers RPC with the per-device login and
-    with the transition rpcauth login, publishes ZMQ hashblock, mines and
-    indexes regtest blocks, and shuts down cleanly
+  - it starts the way the community app starts it (its entrypoint script and
+    exact bitcoind flags, rendered from the compose file as umbrelOS would),
+    answers RPC with the per-device login and with the transition rpcauth
+    login, publishes ZMQ hashblock, mines and indexes regtest blocks, and
+    shuts down cleanly
+  - storage mode: full by default; "pruned <MiB>" in node-mode prunes to that
+    size and drops the tx index; back to "full" deletes the pruned chain (not
+    the node's other files) and starts it fresh with the tx index
 
 --full (amd64) also:
   - upgrade    data directories written by the image the apps ran before
@@ -101,8 +105,8 @@ SPK = '76a914' + H160.hex() + '88ac'
 def dsha(b):
     return hashlib.sha256(hashlib.sha256(b).digest()).digest()
 
-# ---- the app's bitcoind flags, rendered as umbrelOS would --------------------------
-def app_flags():
+# ---- the app's bitcoind service, rendered as umbrelOS would ------------------------
+def app_service():
     ovr = tempfile.mktemp(suffix='.yml')
     open(ovr, 'w').write('services:\n  app_proxy:\n    image: getumbrel/app-proxy:test\n')
     env = dict(os.environ, APP_DATA_DIR='/umbrel/app-data/sslabs-bitcoin-cash-node', APP_PASSWORD='p' * 64,
@@ -112,13 +116,21 @@ def app_flags():
                APP_SSLABS_BITCOIN_CASH_NODE_TOR_IP='10.21.22.50', APP_SSLABS_BITCOIN_CASH_NODE_NODE_IP='10.21.21.50')
     r = sh('docker', 'compose', '-f', f'{REPO}/sslabs-bitcoin-cash-node/docker-compose.yml', '-f', ovr,
            'config', '--format', 'json', env=env)
-    svc = json.loads(r.stdout)['services']['bitcoind']
-    assert svc['entrypoint'] == ['bitcoind'], svc['entrypoint']
-    # `compose config` writes a literal $ back as $$
-    return [a.replace('$$', '$') for a in svc['command']]
-FLAGS = app_flags()
-check('app flags rendered from the compose file', '-txindex=1' in FLAGS and f'-rpcpassword={RPC_PASS}' in FLAGS
+    return json.loads(r.stdout)['services']['bitcoind']
+SVC = app_service()
+# `compose config` writes a literal $ back as $$
+FLAGS = [a.replace('$$', '$') for a in SVC['command']]
+ENTRY = [a.replace('$$', '$') for a in (SVC.get('entrypoint') or [])]
+check('app flags rendered from the compose file', f'-rpcpassword={RPC_PASS}' in FLAGS
       and any(f.startswith('-zmqpubhashblock=') for f in FLAGS), FLAGS)
+# 29.1.42: the storage mode's flag (-txindex=1 or -prune=N) comes from the
+# entrypoint script, which reads node-mode. It is inline in the compose file:
+# an app update copies no other new file into the app's folder.
+check('bitcoind starts through the storage-mode script in its entrypoint, flags without a mode',
+      len(ENTRY) == 4 and ENTRY[:2] == ['/bin/sh', '-c'] and ENTRY[3] == 'node-start'
+      and 'exec bitcoind "$@" -txindex=1' in ENTRY[2] and 'exec bitcoind "$@" -txindex=0 "-prune=$mib"' in ENTRY[2]
+      and not any(f.startswith(('-txindex', '-prune')) for f in FLAGS)
+      and all(v.get('target') == '/data' for v in SVC.get('volumes', [])), (ENTRY[:2], ENTRY[3:], SVC.get('volumes')))
 
 # ---- node helpers ---------------------------------------------------------------
 def rpc(port, method, params=None, auth=(RPC_USER, RPC_PASS), timeout=120):
@@ -168,10 +180,16 @@ def start_node(name, image, data, user=None, extra=(), chain='regtest'):
     rpc_port = RPC_PORT if chain == 'regtest' else 8332
     docker('rm', '-f', name, check=False)
     cmd = ['run', '-d', '--name', name, '--network', NET, '--platform', PLAT,
-           '-p', f'127.0.0.1::{rpc_port}', '-v', f'{data}:/data', '--entrypoint', 'bitcoind']
+           '-p', f'127.0.0.1::{rpc_port}', '-v', f'{data}:/data']
     if user:
         cmd += ['--user', user]
-    docker(*cmd, image, *FLAGS, *(['-regtest'] if chain == 'regtest' else []), *extra)
+    net = ['-regtest'] if chain == 'regtest' else []
+    if image == args.image:
+        # as the app runs it: its entrypoint script adds the storage mode's flag
+        docker(*cmd, '--entrypoint', ENTRY[0], image, *ENTRY[1:], *FLAGS, *net, *extra)
+    else:
+        # the image the apps ran before 29.1.42, with the flags they gave it
+        docker(*cmd, '--entrypoint', 'bitcoind', image, *FLAGS, '-txindex=1', *net, *extra)
     port = int(docker('port', name, f'{rpc_port}/tcp').stdout.strip().splitlines()[0].rsplit(':', 1)[1])
     wait(lambda: rpc(port, 'getblockchaininfo'), 300 * SLOW, f'{name} RPC')
     return port
@@ -226,6 +244,77 @@ try:
     check('getblocktemplate answers the pool\'s request', gbt.get('height') == 4 and 'coinbasevalue' in gbt)
     code, logs = stop_node('bchn-new')
     check('shuts down cleanly (exit 0)', code == '0', (code, logs[-500:]))
+finally:
+    cleanup()
+
+# ---- every platform: storage mode, as the dashboard switches it --------------------
+print('storage mode: full -> pruned -> pruned (another size) -> full', flush=True)
+d = datadir('1000:1000')
+MIB = 1024 * 1024
+def set_mode(text):
+    sudo('sh', '-c', f'printf "%s\\n" "$0" > {d}/node-mode', text)
+def gone(path):
+    # the node writes as uid 1000; the runner may not be able to look inside
+    return sh(*(([] if os.geteuid() == 0 else ['sudo', '-n']) + ['test', '!', '-e', path]), check=False).returncode == 0
+try:
+    port = start_node('bchn-mode', args.image, d, user='1000:1000')
+    hashes = rpc(port, 'generatetoaddress', [5, ADDR])
+    cb = rpc(port, 'getblock', [hashes[0]])['tx'][0]
+    bci = rpc(port, 'getblockchaininfo')
+    # (a lookup by txid proves nothing here: BCHN still finds transactions with
+    # unspent outputs without any index, a deprecated fallback; the index's
+    # own directory is the evidence)
+    TXINDEX = f'{d}/regtest/indexes/txindex'
+    check('storage: full without a node-mode file (not pruned, tx index on)', bci.get('pruned') is False
+          and not gone(TXINDEX), bci)
+    stop_node('bchn-mode')
+    # stands in for what pruned -> full must keep: peers, settings, the onion key
+    sudo('sh', '-c', f'echo keep > {d}/regtest/onion_v3_private_key')
+
+    set_mode('pruned 550')
+    # a hand-added txindex line in bitcoin.conf must not stop pruned mode
+    # (the dashboard writes only Tor lines there, but people edit it)
+    sudo('sh', '-c', f'printf "txindex=1\\n" > {d}/bitcoin.conf')
+    port = start_node('bchn-mode', args.image, d, user='1000:1000')
+    bci = rpc(port, 'getblockchaininfo')
+    check('storage: "pruned 550" runs pruned with a 550 MiB target', bci.get('pruned') is True
+          and bci.get('prune_target_size') == 550 * MIB and bci.get('blocks') == 5, bci)
+    check('storage: pruned dropped the tx index (its directory is gone)', gone(TXINDEX))
+    check('storage: pruned: a transaction is still found by its block',
+          rpc(port, 'getrawtransaction', [cb, True, hashes[0]]).get('txid') == cb)
+    rpc(port, 'generatetoaddress', [1, ADDR])
+    gbt = rpc(port, 'getblocktemplate', [{'capabilities': ['coinbasetxn', 'workid', 'coinbase/append'], 'rules': []}])
+    check('storage: pruned still mines and serves the pool its template', rpc(port, 'getblockcount') == 6 and gbt.get('height') == 7)
+    code, logs = stop_node('bchn-mode')
+    check('storage: the start script says what it does', 'node-start: pruned mode, keeping the newest 550 MiB' in logs, logs[-400:])
+
+    set_mode('pruned 2000')
+    port = start_node('bchn-mode', args.image, d, user='1000:1000')
+    bci = rpc(port, 'getblockchaininfo')
+    check('storage: a new size takes effect (2000 MiB), chain kept', bci.get('prune_target_size') == 2000 * MIB
+          and bci.get('blocks') == 6, bci)
+    stop_node('bchn-mode')
+
+    set_mode('full')
+    port = start_node('bchn-mode', args.image, d, user='1000:1000')
+    bci = rpc(port, 'getblockchaininfo')
+    check('storage: back to full deletes the pruned chain and starts fresh (height 0, not pruned)',
+          bci.get('blocks') == 0 and bci.get('pruned') is False, bci)
+    check('storage: and keeps the node\'s other files (the onion key)',
+          sh(*(([] if os.geteuid() == 0 else ['sudo', '-n']) + ['cat', f'{d}/regtest/onion_v3_private_key']),
+             check=False).stdout.strip() == 'keep')
+    check('storage: the pruned marker is gone', gone(f'{d}/.pruned'))
+    rpc(port, 'generatetoaddress', [2, ADDR])
+    check('storage: full again: tx index on again', not gone(TXINDEX) and rpc(port, 'getblockcount') == 2)
+    code, logs = stop_node('bchn-mode')
+    check('storage: full again shuts down cleanly', code == '0', (code, logs[-400:]))
+
+    set_mode('pruned banana')
+    port = start_node('bchn-mode', args.image, d, user='1000:1000')
+    bci = rpc(port, 'getblockchaininfo')
+    check('storage: an unreadable size falls back to 10000 MiB, never to an error',
+          bci.get('pruned') is True and bci.get('prune_target_size') == 10000 * MIB, bci)
+    stop_node('bchn-mode')
 finally:
     cleanup()
 

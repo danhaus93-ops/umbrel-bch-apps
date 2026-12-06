@@ -8,6 +8,8 @@
  *   - ban peers for ten years       POST /api/peers/disconnect
  *   - dial an onion of its choosing  POST /api/onion {connect}
  *   - rewrite the Tor mode and stop the node   POST /api/tor
+ * 29.1.42 adds one more, guarded the same way from the start:
+ *   - switch the storage mode (deletes data) and stop the node   POST /api/node-mode
  * and read the node's RPC password out of GET /api/status.
  *
  * This boots the REAL server.js against a fake bitcoind and a throwaway node
@@ -89,7 +91,7 @@ function snapshot(dir) {
 (async () => {
   const rpcSrv = await fakeRpc.start({ user: RPC_USER, pass: RPC_PASS });
   const mutations = () => rpcSrv.calls.filter((c) => MUTATING.has(c.method));
-  const s = await boot(rpcSrv.port, { APP_PASSWORD: PASSWORD });
+  const s = await boot(rpcSrv.port, { APP_PASSWORD: PASSWORD, STORAGE_MODE_SWITCH: 'on' });
   try {
     // ---- reads stay open; the page and umbrelOS depend on them --------------
     check('GET /healthz is open', (await req(s.port, 'GET', '/healthz')).status === 200);
@@ -116,6 +118,8 @@ function snapshot(dir) {
       ['/api/onion', { pin: true }],
       ['/api/onion', { connect: ONION, port: 8333 }],
       ['/api/tor', { mode: 'off' }],
+      ['/api/node-mode', { mode: 'pruned', mib: 5500, confirm: true }],
+      ['/api/node-mode', { mode: 'full', confirm: true }],
       ['/api/connect/rpc', {}],
       ['/api/auth/check', {}],
     ];
@@ -146,7 +150,7 @@ function snapshot(dir) {
     const mal = await req(s.port, 'POST', '/api/tor', { raw: '{"mode":' });
     check('malformed JSON without a password is refused before it is parsed', mal.status === 401, [mal.status, mal.body]);
     check('NOTHING reached the node: no setban / disconnectnode / addnode / stop', mutations().length === m0, mutations().slice(m0));
-    check('NOTHING changed on disk: bitcoin.conf, drop list and onion pin untouched', snapshot(s.nodeDir) === before);
+    check('NOTHING changed on disk: bitcoin.conf, drop list, onion pin and node-mode untouched', snapshot(s.nodeDir) === before);
 
     // ---- the right password still works, end to end --------------------------
     const H = { 'X-Api-Key': PASSWORD };
@@ -181,6 +185,62 @@ function snapshot(dir) {
     check('  ...conf rewritten and the node asked to restart', /tor disabled/.test(conf) &&
       rpcSrv.calls.slice(n).some((c) => c.method === 'stop'), conf);
 
+    // ---- storage mode (29.1.42): node-mode beside bitcoin.conf, then a restart.
+    // The node's start script (its entrypoint in the app's compose) reads the
+    // file at the node's next start; the fake node always says it runs full.
+    const modeFile = path.join(s.nodeDir, 'node-mode');
+    const stopsSince = (k) => rpcSrv.calls.slice(k).filter((c) => c.method === 'stop').length;
+    const settle = () => new Promise((r) => setTimeout(r, 600));   // the restart is sent after the reply
+    check('storage: full until told otherwise (no node-mode file)', st.json && st.json.storage && st.json.storage.configured
+      && st.json.storage.switchable === true && st.json.storage.configured.mode === 'full' && st.json.storage.applied === true
+      && Array.isArray(st.json.storage.apps_needing_full), st.json && st.json.storage);
+    for (const [label, body] of [
+      ['without confirm', { mode: 'pruned', mib: 5500 }],
+      ['with confirm as text', { mode: 'pruned', mib: 5500, confirm: 'true' }],
+      ['to full without confirm', { mode: 'full' }],
+      ['an unknown mode', { mode: 'archive', confirm: true }],
+      ['under 550 MiB', { mode: 'pruned', mib: 549, confirm: true }],
+      ['over 4 TiB', { mode: 'pruned', mib: 4 * 1024 * 1024 + 1, confirm: true }],
+      ['a fractional size', { mode: 'pruned', mib: 5500.5, confirm: true }],
+      ['a size as text', { mode: 'pruned', mib: '5500', confirm: true }],
+      ['no size', { mode: 'pruned', confirm: true }],
+    ]) {
+      n = rpcSrv.calls.length;
+      const r = await req(s.port, 'POST', '/api/node-mode', { body, headers: H });
+      await settle();
+      check(`storage: ${label} -> 400, nothing saved, node left running`,
+        r.status === 400 && r.json && r.json.ok === false && !fs.existsSync(modeFile) && stopsSince(n) === 0, [r.status, r.body]);
+    }
+    n = rpcSrv.calls.length;
+    const pr = await req(s.port, 'POST', '/api/node-mode', { body: { mode: 'pruned', mib: 5500, confirm: true }, headers: H });
+    await settle();
+    const modeText = () => (fs.existsSync(modeFile) ? fs.readFileSync(modeFile, 'utf8') : null);
+    check('storage: pruned 5500 MiB with the app password -> 200',
+      pr.status === 200 && pr.json && pr.json.ok === true && pr.json.mode === 'pruned' && pr.json.mib === 5500, [pr.status, pr.body]);
+    check('  ...node-mode says "pruned 5500", the line the start script reads', modeText() === 'pruned 5500\n', modeText());
+    check('  ...saved in one step (no temp file left behind)', !fs.existsSync(modeFile + '.tmp'));
+    check('  ...and the node, still full, was asked to restart, once', stopsSince(n) === 1, rpcSrv.calls.slice(n).map((c) => c.method));
+    const sp = await req(s.port, 'GET', '/api/status');
+    check('  ...status: set to pruned 5500, not applied yet (the node still runs full)', sp.json && sp.json.storage
+      && sp.json.storage.configured.mode === 'pruned' && sp.json.storage.configured.mib === 5500
+      && sp.json.storage.applied === false && sp.json.mode === 'full', sp.json && sp.json.storage);
+    n = rpcSrv.calls.length;
+    const fu = await req(s.port, 'POST', '/api/node-mode', { body: { mode: 'full', confirm: true }, headers: H });
+    await settle();
+    check('storage: back to full with the app password -> 200, node-mode says "full"',
+      fu.status === 200 && fu.json && fu.json.mode === 'full' && modeText() === 'full\n', [fu.status, fu.body, modeText()]);
+    check('  ...a node already running full is not restarted for nothing', stopsSince(n) === 0, rpcSrv.calls.slice(n).map((c) => c.method));
+    const sf = await req(s.port, 'GET', '/api/status');
+    check('  ...status: set to full, applied', sf.json && sf.json.storage && sf.json.storage.configured.mode === 'full'
+      && sf.json.storage.applied === true, sf.json && sf.json.storage);
+    for (const [text, mode, mib] of [['pruned banana\n', 'pruned', 10000], ['pruned 100\n', 'pruned', 550], ['pruned 7000\r\n', 'pruned', 7000], [' pruned 7000\n', 'full', null]]) {
+      fs.writeFileSync(modeFile, text);
+      const r = await req(s.port, 'GET', '/api/status');
+      const c = r.json && r.json.storage && r.json.storage.configured;
+      check(`storage: a hand-edited ${JSON.stringify(text)} reads as the start script runs it (${mode}${mib ? ' ' + mib : ''})`,
+        c && c.mode === mode && c.mib === mib, c);
+    }
+
     // ---- headers: the page's own scripts only --------------------------------
     const page = await req(s.port, 'GET', '/');
     const csp = page.headers['content-security-policy'] || '';
@@ -213,6 +273,13 @@ function snapshot(dir) {
     }
     check('  ...and a change without it is still refused', (await req(f.port, 'POST', '/api/tor', { body: { mode: 'off' } })).status === 401);
     check('  ...while the generated one works', (await req(f.port, 'POST', '/api/auth/check', { headers: { 'X-Api-Key': fileKey } })).status === 200);
+    // no STORAGE_MODE_SWITCH: this node does not start through the storage-mode script
+    const nm = await req(f.port, 'POST', '/api/node-mode', { body: { mode: 'pruned', mib: 5500, confirm: true }, headers: { 'X-Api-Key': fileKey } });
+    check('storage: without STORAGE_MODE_SWITCH=on the switch is off (409, nothing saved, no restart)',
+      nm.status === 409 && !fs.existsSync(path.join(f.nodeDir, 'node-mode')), [nm.status, nm.body]);
+    const fst = await req(f.port, 'GET', '/api/status');
+    check('  ...and status says so (switchable false, never "switching")', fst.json && fst.json.storage
+      && fst.json.storage.switchable === false && fst.json.storage.applied === null, fst.json && fst.json.storage);
   } finally {
     await f.stop();
   }

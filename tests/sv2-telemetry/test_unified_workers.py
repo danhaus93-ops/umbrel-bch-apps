@@ -274,8 +274,9 @@ def test_sv2_found_blocks_create_entries():
     check("dedupes by hash OR height",
           "x.hash === rec.hash" in fn and "x.height === rec.height" in fn)
     check("persists when anything was added", "if (added) saveBlocks();" in fn)
-    i = SRC.index("async function scanBlocks()")
-    scan = SRC[i:i + 4000]
+    # the whole function (a fixed-size window broke when the pruned-node
+    # handling of 1.4.78 grew it)
+    scan = _extract_fn(SRC, "async function scanBlocks()")
     check("scan runs the upsert before healFromBlockFiles",
           0 < scan.find("mergeSv2FoundBlocks();") < scan.find("healFromBlockFiles();"))
     check("status merge upserts BOTH protocols and refreshes the visible list",

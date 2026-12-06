@@ -149,6 +149,9 @@
     border-radius:9px;padding:9px 12px;
   }
   .mode-card:not(.active) .switch{display:block}
+  .mode-card.active .switch.resize{display:block}
+  .modepend{margin:0 0 12px;font-size:12px;color:var(--warn);display:flex;gap:7px;align-items:flex-start}
+  .modepend[hidden]{display:none}
   .switch:hover{background:rgba(10,193,142,.06)}
   .steps{display:none;margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
   .steps.open{display:block}
@@ -156,6 +159,7 @@
   .steps code{font-family:var(--mono);background:#0a160f;border:1px solid var(--line);border-radius:5px;
     padding:1px 6px;color:var(--text);font-size:11.5px}
   .steps .warnline{margin-top:10px;font-size:11.5px;color:var(--warn);display:flex;gap:7px;align-items:flex-start}
+  .steps .warnline[hidden]{display:none}
 
   footer{margin-top:34px;padding-top:18px;border-top:1px solid var(--line);
     display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
@@ -513,7 +517,7 @@
       <div id="walletPruned" hidden>
         <h3>Wallet serving is off</h3>
         <p>This node runs in <span class="brass">pruned</span> mode, so it doesn't keep the full history an Electrum server needs. Wallets can't sync against it.</p>
-        <div class="note">Want wallets to connect? Switch to <b>Full</b> mode under Storage below. That keeps the whole chain and turns the Electrum server back on.</div>
+        <div class="note">Want wallets to connect? Switch to <b>Full</b> under Storage mode below, then install Fulcrum.</div>
       </div>
     </div>
     <div class="conn">
@@ -590,40 +594,45 @@
   </div>
 
   <div class="section-label">Storage mode</div>
+  <div class="modepend" id="modePending" hidden><span>⟳</span><span id="modePendingText"></span></div>
   <div class="modes">
     <div class="mode-card" id="modeFull">
       <div class="mc-head"><h3>Full</h3><span class="badge">Active</span></div>
-      <p class="desc">Keeps the entire chain and serves wallets through the Electrum server. Uses the most disk — hundreds of GB and growing.</p>
+      <p class="desc">Keeps the entire chain and its transaction index, which Fulcrum (wallets) and the Bitcoin Cash Explorer need. Uses the most disk: over 250 GB and growing.</p>
       <div class="mc-live">
         <div><b id="fullDisk">—</b><span>on disk</span></div>
         <div><b id="fullWallets">—</b><span>wallet server</span></div>
       </div>
       <button class="switch" data-steps="stepsFull">Switch to Full mode →</button>
       <div class="steps" id="stepsFull">
-        <ol>
-          <li>In <code>docker-compose.yml</code>, set the mode line to <code>-txindex=1</code>.</li>
-          <li>Restore the <code>fulcrum</code> service if you removed it.</li>
-          <li>Restart the app.</li>
-        </ol>
-        <div class="warnline"><span>⚠</span><span>Going from pruned to full re-downloads the chain from scratch — the discarded blocks have to come back.</span></div>
+        <p class="note swoff" hidden>This install of the app can't switch storage mode.</p>
+        <div class="swctl">
+        <p class="note">The node deletes its pruned chain and downloads the whole chain again (over 250&nbsp;GB), with the transaction index Fulcrum and the Explorer need. That takes many hours, often a day or more, and the disk needs room for it.</p>
+        <button class="btn-inline" id="toFull" style="padding:10px 16px">Switch to Full</button>
+        <div class="note" id="toFullNote" style="margin-top:9px"></div>
+        </div>
       </div>
     </div>
 
     <div class="mode-card" id="modePruned">
       <div class="mc-head"><h3>Pruned</h3><span class="badge">Active</span></div>
-      <p class="desc">Validates every block but discards old ones past a size cap. Small disk, RPC-only — no wallet server.</p>
+      <p class="desc">Validates every block but keeps only the newest, up to a size you pick. Small disk; mining works, but there is no wallet server or explorer.</p>
       <div class="mc-live">
         <div><b id="prunedTarget">—</b><span>size cap</span></div>
         <div><b id="prunedFrom">—</b><span>retained from</span></div>
       </div>
-      <button class="switch" data-steps="stepsPruned">Switch to Pruned mode →</button>
+      <button class="switch resize" id="prunedSwitch" data-steps="stepsPruned">Switch to Pruned mode →</button>
       <div class="steps" id="stepsPruned">
-        <ol>
-          <li>In <code>docker-compose.yml</code>, change the mode line to <code>-prune=5500</code> (MB to keep, minimum 550).</li>
-          <li>Remove the <code>fulcrum</code> service — it can't index a pruned chain.</li>
-          <li>Restart the app.</li>
-        </ol>
-        <div class="warnline"><span>⚠</span><span>Pruning is one-way for the existing data. Re-enabling full history later means a fresh sync.</span></div>
+        <p class="note swoff" hidden>This install of the app can't switch storage mode.</p>
+        <div class="swctl">
+        <label class="note" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">Keep the newest
+          <input id="pruneGb" type="number" min="1" max="4096" step="1" value="10" inputmode="numeric" style="width:5.5em"/> GB of blocks</label>
+        <p class="note">The node still checks every block, but deletes old ones past this size, and its transaction index. Mining with LoneStrike Cash keeps working. Fulcrum and the Bitcoin Cash Explorer need the whole chain and stop working.</p>
+        <div class="warnline" id="prunedApps" hidden><span>⚠</span><span id="prunedAppsText"></span></div>
+        <button class="btn-inline" id="toPruned" style="padding:10px 16px;margin-top:12px">Switch to Pruned</button>
+        <div class="note" id="toPrunedNote" style="margin-top:9px"></div>
+        <div class="warnline"><span>⚠</span><span>Going back to Full later means downloading the whole chain again.</span></div>
+        </div>
       </div>
     </div>
   </div>
@@ -936,8 +945,34 @@ function setBeacon(progress, mode){
 }
 
 
-function applyMode(mode, chain, fulOk){
+function applyMode(mode, chain, fulOk, storage){
   const pruned = mode === 'pruned';
+
+  // Storage switches (29.1.42). An open panel belongs to the mode that was
+  // running: close it when the mode changes.
+  if(window.__runMode && window.__runMode !== mode){
+    $('stepsFull').classList.remove('open'); $('stepsPruned').classList.remove('open');
+  }
+  window.__runMode = mode;
+  // Only an app whose node starts through the storage-mode script can switch.
+  const canSwitch = !storage || storage.switchable !== false;
+  document.querySelectorAll('.swctl').forEach(e => { e.hidden = !canSwitch; });
+  document.querySelectorAll('.swoff').forEach(e => { e.hidden = canSwitch; });
+  $('prunedSwitch').textContent = pruned ? 'Change the size →' : 'Switch to Pruned mode →';
+  const tp = $('toPruned');
+  tp.dataset.label = pruned ? 'Apply new size' : 'Switch to Pruned';
+  tp.dataset.armed = pruned ? 'Restart with this size?' : 'Delete old blocks and restart?';
+  if(!tp.dataset.arm && !tp.dataset.busy) tp.textContent = tp.dataset.label;
+  const cfg = (storage && storage.configured) || {};
+  const gbIn = $('pruneGb');
+  // GB here as everywhere on this page (fmtBytes): 1 GB = 1024 MiB.
+  if(cfg.mode === 'pruned' && cfg.mib && !gbIn.dataset.touched) gbIn.value = Math.max(1, Math.round(cfg.mib / 1024));
+  // Told one mode, still running the other: the restart that applies it is under way.
+  const pend = !!storage && storage.applied === false;
+  $('modePending').hidden = !pend;
+  $('modePendingText').textContent = !pend ? '' : (cfg.mode === 'pruned'
+    ? 'Switching to Pruned, keeping ' + fmtBytes(cfg.mib * 1048576) + ' of blocks: the node restarts to apply it.'
+    : 'Switching to Full: the node restarts, deletes its pruned chain and downloads the whole chain again.');
   $('modePill').hidden = false;
   $('modePill').textContent = pruned ? 'pruned' : 'full';
 
@@ -1072,6 +1107,14 @@ async function tick(){
       (pruned ? 'disabled (pruned)' : (fulOk ? 'listening' : (d.fulcrum.stats ? 'indexing' : 'starting'))));
   }
 
+  // Apps installed that need the whole chain: say so before anyone prunes.
+  const needFull = (d.storage && d.storage.apps_needing_full) || [];
+  $('prunedApps').hidden = !needFull.length;
+  $('prunedAppsText').textContent = needFull.length
+    ? needFull.join(' and ') + (needFull.length > 1 ? ' are' : ' is') + ' installed and ' + (needFull.length > 1 ? 'need' : 'needs')
+      + ' the whole chain: ' + (needFull.length > 1 ? 'they' : 'it') + ' will stop working. Uninstall ' + (needFull.length > 1 ? 'them' : 'it') + ' first, or keep this node Full.'
+    : '';
+
   if(!d.ready){
     $('versionLine').textContent = 'waiting for the daemon…';
     $('statePill').textContent = 'starting'; $('statePill').className='pill warn';
@@ -1088,7 +1131,7 @@ async function tick(){
   $('chainPill').textContent = c.chain === 'main' ? 'mainnet' : c.chain;
   $('versionLine').textContent = (d.node.subversion || '').replace(/\//g,'') || ('BCHN '+d.node.version);
 
-  applyMode(d.mode, c, fulOk);
+  applyMode(d.mode, c, fulOk, d.storage);
 
   // Electrum index card (full mode only; skipped when Fulcrum is a separate app)
   if(!pruned && !fulcrumOff){
@@ -1267,6 +1310,42 @@ setInterval(tick, 5000);
       b.textContent='Node restarting\u2026';
       setTimeout(function(){b.textContent='Apply';window.__torTouched=false;},25000);
     }catch(e){b.textContent='Failed';setTimeout(function(){b.textContent='Apply';},2000);}
+  });
+})();
+// Storage mode (29.1.42): both switches delete data, so each takes two taps.
+(function(){
+  function note(id,text,bad){var n=document.getElementById(id);if(n){n.style.color=bad?'#ff9d9d':'';n.textContent=text;}}
+  function twoTap(button,label,armed,go){
+    function lbl(){return button.dataset.label||label;}
+    button.addEventListener('click',async function(){
+      if(button.dataset.busy==='1')return;
+      if(button.dataset.arm!=='1'){button.dataset.arm='1';button.textContent=button.dataset.armed||armed;
+        setTimeout(function(){if(button.dataset.arm==='1'){button.dataset.arm='';button.textContent=lbl();}},4000);return;}
+      button.dataset.arm='';button.dataset.busy='1';button.textContent='Switching\u2026';
+      try{await go();}catch(e){note(button.id+'Note','Failed: '+(e&&e.message||e),true);}
+      finally{button.dataset.busy='';button.textContent=lbl();}
+    });
+  }
+  var gbIn=document.getElementById('pruneGb');
+  if(gbIn)gbIn.addEventListener('input',function(){gbIn.dataset.touched='1';});
+  async function send(body,noteId){
+    var r=await post('/api/node-mode',body);
+    var j=null;try{j=await r.json();}catch(_){}
+    if(!r.ok||!j||!j.ok){note(noteId,(j&&j.error)||('Failed ('+r.status+')'),true);return;}
+    note(noteId,body.mode==='full'
+      ?'Saved. The node is restarting and will download the whole chain again.'
+      :'Saved. The node is restarting in pruned mode and deletes old blocks as it starts.');
+    setTimeout(function(){note(noteId,'');},60000);
+  }
+  var tp=document.getElementById('toPruned'),tf=document.getElementById('toFull');
+  if(tp)twoTap(tp,'Switch to Pruned','Delete old blocks and restart?',async function(){
+    var gb=Math.round(Number(document.getElementById('pruneGb').value));
+    if(!(gb>=1&&gb<=4096)){note('toPrunedNote','Enter a size from 1 to 4096 GB.',true);return;}
+    // GB as the page shows sizes (fmtBytes): 1 GB = 1024 MiB, so 10 here shows as "10 GB" size cap.
+    await send({mode:'pruned',mib:Math.max(550,gb*1024),confirm:true},'toPrunedNote');
+  });
+  if(tf)twoTap(tf,'Switch to Full','Delete the pruned chain and download it all?',async function(){
+    await send({mode:'full',confirm:true},'toFullNote');
   });
 })();
 </script>

@@ -26,6 +26,9 @@ if [ ! -d ../../sslabs-solostrike-cash/dashboard/node_modules/express ]; then
     && npm install --no-save --no-audit --no-fund --silent)
 fi
 node test_write_auth.js
+# The found-block scanner on a pruned node (29.1.42's Pruned mode) and on a
+# node still syncing: never stuck on a deleted block, never starting years back.
+node test_cash_pruned_scan.js
 # Same two guarantees for the Bitcoin Cash Node dashboard: coinbase miner tags
 # and peer text render as text, and every node setting needs the app password.
 node test_node_safe_rendering.js

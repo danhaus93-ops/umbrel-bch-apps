@@ -18,6 +18,9 @@ on:
     paths:
       - 'bchn/**'
       - 'tests/bchn/**'
+      # the test starts the node the way this compose does (its entrypoint
+      # script sets the storage mode), so a change here re-runs it
+      - 'sslabs-bitcoin-cash-node/docker-compose.yml'
       - '.github/workflows/build-bchn.yml'
 
 permissions:

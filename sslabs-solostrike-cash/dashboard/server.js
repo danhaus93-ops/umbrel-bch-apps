@@ -1370,12 +1370,30 @@ async function scanBlocks() {
     for (const k of await addrKeysFor(readSv2Address())) mineKeys.add(k);
     if (!mineKeys.size) return;
     const tip = await rpc('getblockcount', []);
-    if (!blockState.lastScanned) blockState.lastScanned = Math.max(0, tip - 200); // first-run backfill
-    let h = blockState.lastScanned + 1;
+    let chainInfo = null;
+    try { chainInfo = await rpc('getblockchaininfo', []); } catch (_) {}
+    // While the node is still downloading the chain, its tip is history, not
+    // now: no pool mines there. Hold the first-run backfill until it has
+    // caught up, or the scan starts years back and crawls through them at
+    // 50 blocks a minute.
+    const nodeSyncing = !!(chainInfo && chainInfo.initialblockdownload);
+    if (!blockState.lastScanned && !nodeSyncing) blockState.lastScanned = Math.max(0, tip - 200); // first-run backfill
+    let h = !blockState.lastScanned && nodeSyncing ? tip + 1 : blockState.lastScanned + 1;
+    // A pruned node (Bitcoin Cash Node 29.1.42+) has deleted every block below
+    // pruneheight: none can be read, and asking for one fails every pass. Scan
+    // from the oldest block it still has.
+    const pruneFrom = chainInfo && chainInfo.pruned ? Number(chainInfo.pruneheight) : 0;
+    if (pruneFrom > h && h <= tip) { h = pruneFrom; blockState.lastScanned = h - 1; }
     let budget = 50;                                   // be gentle per pass
     while (h <= tip && budget-- > 0) {
       const hash = await rpc('getblockhash', [h]);
-      const hit = await coinbasePaysUs(hash, mineKeys);
+      let hit;
+      try { hit = await coinbasePaysUs(hash, mineKeys); }
+      catch (e) {
+        // pruned since the check above: unreadable for good, so move past it
+        if (/pruned/i.test(String((e && e.message) || e))) { blockState.lastScanned = h; h++; continue; }
+        throw e;
+      }
       if (hit && !blockState.blocks.some(b => b.hash === hash)) {
         const solveDiff = solveDiffFromBlocks(h) || sv2SolveDiffFromLog(hash) || solveDiffFromLog(h);
         // Reddit field report (2026-08): a user mined the SAME payout address
