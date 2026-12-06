@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.4.77"
+version: "1.4.78"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,11 +78,12 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  Fixes duplicate shares on Stratum V2. When no new transactions had arrived,
-  the SV2 side refreshed each miner's job with one identical to the last, so a
-  miner that restarts its search on every job (a Bitaxe, for example) found
-  the same shares again and the pool rejected them as duplicates. Every job now
-  gets its own coinbase. No block could have been lost to this, but the miner
-  was redoing work while it happened.
+  Works with a pruned Bitcoin Cash Node (the node's new Pruned mode, 29.1.42).
+  The found-blocks list reads each new block from the node; a pruned node has
+  deleted its old blocks, and a list left behind them (easy while the node
+  syncs) stopped finding blocks altogether. It now starts from the oldest
+  block the node still has. A fresh install also waits for the node to finish
+  syncing before it starts looking, instead of crawling through years of
+  history first. Mining itself was never affected.
 submitter: LoneStrike Labs
 submission: https://github.com/danhaus93-ops/umbrel-bch-apps

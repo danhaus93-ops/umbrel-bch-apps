@@ -55,7 +55,70 @@ services:
     stop_grace_period: 1m
     volumes:
       - ${APP_DATA_DIR}/data/bitcoind:/data
-    entrypoint: ["bitcoind"]
+    # Storage mode (29.1.42), full or pruned. The dashboard keeps it in
+    # data/bitcoind/node-mode: "full" (the default, also when the file is
+    # missing or unreadable) or "pruned <MiB>". This reads it at every start,
+    # adds -txindex=1 (full) or -prune=<MiB> (pruned) to the flags below and
+    # execs bitcoind, so docker's stop signal still goes straight to it.
+    #
+    # It lives here, not in a script file beside this one: an app update
+    # copies only docker-compose.yml, exports.sh, torrc, *.template and hooks
+    # into the app's folder (umbrelOS app-script), so a new file would be
+    # missing on every updated install and bitcoind could not start.
+    # ($$ is compose's escape for $.)
+    #
+    #   pruned: BCHN checks every block but keeps only the newest within the
+    #     size (550 MiB at least; it always keeps the last 288 blocks), and
+    #     cannot keep a transaction index, so the old one (tens of GB) goes
+    #     (-txindex=0 too, so a txindex line in bitcoin.conf can't stop it).
+    #     Enough for LoneStrike Cash; Fulcrum and the Explorer need the whole
+    #     chain.
+    #   pruned -> full: every block is needed again. Rather than -reindex,
+    #     which a restart at the wrong moment can leave unfinished, the first
+    #     full start after pruned deletes the chain data (blocks, chainstate,
+    #     indexes; never the settings, peers or onion key) and syncs it fresh.
+    #     The .pruned marker goes only after the deletion, so an interrupted
+    #     start simply does it again.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        d=/data
+        net=
+        for a in "$$@"; do
+          case "$$a" in
+            -regtest|-regtest=1) net=regtest ;;
+            -testnet|-testnet=1) net=testnet3 ;;
+            -testnet4|-testnet4=1) net=testnet4 ;;
+            -scalenet|-scalenet=1) net=scalenet ;;
+            -chipnet|-chipnet=1) net=chipnet ;;
+          esac
+        done
+        chain=$$d$${net:+/$$net}
+        mode=$$( (head -n 1 "$$d/node-mode" 2>/dev/null || true) | tr -d '\r')
+        case "$$mode" in
+          pruned*)
+            mib=$$(printf '%s' "$${mode#pruned}" | tr -d ' \t')
+            case "$$mib" in ''|*[!0-9]*) mib=10000 ;; esac
+            [ "$${#mib}" -le 9 ] || mib=10000
+            mib=$${mib#"$${mib%%[!0]*}"}
+            [ -n "$$mib" ] && [ "$$mib" -ge 550 ] || mib=550
+            rm -rf "$$chain/indexes/txindex"
+            touch "$$d/.pruned"
+            echo "node-start: pruned mode, keeping the newest $$mib MiB of blocks" >&2
+            exec bitcoind "$$@" -txindex=0 "-prune=$$mib"
+            ;;
+          *)
+            if [ -e "$$d/.pruned" ]; then
+              echo "node-start: pruned -> full: deleting the pruned chain to download it again in full" >&2
+              rm -rf "$$chain/blocks" "$$chain/chainstate" "$$chain/indexes" "$$chain/mempool.dat"
+              rm -f "$$d/.pruned"
+            fi
+            exec bitcoind "$$@" -txindex=1
+            ;;
+        esac
+      - node-start
     command:
       - -datadir=/data
       - -printtoconsole
@@ -77,7 +140,6 @@ services:
       - -rpcthreads=64          # default is 4 — plenty of headroom, idle threads are nearly free
       - -dbcache=512
       - -maxmempool=300
-      - -txindex=1
       - -disablewallet=1
       - -maxconnections=64
       - -zmqpubhashblock=tcp://0.0.0.0:28332   # for LoneStrike Cash (lowest-latency)
@@ -97,7 +159,10 @@ services:
       - bitcoind
     environment:
       PORT: 3000
-      APP_VERSION: v29.1.41
+      APP_VERSION: v29.1.42
+      # bitcoind above starts through the storage-mode script, so the
+      # dashboard may offer the Full/Pruned switch (it writes data/bitcoind/node-mode).
+      STORAGE_MODE_SWITCH: "on"
       TOR_IP: ${APP_SSLABS_BITCOIN_CASH_NODE_TOR_IP}
       # By container name: "bitcoind" is shared on umbrel_main_network (the
       # Bitcoin and Knots apps have one too), so the bare name could reach theirs.

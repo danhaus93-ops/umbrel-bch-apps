@@ -547,6 +547,97 @@ app.post('/api/onion', async (req, res) => {
   } catch (e) { res.status(500).json({ ok: false, error: String(e.message || e) }); }
 });
 
+// ---- Storage mode: full or pruned (29.1.42) --------------------------------
+// node-mode beside bitcoin.conf, in the node's data dir: "full" or
+// "pruned <MiB>". The node's start script (bitcoind's entrypoint in the app's
+// docker-compose.yml) reads it at every start and adds -txindex=1 or
+// -prune=<MiB>; this only writes it and restarts the node. Pruned -> full: the
+// script deletes the pruned chain and the node downloads it again; full ->
+// pruned: it deletes the tx index and bitcoind trims the old blocks.
+// Only an app whose bitcoind starts through that script can switch, and its
+// compose says so: STORAGE_MODE_SWITCH=on. Anywhere else the switch is off.
+const STORAGE_SWITCH = process.env.STORAGE_MODE_SWITCH === 'on';
+const NODE_MODE_FILE = path.join(path.dirname(NODE_CONF), 'node-mode');
+const PRUNE_MIN_MIB = 550, PRUNE_MAX_MIB = 4 * 1024 * 1024;   // 4 TiB
+// Read exactly as the start script reads it: the first line, CRs dropped; a line
+// starting "pruned" is pruned (size: its digits, 10000 if unreadable, at least
+// 550); anything else is full.
+function readNodeMode() {
+  let line = '';
+  try { line = fs.readFileSync(NODE_MODE_FILE, 'utf8').split('\n')[0].replace(/\r/g, ''); } catch (_) {}
+  if (!line.startsWith('pruned')) return { mode: 'full', mib: null };
+  const n = line.slice(6).replace(/[ \t]/g, '');
+  return { mode: 'pruned', mib: Math.max(PRUNE_MIN_MIB, /^\d{1,9}$/.test(n) ? Number(n) : 10000) };
+}
+// Whether the running node already runs as node-mode says; null when it
+// can't say (down, or still starting).
+function modeApplied(cfg, chain) {
+  if (!chain) return null;
+  if (cfg.mode === 'full') return !chain.pruned;
+  return Boolean(chain.pruned) && (chain.prune_target_size == null || chain.prune_target_size === cfg.mib * 1048576);
+}
+// Restart the node so its start script applies node-mode. If the node can't take
+// a stop yet (down, or still starting), look again every 15s for 15 minutes:
+// a node that comes back up already on the new mode is left alone, and one
+// still on the old mode is stopped. One stop at most per change: never a loop.
+let modeRestartTimer = null;
+function restartForMode(tries = 0) {
+  clearTimeout(modeRestartTimer);
+  modeRestartTimer = null;
+  (async () => {
+    let chain = null;
+    try { chain = await rpc('getblockchaininfo'); } catch (_) {}
+    if (modeApplied(readNodeMode(), chain)) return;
+    if (chain) {
+      try { await rpc('stop'); console.log('[storage] node stopping; it restarts on the new mode'); return; } catch (_) {}
+    }
+    if (tries >= 60) { console.log('[storage] the node did not take a restart; the new mode applies when it next restarts'); return; }
+    modeRestartTimer = setTimeout(() => restartForMode(tries + 1), 15000);
+  })();
+}
+function writeNodeMode(mode, mib) {
+  const tmp = NODE_MODE_FILE + '.tmp';
+  fs.writeFileSync(tmp, (mode === 'pruned' ? `pruned ${mib}` : 'full') + '\n');
+  fs.renameSync(tmp, NODE_MODE_FILE);
+}
+// Apps that need the whole chain, found by their container names on
+// umbrel_main_network (a running container's name resolves there). Looked up
+// in the background at most once a minute: a slow resolver must never hold up
+// /api/status, so this returns the last answer at once.
+const FULL_NODE_APPS = [['Fulcrum', 'sslabs-fulcrum_fulcrum_1'], ['Bitcoin Cash Explorer', 'sslabs-bch-explorer_api_1']];
+let fullNodeApps = { at: 0, names: [], busy: false };
+function fullNodeAppsInstalled() {
+  if (!fullNodeApps.busy && Date.now() - fullNodeApps.at > 60000) {
+    fullNodeApps.busy = true;
+    Promise.all(FULL_NODE_APPS.map(([name, host]) => dnsp.lookup(host).then(() => name, () => null)))
+      .then((found) => { fullNodeApps.names = found.filter(Boolean); })
+      .finally(() => { fullNodeApps.at = Date.now(); fullNodeApps.busy = false; });
+  }
+  return fullNodeApps.names;
+}
+
+app.post('/api/node-mode', async (req, res) => {
+  if (!STORAGE_SWITCH) return res.status(409).json({ ok: false, error: 'this install of the app cannot switch storage mode' });
+  const b = req.body || {};
+  const mode = String(b.mode || '');
+  if (!['full', 'pruned'].includes(mode)) return res.status(400).json({ ok: false, error: 'mode must be full or pruned' });
+  let mib = null;
+  if (mode === 'pruned') {
+    mib = b.mib;
+    if (typeof mib !== 'number' || !Number.isInteger(mib) || mib < PRUNE_MIN_MIB || mib > PRUNE_MAX_MIB) {
+      return res.status(400).json({ ok: false, error: `keep between ${PRUNE_MIN_MIB} MiB and ${PRUNE_MAX_MIB} MiB of blocks` });
+    }
+  }
+  // Both directions delete data (the tx index and old blocks, or the whole
+  // pruned chain), so the request has to say it means it.
+  if (b.confirm !== true) return res.status(400).json({ ok: false, error: 'confirm: true is required' });
+  const before = readNodeMode();
+  try { writeNodeMode(mode, mib); } catch (e) { return res.status(500).json({ ok: false, error: 'could not save the mode: ' + e.message }); }
+  console.log(`[storage] ${before.mode}${before.mib ? ' ' + before.mib + ' MiB' : ''} -> ${mode}${mib ? ' ' + mib + ' MiB' : ''}; restarting the node`);
+  restartForMode();
+  res.json({ ok: true, mode, mib, note: 'node restarting' });
+});
+
 app.post('/api/tor', async (req, res) => {
   const mode = ((req.body && req.body.mode) || '').toString();
   if (!['off', 'onion', 'full'].includes(mode)) return res.status(400).json({ ok: false, error: 'bad mode' });
@@ -587,6 +678,10 @@ app.get('/api/status', async (_req, res) => {
     },
     stage: 'starting',
     dash_version: APP_VERSION,
+    // What the node was told to run as (node-mode), beside `mode`, what it
+    // runs as: they differ while a switch restarts it. Here even while the
+    // node is down, so the page can say what it is switching to.
+    storage: { switchable: STORAGE_SWITCH, configured: readNodeMode(), applied: null, apps_needing_full: fullNodeAppsInstalled() },
   };
 
   try {
@@ -634,6 +729,7 @@ app.get('/api/status', async (_req, res) => {
     };
     out.warnings = (chain.warnings || netinfo.warnings || '').toString().trim() || null;
     out.mode = chain.pruned ? 'pruned' : 'full';
+    if (STORAGE_SWITCH) out.storage.applied = modeApplied(out.storage.configured, chain);
     out.network = {
       connections: netinfo.connections,
       connections_in: netinfo.connections_in,
