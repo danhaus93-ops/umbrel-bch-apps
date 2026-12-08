@@ -7,21 +7,26 @@
 // The shim is deliberately dumb: it never parses TDP semantics. It moves
 // already-decrypted SV2 frame bytes both directions. All template logic,
 // coinbase reconstruction, and submitblock stay in the verified Python bridge.
+//
+// Built against the stratum-apps crate of the SRI release the pool uses, and
+// its re-exported stratum_core, so the Noise and framing code always match the
+// pool's. (sv2-apps v0.9: read_frame hands back the frame's serialized bytes
+// and write_frame takes any EncodableFrame, so no message parsing is needed.)
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use stratum_apps::network_helpers::accept_noise_connection;
-use stratum_apps::utils::types::{Message as Msg, Sv2Frame};
-use stratum_core::codec_sv2::StandardEitherFrame;
 use stratum_apps::key_utils::{Secp256k1PublicKey, Secp256k1SecretKey};
-type EFrame = StandardEitherFrame<Msg>;
+use stratum_apps::network_helpers::accept_noise_connection;
+use stratum_apps::stratum_core::framing_sv2::framing::SerializedFrame;
 
-const POOL_LISTEN: &str = "0.0.0.0:8442";       // pool connects here (Noise)
+const POOL_LISTEN: &str = "0.0.0.0:8442"; // pool connects here (Noise)
 // BRIDGE_ADDR from env
 const CERT_VALIDITY: u64 = 3600;
+// SV2 frame header: extension_type u16, msg_type u8, msg_length u24 (LE)
+const HEADER_LEN: usize = 6;
 
-// authority keypair MUST match the pool's pool-regtest.toml exactly
+// authority keypair MUST match the pool's config exactly
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -51,63 +56,68 @@ async fn handle(
     prv_key: Secp256k1SecretKey,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // 1. Noise handshake with the pool, using SRI's tested responder
-    let noise = accept_noise_connection::<Msg>(pool_sock, pub_key, prv_key, CERT_VALIDITY)
+    let noise = accept_noise_connection(pool_sock, pub_key, prv_key, CERT_VALIDITY)
         .await
         .map_err(|e| format!("noise handshake failed: {e:?}"))?;
     let (mut nrd, mut nwr) = noise.into_split();
     eprintln!("[shim] Noise handshake complete");
 
     // 2. plaintext frame link to the python bridge
-    let bridge_addr = std::env::var("BRIDGE_ADDR")
-        .unwrap_or_else(|_| "127.0.0.1:8443".to_string());
+    let bridge_addr =
+        std::env::var("BRIDGE_ADDR").unwrap_or_else(|_| "127.0.0.1:8443".to_string());
     let bridge = TcpStream::connect(&bridge_addr).await?;
     let (mut brd, mut bwr) = bridge.into_split();
 
-    // pool -> bridge: decrypt frame, ship raw serialized frame bytes downstream
-    let up = tokio::spawn(async move {
+    // pool -> bridge: the decrypted frame is already standard SV2 wire bytes
+    // (6-byte header + payload), exactly what the Python bridge speaks
+    let mut up = tokio::spawn(async move {
         loop {
-            let frame: EFrame = match nrd.read_frame().await {
-                Ok(f) => f, Err(_) => break,
+            let frame = match nrd.read_frame().await {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("[shim] pool side closed: {e:?}");
+                    break;
+                }
             };
-            // forward raw SV2 frame bytes; the 6-byte header is self-delimiting
-            let bytes = frame_to_bytes(frame);
-            if bwr.write_all(&bytes).await.is_err() { break; }
+            if bwr.write_all(frame.as_bytes()).await.is_err() {
+                break;
+            }
         }
     });
 
-    // bridge -> pool: read length-prefixed frame bytes, encrypt via Noise, send
-    let down = tokio::spawn(async move {
+    // bridge -> pool: read one self-delimiting frame, encrypt via Noise, send
+    let mut down = tokio::spawn(async move {
         loop {
-            let mut hdr = [0u8; 6];
-            if brd.read_exact(&mut hdr).await.is_err() { break; }
+            let mut hdr = [0u8; HEADER_LEN];
+            if brd.read_exact(&mut hdr).await.is_err() {
+                break;
+            }
             let plen = (hdr[3] as usize) | ((hdr[4] as usize) << 8) | ((hdr[5] as usize) << 16);
             let mut full = hdr.to_vec();
-            full.resize(6 + plen, 0);
-            if plen > 0 && brd.read_exact(&mut full[6..]).await.is_err() { break; }
-            let frame = bytes_to_frame(full);
-            if nwr.write_frame(frame).await.is_err() { break; }
+            full.resize(HEADER_LEN + plen, 0);
+            if plen > 0 && brd.read_exact(&mut full[HEADER_LEN..]).await.is_err() {
+                break;
+            }
+            let frame = match SerializedFrame::from_bytes(full) {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("[shim] bridge sent a malformed frame: {e:?}");
+                    break;
+                }
+            };
+            if nwr.write_frame(frame).await.is_err() {
+                break;
+            }
         }
     });
 
-    let _ = tokio::join!(up, down);
-    Ok(())
-}
-
-// A decrypted StandardEitherFrame serializes to standard SV2 wire bytes
-// (6-byte header + payload) — exactly what the Python bridge already speaks.
-fn frame_to_bytes(frame: EFrame) -> Vec<u8> {
-    match frame {
-        StandardEitherFrame::Sv2(f) => {
-            let n = f.encoded_length();
-            let mut out = vec![0u8; n];
-            f.serialize(&mut out).expect("frame serialize");
-            out
-        }
-        StandardEitherFrame::HandShake(_) => Vec::new(),
+    // either side closing ends the session, so the pool reconnects cleanly
+    // instead of talking to a half-open link
+    tokio::select! {
+        _ = &mut up => {}
+        _ = &mut down => {}
     }
-}
-
-fn bytes_to_frame(bytes: Vec<u8>) -> EFrame {
-    let f = Sv2Frame::from_bytes(bytes).expect("bridge sent malformed frame");
-    StandardEitherFrame::Sv2(f)
+    up.abort();
+    down.abort();
+    Ok(())
 }

@@ -1,9 +1,14 @@
 [package]
 name = "noise-tp-shim"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+
+# Built inside the sv2-apps tree, which is a Cargo workspace since v0.9: this
+# empty table keeps the shim its own workspace so it builds on its own.
+[workspace]
 
 [dependencies]
 tokio = { version = "1.44", features = ["full"] }
+# stratum_core comes re-exported from stratum-apps, so the Noise and framing
+# code is always the same version the pool is built with
 stratum-apps = { path = "../stratum-apps", features = ["network"] }
-stratum-core = { git = "https://github.com/stratum-mining/stratum", branch = "main" }

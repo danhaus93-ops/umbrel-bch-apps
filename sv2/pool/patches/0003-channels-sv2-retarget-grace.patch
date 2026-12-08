@@ -1,0 +1,271 @@
+diff --git a/src/server/extended.rs b/src/server/extended.rs
+index 61d88b6..7ea0700 100644
+--- a/src/server/extended.rs
++++ b/src/server/extended.rs
+@@ -1044,6 +1044,18 @@ impl ExtendedChannel {
+                 ERROR_CODE_SUBMIT_SHARES_INVALID_JOB_ID,
+             ));
+         };
++        // LoneStrike patch (retarget grace): hold the share to the easier of the
++        // job's own target and the channel's current one. SetTarget only binds
++        // jobs sent after it, so a lowered difficulty would reject, as
++        // difficulty-too-low, shares a miner finds at the new difficulty on the
++        // job it is still working (NerdQAxe firmware applies SetTarget
++        // mid-job). A raised difficulty keeps the job's easier target, as
++        // before. The share is credited at the target it was held to.
++        let job_target: &Target = if self.target > *job_target {
++            &self.target
++        } else {
++            job_target
++        };
+ 
+         let extranonce_size = share.extranonce.len();
+         if extranonce_size != self.rollable_extranonce_size as usize {
+@@ -5664,4 +5676,117 @@ mod tests {
+             ));
+         }
+     }
++
++    #[test]
++    fn test_lonestrike_lowered_target_counts_on_jobs_sent_before_it() {
++        // LoneStrike patch (retarget grace): after the difficulty is lowered, a share on a job
++        // sent before the SetTarget is held to the easier current target, not the job's own
++        // harder one, and is credited at the target it met. Raising the difficulty again ends
++        // that: there is no grace for a target the channel no longer offers.
++        let channel_id = 1;
++        let extranonce_prefix = [
++            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
++        ]
++        .to_vec();
++        let max_target = Target::from_le_bytes([0xff; 32]);
++        let mut channel = ExtendedChannel::new(
++            channel_id,
++            "user_identity".to_string(),
++            ExtranoncePrefix::from_wire(extranonce_prefix).unwrap(),
++            max_target,
++            1.0,
++            true,
++            8u16,
++            100,
++            1.0,
++            None,
++            None,
++            None,
++        )
++        .unwrap();
++
++        let template = |template_id: u64| NewTemplate {
++            template_id,
++            future_template: false,
++            version: 536870912,
++            coinbase_tx_version: 2,
++            coinbase_prefix: vec![82, 0].try_into().unwrap(),
++            coinbase_tx_input_sequence: 4294967295,
++            coinbase_tx_value_remaining: SATS_AVAILABLE_IN_TEMPLATE,
++            coinbase_tx_outputs_count: 1,
++            coinbase_tx_outputs: vec![
++                0, 0, 0, 0, 0, 0, 0, 0, 38, 106, 36, 170, 33, 169, 237, 226, 246, 28, 63, 113, 209,
++                222, 253, 63, 169, 153, 223, 163, 105, 83, 117, 92, 105, 6, 137, 121, 153, 98, 180,
++                139, 235, 216, 54, 151, 78, 140, 249,
++            ]
++            .try_into()
++            .unwrap(),
++            coinbase_tx_locktime: 0,
++            merkle_path: vec![].try_into().unwrap(),
++        };
++        let pubkey_hash = [
++            235, 225, 183, 220, 194, 147, 204, 170, 14, 231, 67, 168, 111, 137, 223, 130, 88, 194,
++            8, 252,
++        ];
++        let mut script_bytes = vec![0]; // SegWit version 0
++        script_bytes.push(20); // Push 20 bytes (length of pubkey hash)
++        script_bytes.extend_from_slice(&pubkey_hash);
++        let coinbase_reward_outputs = vec![TxOut {
++            value: Amount::from_sat(SATS_AVAILABLE_IN_TEMPLATE),
++            script_pubkey: ScriptBuf::from(script_bytes),
++        }];
++
++        // network target: 000000000000d7c0... (hard, so no accidental BlockFound)
++        let n_bits = 453040064;
++        let tip_ntime = 1745596910;
++        let prev_hash: U256 = [
++            154, 124, 239, 231, 221, 122, 160, 173, 164, 175, 87, 33, 74, 214, 191, 107, 73, 34, 0,
++            162, 227, 16, 44, 40, 33, 73, 0, 0, 0, 0, 0, 0,
++        ]
++        .into();
++        channel.set_chain_tip(ChainTip::new(prev_hash, n_bits, tip_ntime));
++
++        // job 1 is created at a target of 1: no hash meets it
++        let mut hard_bytes = [0u8; 32];
++        hard_bytes[0] = 1;
++        let hard = Target::from_le_bytes(hard_bytes);
++        channel.set_target(hard).unwrap();
++        channel
++            .on_new_template(template(1), coinbase_reward_outputs.clone())
++            .unwrap();
++        let share = |sequence_number: u32, nonce: u32| SubmitSharesExtended {
++            channel_id,
++            sequence_number,
++            job_id: 1,
++            nonce,
++            ntime: tip_ntime,
++            version: 536870912,
++            extranonce: vec![1, 0, 0, 0, 0, 0, 0, 0].try_into().unwrap(),
++        };
++        assert!(matches!(
++            channel.validate_share(share(0, 0)),
++            Err(ShareValidationError::DoesNotMeetTarget(_))
++        ));
++
++        // vardiff lowers the difficulty to the max target; job 1 keeps its own target...
++        channel.set_target(max_target).unwrap();
++        assert_eq!(channel.get_job_target(1), Some(&hard));
++        // ...but a share on it is now held to the current, easier one, and credited at it
++        let before = channel.get_share_accounting().get_share_work_sum();
++        assert!(matches!(
++            channel.validate_share(share(1, 1)),
++            Ok(ShareValidationResult::Valid(_))
++        ));
++        assert_eq!(
++            channel.get_share_accounting().get_share_work_sum() - before,
++            max_target.difficulty_float()
++        );
++
++        // raised again: the job is back to its own target
++        channel.set_target(hard).unwrap();
++        assert!(matches!(
++            channel.validate_share(share(2, 2)),
++            Err(ShareValidationError::DoesNotMeetTarget(_))
++        ));
++    }
+ }
+diff --git a/src/server/standard.rs b/src/server/standard.rs
+index eadc95a..bcd00c1 100644
+--- a/src/server/standard.rs
++++ b/src/server/standard.rs
+@@ -919,6 +919,18 @@ impl StandardChannel {
+                 ERROR_CODE_SUBMIT_SHARES_INVALID_JOB_ID,
+             ));
+         };
++        // LoneStrike patch (retarget grace): hold the share to the easier of the
++        // job's own target and the channel's current one. SetTarget only binds
++        // jobs sent after it, so a lowered difficulty would reject, as
++        // difficulty-too-low, shares a miner finds at the new difficulty on the
++        // job it is still working (NerdQAxe firmware applies SetTarget
++        // mid-job). A raised difficulty keeps the job's easier target, as
++        // before. The share is credited at the target it was held to.
++        let job_target: &Target = if self.target > *job_target {
++            &self.target
++        } else {
++            job_target
++        };
+ 
+         let merkle_root = job.get_merkle_root().to_array();
+ 
+@@ -4572,4 +4584,106 @@ mod tests {
+             ));
+         }
+     }
++
++    #[test]
++    fn test_lonestrike_lowered_target_counts_on_jobs_sent_before_it() {
++        // LoneStrike patch (retarget grace), standard channels: see the extended test.
++        let standard_channel_id = 1;
++        let extranonce_prefix = [
++            83, 116, 114, 97, 116, 117, 109, 32, 86, 50, 32, 83, 82, 73, 32, 80, 111, 111, 108, 0,
++            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
++        ]
++        .to_vec();
++        let max_target = Target::from_le_bytes([0xff; 32]);
++        let mut standard_channel = StandardChannel::new(
++            standard_channel_id,
++            "user_identity".to_string(),
++            ExtranoncePrefix::from_wire(extranonce_prefix).unwrap(),
++            max_target,
++            1.0,
++            100,
++            1.0,
++            None,
++            None,
++            None,
++        )
++        .unwrap();
++
++        let template = |template_id: u64| NewTemplate {
++            template_id,
++            future_template: false,
++            version: 536870912,
++            coinbase_tx_version: 2,
++            coinbase_prefix: vec![2, 159, 0, 0].try_into().unwrap(),
++            coinbase_tx_input_sequence: 4294967294,
++            coinbase_tx_value_remaining: SATS_AVAILABLE_IN_TEMPLATE,
++            coinbase_tx_outputs_count: 1,
++            coinbase_tx_outputs: vec![
++                0, 0, 0, 0, 0, 0, 0, 0, 38, 106, 36, 170, 33, 169, 237, 226, 246, 28, 63, 113, 209,
++                222, 253, 63, 169, 153, 223, 163, 105, 83, 117, 92, 105, 6, 137, 121, 153, 98, 180,
++                139, 235, 216, 54, 151, 78, 140, 249,
++            ]
++            .try_into()
++            .unwrap(),
++            coinbase_tx_locktime: 158,
++            merkle_path: vec![].try_into().unwrap(),
++        };
++        let pubkey_hash = [
++            235, 225, 183, 220, 194, 147, 204, 170, 14, 231, 67, 168, 111, 137, 223, 130, 88, 194,
++            8, 252,
++        ];
++        let mut script_bytes = vec![0]; // SegWit version 0
++        script_bytes.push(20); // Push 20 bytes (length of pubkey hash)
++        script_bytes.extend_from_slice(&pubkey_hash);
++        let coinbase_reward_outputs = vec![TxOut {
++            value: Amount::from_sat(SATS_AVAILABLE_IN_TEMPLATE),
++            script_pubkey: ScriptBuf::from(script_bytes),
++        }];
++
++        // network target: 000000000000d7c0... (hard, so no accidental BlockFound)
++        let n_bits = 453040064;
++        let tip_ntime = 1745596910;
++        let prev_hash: binary_sv2::U256Owned = [
++            154, 124, 239, 231, 221, 122, 160, 173, 164, 175, 87, 33, 74, 214, 191, 107, 73, 34, 0,
++            162, 227, 16, 44, 40, 33, 73, 0, 0, 0, 0, 0, 0,
++        ]
++        .into();
++        standard_channel.set_chain_tip(ChainTip::new(prev_hash, n_bits, tip_ntime));
++
++        let mut hard_bytes = [0u8; 32];
++        hard_bytes[0] = 1;
++        let hard = Target::from_le_bytes(hard_bytes);
++        standard_channel.set_target(hard).unwrap();
++        standard_channel
++            .on_new_template(template(1), coinbase_reward_outputs.clone())
++            .unwrap();
++        let share = |job_id: u32| SubmitSharesStandardOwned {
++            channel_id: standard_channel_id,
++            sequence_number: 0,
++            job_id,
++            nonce: 0,
++            ntime: tip_ntime,
++            version: 536870912,
++        };
++        assert!(matches!(
++            standard_channel.validate_share(share(1)),
++            Err(ShareValidationError::DoesNotMeetTarget(_))
++        ));
++        standard_channel.set_target(max_target).unwrap();
++        assert_eq!(standard_channel.get_job_target(1), Some(&hard));
++        let before = standard_channel.get_share_accounting().get_share_work_sum();
++        assert!(matches!(
++            standard_channel.validate_share(share(1)),
++            Ok(ShareValidationResult::Valid(_))
++        ));
++        assert_eq!(
++            standard_channel.get_share_accounting().get_share_work_sum() - before,
++            max_target.difficulty_float()
++        );
++        standard_channel.set_target(hard).unwrap();
++        assert!(matches!(
++            standard_channel.validate_share(share(1)),
++            Err(ShareValidationError::DoesNotMeetTarget(_))
++        ));
++    }
+ }

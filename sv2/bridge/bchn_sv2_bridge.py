@@ -167,8 +167,19 @@ class Bridge:
         racing a new-block push (or competing at the same height) can still
         be reconstructed and submitted. The old 120s TTL could prune a
         template a slow miner was still working — a lost block."""
-        with_prevhash = reason in ("constraints", "new-block")
         gbt = await self.node.get_template()
+        # A refresh can see the tip move before the ZMQ/poll watcher does. Sent
+        # as a plain (future=False) template it would ride the pool's OLD
+        # prevhash: jobs on the old tip carrying the new tip's BIP34 height,
+        # and a solution this bridge rebuilds on the new tip -- an invalid
+        # block. Treat it as the new block it is (future template, then
+        # SetNewPrevHash) and tell the watchers, so they do not push it twice.
+        tip_moved = (self.last_prev is not None
+                     and gbt["previousblockhash"] != self.last_prev)
+        with_prevhash = reason in ("constraints", "new-block") or tip_moved
+        if tip_moved and reason == "mempool-refresh":
+            self.last_tip = gbt["previousblockhash"]
+            reason = "mempool-refresh found a new tip"
         t = self.map_template(gbt, future=with_prevhash)
         tid = t["template_id"]
         self.templates[tid] = (time.time(), t, gbt)

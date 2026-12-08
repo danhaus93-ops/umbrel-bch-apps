@@ -3,6 +3,10 @@ name = "sri-keygen"
 version = "0.1.0"
 edition = "2021"
 
+# Built inside the sv2-apps tree (a Cargo workspace since v0.9): keep this
+# crate its own workspace.
+[workspace]
+
 [dependencies]
 stratum-apps = { path = "../stratum-apps", features = ["network"] }
 secp256k1 = { version = "0.28.2", features = ["rand", "rand-std", "std"] }
