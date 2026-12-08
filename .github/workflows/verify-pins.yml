@@ -47,8 +47,9 @@ jobs:
         if: always()
         run: |
           for ref in cculianu/fulcrum:latest cculianu/fulcrum:v2.1.4; do
-            echo "$ref: $(docker run --rm --entrypoint Fulcrum "$ref" --version 2>&1 | head -3 | tr '\n' ' ')"
-            docker image inspect "$ref" --format '  created {{.Created}}'
+            docker pull -q "$ref" > /dev/null
+            v=$(docker run --rm --entrypoint Fulcrum "$ref" --version 2>&1 | grep -m1 -iE 'fulcrum|version' || true)
+            echo "$ref: $v (built $(docker image inspect "$ref" --format '{{.Created}}'))"
           done
       - name: The pinned dashboards start and answer
         run: |
