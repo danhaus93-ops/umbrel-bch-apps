@@ -51,8 +51,8 @@ def row_block(marker):
 
 
 UNIFIED_FIELDS = ["name", "proto", "conns", "declared", "accepted", "rejected",
-                  "rejectReasons", "hashrate", "hs", "trend", "idle", "best",
-                  "last", "firstSeen"]
+                  "rejectReasons", "hashrate", "hs", "trend", "hsSource", "idle",
+                  "best", "last", "firstSeen"]
 
 
 def test_both_protocols_emit_one_schema():

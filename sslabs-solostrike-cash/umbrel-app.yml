@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.4.78"
+version: "1.4.79"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,12 +78,14 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  Works with a pruned Bitcoin Cash Node (the node's new Pruned mode, 29.1.42).
-  The found-blocks list reads each new block from the node; a pruned node has
-  deleted its old blocks, and a list left behind them (easy while the node
-  syncs) stopped finding blocks altogether. It now starts from the oldest
-  block the node still has. A fresh install also waits for the node to finish
-  syncing before it starts looking, instead of crawling through years of
-  history first. Mining itself was never affected.
+  Stratum V2 hashrate you can trust. Each SV2 miner's hashrate now comes from
+  the pool's own count of the work it accepted, instead of being estimated from
+  the pool's log, which read about 3% low and swung widely. A worker name spread
+  over several connections (rented hashpower, a proxy) now counts every
+  connection: before, the pool total showed only the newest one. SV2 miners use
+  the same 5-minute average as SV1 miners, and the pool card and every worker
+  now also show the 1-hour average, the number to compare with your miner's own
+  average. Hashrate history survives a dashboard restart. Miners stay connected
+  during this update.
 submitter: LoneStrike Labs
 submission: https://github.com/danhaus93-ops/umbrel-bch-apps
