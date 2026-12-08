@@ -7,6 +7,8 @@ node run_tests.js
 # delivered work is known: one miner, a churning rental fleet, the API down,
 # a dashboard restart (1.4.79).
 node test_sv2_hashrate.js
+# 18 shares a minute as the SV2 default, and the one-time move up from 6.
+node test_spm_default.js
 # The geo table is baked into the dashboard image at docker build. Build it
 # here too, so test_geo_lookup checks the real DB-IP data rather than a fixture.
 # CI-only: the Umbrel host has no node (see HANDOFF 2.4).

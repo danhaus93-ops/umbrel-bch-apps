@@ -277,7 +277,7 @@
   <div class="addr">
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <label for="sv2SpmInput" style="font-family:var(--fm);font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:3px">Shares / min
-        <input id="sv2SpmInput" inputmode="decimal" placeholder="6" title="Target shares per minute per miner. Vardiff tunes each miner's difficulty to hit this rate: lower = fewer, larger shares; higher = more, smaller shares." style="width:74px;background:#0b231d;border:1px solid var(--line2);border-radius:var(--r);color:var(--text);font-family:var(--fm);font-size:13px;padding:10px 8px"/></label>
+        <input id="sv2SpmInput" inputmode="decimal" placeholder="18" title="Target shares per minute per miner. Vardiff tunes each miner's difficulty to hit this rate: lower = fewer, larger shares; higher = more, smaller shares." style="width:74px;background:#0b231d;border:1px solid var(--line2);border-radius:var(--r);color:var(--text);font-family:var(--fm);font-size:13px;padding:10px 8px"/></label>
       <label for="sv2XnInput" style="font-family:var(--fm);font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:3px">Extranonce2 bytes
         <input id="sv2XnInput" inputmode="numeric" title="Size of the miner's rollable extranonce2 search space, in bytes (4-32, default 16). Larger gives each miner more nonce room before it must ask for new work; smaller frees coinbase scriptSig space." style="width:74px;background:#0b231d;border:1px solid var(--line2);border-radius:var(--r);color:var(--text);font-family:var(--fm);font-size:13px;padding:10px 8px"/></label>
       <label for="sv2TtlInput" style="font-family:var(--fm);font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:3px">Idle worker timeout (min)
@@ -629,7 +629,7 @@ function loadSv2(){
     u.textContent=d.enabled?('stratum2+tcp://'+d.endpoint):'\u2014';
     const spmEl=document.getElementById('sv2SpmInput');
     if(spmEl&&document.activeElement!==spmEl){
-      spmEl.value=d.savedSpm||6;
+      spmEl.value=d.savedSpm||18;
       spmEl.title='target shares/min per miner (vardiff)';
       const xnEl=document.getElementById('sv2XnInput');
       // A real value, not a placeholder hint. The hint always read 16 whatever

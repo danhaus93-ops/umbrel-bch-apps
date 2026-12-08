@@ -139,6 +139,23 @@ function readSv2Xn() {
     return (n >= 4 && n <= 32) ? n : SV2_XN_DEFAULT;
   } catch (_) { return SV2_XN_DEFAULT; }
 }
+// SV2 shares per minute: 18 from 1.4.79 (6 before, SRI's own default). Vardiff
+// aims each miner at this rate, so it sets how many samples every hashrate
+// reading rests on: at 6 a minute one 5-minute reading in ten was more than
+// 17% off, at 18 more than 10% (the same cadence asicseer gives SV1 miners).
+// One time only, an install still on the old untouched default moves up; a
+// rate chosen afterwards, 6 included, is left alone. The pool reads the file
+// when it starts, and the SV2 card says when saved and running differ.
+const SV2_SPM_DEFAULT = 18;
+function sv2MigrateSpmDefault() {
+  const marker = path.join(SV2_DIR, '.spm_default_18');
+  if (fs.existsSync(marker)) return;
+  fs.mkdirSync(SV2_DIR, { recursive: true });
+  let cur = null;
+  try { cur = fs.readFileSync(SV2_SPM_FILE, 'utf8').trim(); } catch (_) {}
+  if (cur === null || cur === '' || Number(cur) === 6) fs.writeFileSync(SV2_SPM_FILE, String(SV2_SPM_DEFAULT));
+  fs.writeFileSync(marker, new Date().toISOString() + '\n');
+}
 const SV2_MON_URL = process.env.SV2_MON_URL || 'http://sslabs-solostrike-cash_sv2-pool_1:9090';
 // SRI monitoring API poller: authoritative names/counts/rejects/best/declared,
 // and since 1.4.79 hashrate too (share_work_sum, below). The log-parsed
@@ -787,6 +804,7 @@ function sv2Ingest() {
 // added the save and the load but never called the load, so every dashboard
 // restart still zeroed the SV2 counters and the hourly/daily windows it was
 // written to keep.
+try { sv2MigrateSpmDefault(); } catch (_) {}
 try { workersLoad(); } catch (_) {}
 setInterval(() => { try { sv2Ingest(); } catch (_) {} }, 10000);
 setInterval(() => { try { workersSave(); } catch (_) {} }, 60000);
@@ -2066,7 +2084,7 @@ app.post('/api/electricity', (req, res) => {
 app.get('/api/sv2', (req, res) => {
   let pub = '';  try { pub  = fs.readFileSync(SV2_PUB_FILE,  'utf8').trim(); } catch (_) {}
   let addr = ''; try { addr = fs.readFileSync(SV2_ADDR_FILE, 'utf8').trim(); } catch (_) {}
-  let savedSpm = 6;
+  let savedSpm = SV2_SPM_DEFAULT;
   try { const v = parseFloat(fs.readFileSync(SV2_SPM_FILE, 'utf8')); if (v > 0) savedSpm = v; } catch (_) {}
   let activeSpm = 0;
   for (const c of Object.values(sv2Api.channels)) { if (c.spm > 0) { activeSpm = c.spm; break; } }
