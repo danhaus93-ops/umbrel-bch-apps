@@ -6,9 +6,10 @@ name: Test SV2 pool
 # kinds: arm64 is what a Raspberry Pi install runs, and building the pool's
 # Rust under emulation takes hours.
 #
-# The pinned (currently released) pool runs the same checks as a baseline, so a
-# check the new pool fails and the old one passes points at the pool, not the
-# test.
+# The pinned pool and bridge (what the Cash app's compose ships) run the same
+# checks too, on both CPU kinds: on a code PR they are the reference (a check
+# the new pool fails and the old one passes points at the pool, not the test);
+# on the release PR that pins new builds they test the exact published images.
 
 on:
   workflow_dispatch:
@@ -57,6 +58,7 @@ jobs:
           - { arch: amd64, runner: ubuntu-latest,    pool: new }
           - { arch: arm64, runner: ubuntu-24.04-arm, pool: new }
           - { arch: amd64, runner: ubuntu-latest,    pool: released }
+          - { arch: arm64, runner: ubuntu-24.04-arm, pool: released }
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
