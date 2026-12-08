@@ -1,0 +1,143 @@
+name: Upgrade check (one-off)
+# Temporary branch: exercises the update path of the third-party images that
+# release PR #19 changes for existing installs. Every other workflow is removed
+# on this branch so only this check runs. The branch is deleted afterwards and
+# nothing here is merged.
+
+on:
+  push:
+    branches: [upgrade-check]
+
+permissions:
+  contents: read
+
+jobs:
+  mariadb:
+    name: Explorer DB ${{ matrix.from }} -> pin (${{ matrix.platform }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { from: '11.4.2',  platform: linux/amd64 }
+          - { from: '11.4.5',  platform: linux/amd64 }
+          - { from: '11.4.13', platform: linux/amd64 }
+          - { from: '11.4.5',  platform: linux/arm64 }
+    env:
+      DB: sslabs-bch-explorer_db_1
+      PLAT: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: release-pins }
+
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.platform == 'linux/arm64'
+
+      - name: Read the pinned image and the db-login script from the release compose
+        run: |
+          python3 - <<'EOF'
+          import yaml
+          s = yaml.safe_load(open('sslabs-bch-explorer/docker-compose.yml'))['services']
+          db, login = s['db'], s['db-login']
+          assert db['image'] == login['image'], 'db and db-login must use the same pin'
+          assert db['user'] == '1000:1000' and db['environment']['MARIADB_AUTO_UPGRADE'] == '1'
+          assert login['entrypoint'] == ['bash', '-c']
+          open('pinned.txt', 'w').write(db['image'])
+          open('db-login.sh', 'w').write(login['command'][0].replace('$$', '$'))  # compose escapes $ as $$
+          EOF
+          echo "PINNED=$(cat pinned.txt)" >> "$GITHUB_ENV"
+          cat pinned.txt
+
+      - name: MariaDB ${{ matrix.from }} creates the database as 3.11.27 did (published passwords)
+        run: |
+          docker network create t
+          mkdir data && sudo chown 1000:1000 data
+          docker run -d --name "$DB" --network t --platform "$PLAT" --user 1000:1000 \
+            -e MYSQL_DATABASE=explorer -e MYSQL_USER=explorer -e MYSQL_PASSWORD=explorer \
+            -e MYSQL_ROOT_PASSWORD=explorer_root_local_pw -e MARIADB_AUTO_UPGRADE=1 \
+            -v "$PWD/data:/var/lib/mysql" "mariadb:${{ matrix.from }}"
+          # TCP only answers once the real server is up (the init server has no networking)
+          up=0
+          for i in $(seq 1 240); do
+            if docker exec "$DB" mariadb -h127.0.0.1 -uexplorer -pexplorer explorer -e 'SELECT 1' >/dev/null 2>&1; then up=1; break; fi
+            sleep 2
+          done
+          [ "$up" = 1 ] || { docker logs "$DB"; exit 1; }
+          docker exec "$DB" mariadb -h127.0.0.1 -uexplorer -pexplorer explorer -e "
+            CREATE TABLE blocks (height INT PRIMARY KEY, hash CHAR(64), KEY h (hash)) ENGINE=InnoDB;
+            INSERT INTO blocks VALUES (1,'aa'),(2,'bb'),(3,'cc');"
+          echo "old server: $(docker exec "$DB" mariadb -h127.0.0.1 -uroot -pexplorer_root_local_pw -N -e 'SELECT VERSION()')"
+          docker stop -t 60 "$DB" && docker rm "$DB"
+
+      - name: The pinned MariaDB takes over that data and db-login rotates the passwords
+        run: |
+          docker run -d --name "$DB" --network t --platform "$PLAT" --user 1000:1000 \
+            -e MYSQL_DATABASE=explorer -e MYSQL_USER=explorer -e MYSQL_PASSWORD=own-user-pw \
+            -e MYSQL_ROOT_PASSWORD=own-root-pw -e MARIADB_AUTO_UPGRADE=1 \
+            -v "$PWD/data:/var/lib/mysql" "$PINNED"
+          login() {
+            docker run --rm --network t --platform "$PLAT" --user 1000:1000 \
+              -e DB_HOST="$DB" -e NEW_PASS=own-user-pw -e NEW_ROOT_PASS=own-root-pw \
+              -e OLD_PASS=explorer -e OLD_ROOT_PASS=explorer_root_local_pw \
+              -v "$PWD/db-login.sh:/db-login.sh:ro" --entrypoint bash "$PINNED" /db-login.sh
+          }
+          login | tee login1.txt
+          grep -q "replaced the published database passwords" login1.txt
+          login | tee login2.txt
+          grep -q "passwords are in place" login2.txt
+          v=$(docker exec "$DB" mariadb -h127.0.0.1 -uroot -pown-root-pw -N -e 'SELECT VERSION()')
+          echo "new server: $v"
+          case "$v" in 11.4.14-*) ;; *) echo "expected 11.4.14"; exit 1 ;; esac
+          n=$(docker exec "$DB" mariadb -h127.0.0.1 -uexplorer -pown-user-pw explorer -N -e 'SELECT COUNT(*) FROM blocks')
+          [ "$n" = 3 ] || { echo "rows: $n, expected 3"; exit 1; }
+          # the old published passwords no longer work ("! cmd" would not trip set -e)
+          if docker exec "$DB" mariadb -h127.0.0.1 -uexplorer -pexplorer explorer -e 'SELECT 1' 2>/dev/null; then echo "old user password still works"; exit 1; fi
+          if docker exec "$DB" mariadb -h127.0.0.1 -uroot -pexplorer_root_local_pw -e 'SELECT 1' 2>/dev/null; then echo "old root password still works"; exit 1; fi
+          docker exec "$DB" mariadb-check -h127.0.0.1 -uroot -pown-root-pw --all-databases > check.txt
+          if grep -iE 'error|corrupt|warning' check.txt; then exit 1; fi
+          echo "mariadb-check: $(grep -c ' OK$' check.txt) tables OK"
+          echo "upgrade info: $(sudo cat data/mariadb_upgrade_info 2>/dev/null)"
+          docker logs "$DB" 2>&1 | grep -iE 'upgrade|backing up' || true
+          echo "== server log [ERROR] lines (for review):"; docker logs "$DB" 2>&1 | grep -E '\[ERROR\]' || echo "(none)"
+          echo "PASS: ${{ matrix.from }} -> $(echo "$v" | cut -d- -f1) on $PLAT, data kept, passwords rotated"
+
+      - name: Logs on failure
+        if: failure()
+        run: docker logs "$DB" 2>&1 | tail -80 || true
+
+  fulcrum-init:
+    name: Fulcrum setup step (${{ matrix.platform }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: release-pins }
+
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.platform == 'linux/arm64'
+
+      - name: Alpine 3.20 and the pinned Alpine write the same fulcrum.conf
+        run: |
+          python3 - <<'EOF'
+          import yaml
+          s = yaml.safe_load(open('sslabs-fulcrum/docker-compose.yml'))['services']['init']
+          assert s['command'][:2] == ['sh', '-c']
+          open('init.sh', 'w').write(s['command'][2].replace('$$', '$'))  # compose escapes $ as $$
+          open('pinned.txt', 'w').write(s['image'])
+          EOF
+          i=0
+          for img in alpine:3.20 "$(cat pinned.txt)"; do
+            i=$((i+1)); d=$(mktemp -d); chmod 777 "$d"
+            echo "== $img ($(docker run --rm --platform ${{ matrix.platform }} "$img" cat /etc/alpine-release))"
+            docker run --rm --platform ${{ matrix.platform }} -e RPC_USER=u1 -e 'RPC_PASS=p@ss $w0rd' \
+              -v "$d:/data" "$img" sh -c "$(cat init.sh)"
+            cp "$d/fulcrum.conf" "out$i.conf"
+          done
+          grep -Fqx 'rpcpassword = p@ss $w0rd' out2.conf
+          diff out1.conf out2.conf
+          echo "PASS: identical fulcrum.conf ($(wc -l < out2.conf) lines) on ${{ matrix.platform }}"
