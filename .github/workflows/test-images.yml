@@ -88,20 +88,41 @@ jobs:
           context: ${{ matrix.context }}
           platforms: linux/amd64
           load: true
-          tags: test/${{ matrix.image }}:pr
-      - name: It starts and answers ${{ matrix.smoke }}
+          tags: test/${{ matrix.image }}:amd64
+      # Raspberry Pi installs run the arm64 build: boot that one too (under QEMU)
+      - name: Build arm64 to run it
+        if: matrix.smoke != ''
+        uses: docker/build-push-action@v5
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/arm64
+          load: true
+          tags: test/${{ matrix.image }}:arm64
+      - name: It starts and answers ${{ matrix.smoke }} on amd64 and arm64
         if: matrix.smoke != ''
         run: |
           set -euo pipefail
-          docker run -d --name smoke -p 3999:3000 test/${{ matrix.image }}:pr > /dev/null
-          for _ in $(seq 1 40); do
-            if curl -fsS -o /dev/null "http://127.0.0.1:3999${{ matrix.smoke }}"; then
-              echo "ok: answers ${{ matrix.smoke }}"
-              docker exec smoke node --version
-              exit 0
+          # the Node major the image must run: the runtime (last) stage's node:<major>
+          want=$(grep -E '^FROM ' "${{ matrix.context }}/Dockerfile" | grep -oE 'node:[0-9]+' | tail -1 | cut -d: -f2)
+          port=3999
+          for arch in amd64 arm64; do
+            name="smoke-$arch"
+            docker run -d --platform "linux/$arch" --name "$name" -p "$port:3000" "test/${{ matrix.image }}:$arch" > /dev/null
+            ok=0
+            # arm64 runs under QEMU, so it gets longer to come up
+            for _ in $(seq 1 120); do
+              if curl -fsS -o /dev/null "http://127.0.0.1:$port${{ matrix.smoke }}"; then ok=1; break; fi
+              sleep 1
+            done
+            if [ "$ok" != 1 ]; then
+              echo "$arch: did not answer ${{ matrix.smoke }}"
+              docker logs "$name" 2>&1 | tail -40
+              exit 1
             fi
-            sleep 1
+            m=$(docker exec "$name" uname -m)
+            v=$(docker exec "$name" node --version)
+            echo "ok: $arch ($m) answers ${{ matrix.smoke }} on node $v"
+            case "$v" in "v$want".*) ;; *) echo "expected node $want, the Dockerfile's runtime stage"; exit 1 ;; esac
+            docker rm -f "$name" > /dev/null
+            port=$((port + 1))
           done
-          echo "did not answer ${{ matrix.smoke }}"
-          docker logs smoke 2>&1 | tail -40
-          exit 1
