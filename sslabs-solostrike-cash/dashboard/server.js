@@ -139,14 +139,182 @@ function readSv2Xn() {
     return (n >= 4 && n <= 32) ? n : SV2_XN_DEFAULT;
   } catch (_) { return SV2_XN_DEFAULT; }
 }
+// SV2 shares per minute: 18 from 1.4.79 (6 before, SRI's own default). Vardiff
+// aims each miner at this rate, so it sets how many samples every hashrate
+// reading rests on: at 6 a minute one 5-minute reading in ten was more than
+// 17% off, at 18 more than 10% (the same cadence asicseer gives SV1 miners).
+// One time only, an install still on the old untouched default moves up; a
+// rate chosen afterwards, 6 included, is left alone. The pool reads the file
+// when it starts, and the SV2 card says when saved and running differ.
+const SV2_SPM_DEFAULT = 18;
+function sv2MigrateSpmDefault() {
+  const marker = path.join(SV2_DIR, '.spm_default_18');
+  if (fs.existsSync(marker)) return;
+  fs.mkdirSync(SV2_DIR, { recursive: true });
+  let cur = null;
+  try { cur = fs.readFileSync(SV2_SPM_FILE, 'utf8').trim(); } catch (_) {}
+  if (cur === null || cur === '' || Number(cur) === 6) fs.writeFileSync(SV2_SPM_FILE, String(SV2_SPM_DEFAULT));
+  fs.writeFileSync(marker, new Date().toISOString() + '\n');
+}
 const SV2_MON_URL = process.env.SV2_MON_URL || 'http://sslabs-solostrike-cash_sv2-pool_1:9090';
-// SRI monitoring API poller: authoritative names/counts/rejects/best/declared.
-// The log-parsed estimator stays authoritative for delivered hashrate + trend
-// (the API cannot rate floor channels that declare nominal_hash_rate 0).
+// SRI monitoring API poller: authoritative names/counts/rejects/best/declared,
+// and since 1.4.79 hashrate too (share_work_sum, below). The log-parsed
+// estimator is the fallback when the API is unreachable.
 const sv2Api = { at: 0, channels: {} };
+// ---- SV2 hashrate from the pool's own work counter ------------------------
+// share_work_sum is the difficulty the pool has credited a channel, summed over
+// every accepted share -- including the one in ten it acknowledges in a batch
+// without writing a "valid share" line, which the log estimator could only
+// guess at from sequence numbers. Its growth is the channel's delivered work,
+// exactly. Measured against simulated miners (tests/sv2-telemetry/
+// test_sv2_hashrate.js): the log estimator read 3% low per miner and 11% low
+// for a name split across several connections, and at 6 shares a minute its
+// 4-minute window put one reading in ten more than 33% off.
+//
+// Work is booked per calendar minute, and so is how long the poller watched
+// (coverage), so a restart or an API outage leaves a gap rather than a dip:
+// hashrate = credited difficulty x 2^32 / seconds watched.
+// The API serves a snapshot the pool refreshes every monitoring_cache_refresh_secs
+// (5 from 1.4.79's pool config, 15 before): on average it is half that old.
+let SV2_API_LAG_MS = 2500;
+let sv2LagReadAt = 0;
+function sv2ReadLag() {
+  if (Date.now() - sv2LagReadAt < 300000) return;
+  sv2LagReadAt = Date.now();
+  try {
+    const m = /^\s*monitoring_cache_refresh_secs\s*=\s*(\d+)/m.exec(fs.readFileSync(path.join(SV2_DIR, 'pool-config.toml'), 'utf8'));
+    const s = m ? Number(m[1]) : 15;
+    if (s >= 1 && s <= 300) SV2_API_LAG_MS = s * 500;
+  } catch (_) {}
+}
+const SV2_WORK_KEEP_MIN = 1440;
+const sv2Work = {};            // "client:channel" -> { t, w, start, name, mins: {minute: diff} }
+const sv2Cov = {};             // minute -> seconds the poller observed
+let sv2WorkLastT = 0;          // snapshot time of the last successful poll (ms)
+let sv2WorkPrevKeys = new Set();
+const sv2Closed = new Map();   // "client:channel" -> when the API saw it close (ms)
+function sv2Spread(map, a, b, v) {      // add v over [a, b] ms, pro rata per calendar minute
+  if (!(b > a) || !(v > 0)) return;
+  for (let t = a; t < b;) {
+    const m = Math.floor(t / 60000);
+    const e = Math.min(b, (m + 1) * 60000);
+    map[m] = (map[m] || 0) + v * (e - t) / (b - a);
+    t = e;
+  }
+}
+function sv2WorkPoll(chans, t, closed) {
+  const prev = sv2WorkLastT;
+  if (t <= prev) return;
+  // consecutive polls at most 2 minutes apart: the interval between them was
+  // watched, and a channel that is new in this poll opened inside it
+  const contiguous = prev > 0 && t - prev <= 120000;
+  if (contiguous) sv2Spread(sv2Cov, prev, t, (t - prev) / 1000);
+  // Connections that closed since the last poll: the pool's last snapshot of
+  // each is r.w at r.t, and what it did after that only the log saw (minus
+  // the batch-acknowledged tenth). Book that tail at the shares' own times,
+  // then retire the record so the id can be reused cleanly. Without this a
+  // rental fleet whose connections live ~3 minutes read ~3% low.
+  if (closed && closed.size) {
+    try { sv2Ingest(); } catch (_) {}
+    for (const key of closed) {
+      const r = sv2Work[key];
+      if (!r || r.retired || r.loaded) continue;
+      for (const [ts, wk, c] of sv2State.shares) {
+        if (c === key && ts > r.t && ts <= t + SV2_API_LAG_MS) {
+          const m = Math.floor(ts / 60000);
+          r.mins[m] = (r.mins[m] || 0) + wk;
+        }
+      }
+      r.retired = true;
+      sv2Work[key + '@' + r.start] = r;
+      delete sv2Work[key];
+      sv2Closed.set(key, t);
+    }
+  }
+  for (const [key, c] of Object.entries(chans)) {
+    sv2Closed.delete(key);
+    const w = c.workSum;
+    if (!(w >= 0)) continue;                         // a pool that does not report it
+    const r = sv2Work[key];
+    const name = c.name || (r && r.name) || '';
+    if (r && w >= r.w && t - r.t <= 120000) {
+      sv2Spread(r.mins, r.t, t, w - r.w);
+      r.t = t; r.w = w; r.name = name;
+      continue;
+    }
+    if (r && r.loaded && w >= r.w) {
+      // the dashboard restarted, the channel did not: same history, and the
+      // work done while nobody watched is simply not booked (nor watched)
+      r.t = t; r.w = w; r.name = name; delete r.loaded;
+      continue;
+    }
+    // New to us, its counter went backwards (the pool restarted and reused
+    // the id), or not seen for over 2 minutes: a fresh channel. The old one's
+    // minutes stay on the books under a retired key, for the pool and name
+    // totals. If the poll before this one ran and did not list it, it opened
+    // since then and its whole counter belongs to that interval; otherwise
+    // (start-up, an outage) when that work was done is unknown, so counting
+    // starts now.
+    if (r) { r.retired = true; delete r.loaded; sv2Work[key + '@' + r.start] = r; }
+    const opened = contiguous && !sv2WorkPrevKeys.has(key);
+    const rec = { t, w, start: opened ? prev : t, name, mins: {} };
+    if (opened) sv2Spread(rec.mins, prev, t, w);
+    sv2Work[key] = rec;
+  }
+  sv2WorkPrevKeys = new Set(Object.keys(chans));
+  sv2WorkLastT = t;
+}
+function sv2WorkPrune() {
+  const cut = Math.floor(Date.now() / 60000) - SV2_WORK_KEEP_MIN;
+  for (const [k, at] of sv2Closed) if (at < cut * 60000) sv2Closed.delete(k);
+  for (const m of Object.keys(sv2Cov)) if (Number(m) < cut) delete sv2Cov[m];
+  for (const [k, r] of Object.entries(sv2Work)) {
+    for (const m of Object.keys(r.mins)) if (Number(m) < cut) delete r.mins[m];
+    if (!Object.keys(r.mins).length && Date.now() - r.t > SV2_WORK_KEEP_MIN * 60000) delete sv2Work[k];
+  }
+}
+// Hashrate of one channel, or of several summed (a worker name split across
+// connections, the whole pool). hs is a 5-minute decaying average -- the same
+// time constant as the SV1 rows' hashrate5m, so the two protocols read alike.
+// Returns null until the poller has watched for about a minute.
+function sv2ExactRate(keys) {
+  const recs = keys.map((k) => sv2Work[k]).filter(Boolean);
+  if (!recs.length) return null;
+  const now = Date.now();
+  const nowMin = Math.floor(now / 60000);
+  const start = Math.min(...recs.map((r) => r.start));
+  const startMin = Math.floor(start / 60000);
+  const work = (m) => { let s = 0; for (const r of recs) s += r.mins[m] || 0; return s; };
+  const cov = (m) => {
+    if (m < startMin) return 0;
+    const c = sv2Cov[m] || 0;
+    return m === startMin ? Math.min(c, (60000 - (start - m * 60000)) / 1000) : c;
+  };
+  let num = 0, den = 0;
+  for (let m = nowMin; m >= Math.max(startMin, nowMin - 30); m--) {
+    const c = cov(m);
+    if (!(c > 0)) continue;
+    const k = Math.exp(-Math.max(0, (now - (m * 60000 + 30000)) / 1000) / 300);
+    num += k * work(m); den += k * c;
+  }
+  if (den < 45) return null;
+  const win = (n) => {                     // last n COMPLETE minutes
+    let wk = 0, cv = 0;
+    for (let m = nowMin - n; m < nowMin; m++) { const c = cov(m); if (c > 0) { wk += work(m); cv += c; } }
+    return cv >= 30 ? wk * 4294967296 / cv : 0;
+  };
+  return {
+    hs: num * 4294967296 / den,
+    win: { '1m': win(1), '5m': win(5), '1h': win(60), '1d': win(1440) },
+    trend: [5, 4, 3, 2, 1].map((i) => { const c = cov(nowMin - i); return c >= 30 ? work(nowMin - i) * 4294967296 / c : 0; }),
+  };
+}
 async function sv2ApiPoll() {
   if (Date.now() - sv2Api.at < 5000) return;
   sv2Api.at = Date.now();
+  sv2ReadLag();
+  const snapT = sv2Api.at - SV2_API_LAG_MS;
+  const listed = new Set(), fetched = new Set();
   try {
     let items = [];
     for (let off = 0; off < 1000; off += 100) {
@@ -157,8 +325,10 @@ async function sv2ApiPoll() {
     const cl = { items };
     const next = {};
     for (const c of (cl.items || [])) {
+      listed.add(String(c.client_id));
       try {
         const ch = await (await fetch(SV2_MON_URL + '/api/v1/clients/' + c.client_id + '/channels?limit=50', { signal: AbortSignal.timeout(1500) })).json();
+        fetched.add(String(c.client_id));
         for (const e of (ch.extended_channels || []).concat(ch.standard_channels || [])) {
           next[c.client_id + ':' + e.channel_id] = {
             identity: e.user_identity || '', nominal: Number(e.nominal_hashrate) || 0,
@@ -166,11 +336,23 @@ async function sv2ApiPoll() {
             reasons: e.shares_rejected_by_reason || {},
             best: Number(e.best_diff) || 0, blocks: Number(e.blocks_found) || 0,
             targetHex: e.target_hex || '', spm: Number(e.expected_shares_per_minute) || 0,
+            workSum: Number.isFinite(Number(e.share_work_sum)) && e.share_work_sum !== null ? Number(e.share_work_sum) : null,
+            name: (() => { const id = String(e.user_identity || ''); const d = id.lastIndexOf('.');
+                           return (d > 0 && d < id.length - 1) ? id.slice(d + 1) : id; })(),
           };
         }
       } catch (_) {}
     }
     if (Object.keys(next).length) sv2Api.channels = next;
+    // gone since the last poll: its client left the list, or the client was
+    // read in full and the channel was not on it (a failed read proves nothing)
+    const closed = new Set();
+    for (const k of sv2WorkPrevKeys) {
+      if (next[k]) continue;
+      const cid = k.split(':')[0];
+      if (!listed.has(cid) || fetched.has(cid)) closed.add(k);
+    }
+    sv2WorkPoll(next, snapT, closed);
   } catch (_) { /* API unavailable: log-parsed telemetry carries on alone */ }
 }
 setInterval(() => { sv2ApiPoll().catch(() => {}); }, 10000);
@@ -248,9 +430,15 @@ function workersSave() {
                      maxSeq: ch.maxSeq, accounted: ch.accounted || 0 };
     }
     ringPrune();
+    sv2WorkPrune();
+    const recs = {};
+    for (const [k, r] of Object.entries(sv2Work)) {
+      recs[k] = { w: r.w, start: r.start, name: r.name, mins: r.mins, retired: !!r.retired };
+    }
     const tmp = WORKERS_STATE_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify({ v: 1, at: Date.now(),
-                                           channels: chans, mins: workerMins }));
+                                           channels: chans, mins: workerMins,
+                                           sv2work: { cov: sv2Cov, recs } }));
     fs.renameSync(tmp, WORKERS_STATE_FILE);
   } catch (_) {}
 }
@@ -258,18 +446,21 @@ function workersLoad() {
   try {
     const j = JSON.parse(fs.readFileSync(WORKERS_STATE_FILE, 'utf8'));
     if (!j || j.v !== 1) return;
-    for (const [cid, c] of Object.entries(j.channels || {})) {
-      sv2State.channels[cid] = {
-        name: c.name, accepted: Number(c.accepted) || 0,
-        rejected: Number(c.rejected) || 0, best: Number(c.best) || 0,
-        maxSeq: Number(c.maxSeq) >= 0 ? Number(c.maxSeq) : -1,
-        last: Number(c.last) || 0,
-        firstSeen: Number(c.firstSeen) || Math.floor(Date.now() / 1000),
-        accounted: Number(c.accounted) || 0,
-      };
-    }
+    // Channel counters (j.channels) are deliberately NOT restored: the pool's
+    // API hands back accepted/rejected/best within one poll, while a restored
+    // maxSeq would make the log reader skip every share of a channel id the
+    // pool reuses after its own restart (an app update restarts both) until
+    // the new sequence numbers climbed past the old ones.
     for (const [k, m] of Object.entries(j.mins || {})) workerMins[k] = m;
     ringPrune();
+    const x = j.sv2work || {};
+    for (const [m, s] of Object.entries(x.cov || {})) if (Number(s) > 0) sv2Cov[m] = Number(s);
+    for (const [k, r] of Object.entries(x.recs || {})) {
+      if (!r || typeof r.mins !== 'object' || !(Number(r.start) > 0)) continue;
+      sv2Work[k] = { t: 0, w: Number(r.w) || 0, start: Number(r.start), name: String(r.name || ''),
+                     mins: r.mins, ...(r.retired ? { retired: true } : { loaded: true }) };
+    }
+    sv2WorkPrune();
   } catch (_) {}
 }
 function sv2SaveResets() { try { fs.writeFileSync(SV2_RESETS_FILE, JSON.stringify(sv2Resets)); } catch (_) {} }
@@ -609,6 +800,12 @@ function sv2Ingest() {
   while (sv2State.shares.length && sv2State.shares[0][0] < cut) sv2State.shares.shift();
   void nowS;
 }
+// Restore the snapshot workersSave() writes. The unified worker model (July)
+// added the save and the load but never called the load, so every dashboard
+// restart still zeroed the SV2 counters and the hourly/daily windows it was
+// written to keep.
+try { sv2MigrateSpmDefault(); } catch (_) {}
+try { workersLoad(); } catch (_) {}
 setInterval(() => { try { sv2Ingest(); } catch (_) {} }, 10000);
 setInterval(() => { try { workersSave(); } catch (_) {} }, 60000);
 
@@ -738,11 +935,17 @@ function sv2Stats() {
     if (!ch.last || nowS - ch.last > ttlEff) continue;
     const ht = Number(hidden[ch.name]) || 0;
     if (ht && ch.last <= ht) continue;
-    // a reconnected miner opens a new channel: retire the stale twin
+    // a reconnected miner opens a new channel: retire the stale twin -- but
+    // only one that has gone quiet or that the pool's API saw close. Connections that share a worker name and
+    // are all submitting (a rental fleet, a proxy) are parts of one miner, not
+    // leftovers: through 1.4.78 all but the freshest were dropped here, so the
+    // pool total and the name's merged row showed a fraction of its hashrate.
     let fresher = false;
-    for (const [ocid, och] of Object.entries(sv2State.channels)) {
-      if (ocid !== cid && och.name === ch.name && (och.last > ch.last ||
-          (och.last === ch.last && och.firstSeen > ch.firstSeen))) { fresher = true; break; }
+    if (nowS - ch.last > 120 || sv2Closed.has(cid)) {
+      for (const [ocid, och] of Object.entries(sv2State.channels)) {
+        if (ocid !== cid && och.name === ch.name && (och.last > ch.last ||
+            (och.last === ch.last && och.firstSeen > ch.firstSeen))) { fresher = true; break; }
+      }
     }
     if (fresher) continue;
     accepted += ch.accepted; rejected += ch.rejected;
@@ -769,7 +972,10 @@ function sv2Stats() {
     const rk = ringKey('SV2', cid);
     const nowMin = Math.floor(Date.now() / 60000);
     for (let i = 0; i < 4; i++) ringPutAt(rk, nowMin - (4 - i), buckets[i]);
-    const cHs = chanHs(buckets);
+    // the pool's own work counter when the API has one for this channel; the
+    // log estimator otherwise (API down, or the first minute after a restart)
+    const ex = sv2ExactRate([cid]);
+    const cHs = ex ? ex.hs : chanHs(buckets);
     totHs += cHs;
     // credit newly seen shares at estimated target diff (SV1 semantics)
     const wd = winDiffs[cid];
@@ -799,17 +1005,23 @@ function sv2Stats() {
       rejected: sv2CntFor(ch).rejected,
       rejectReasons: api ? api.reasons : null,
       hashrate: hr.val + ' ' + hr.unit,       // display string (unchanged)
-      hs: unifiedHashrate(rk),                // {1m,5m,1h,1d} in H/s
-      trend: ringTrend(rk),                   // last 5 COMPLETE minutes, H/s
+      hs: ex ? ex.win : unifiedHashrate(rk),  // {1m,5m,1h,1d} in H/s
+      trend: ex ? ex.trend : ringTrend(rk),   // last 5 COMPLETE minutes, H/s
+      hsSource: ex ? 'pool' : 'log',
       idle: nowS - ch.last > 300,
       best: ch.best, last: ch.last,
       firstSeen: ch.firstSeen,
       uptime: nowS - ch.firstSeen,
     });
   }
+  // The pool's SV2 total from every channel's work counter, connections that
+  // dropped inside the averaging window included, so rental churn neither
+  // dips nor spikes it. Rows remain the per-miner breakdown.
+  const exAll = sv2ExactRate(Object.keys(sv2Work));
   return {
     enabled: !!readSv2Address(), workers: workerList.length,
-    hs: totHs, accepted, rejected, best,
+    hs: exAll ? exAll.hs : totHs, accepted, rejected, best,
+    hs1h: exAll ? exAll.win['1h'] : workerList.reduce((a, w) => a + ((w.hs && w.hs['1h']) || 0), 0),
     roundWork: sv2State.roundWork, workerList,
   };
 }
@@ -935,6 +1147,7 @@ function readWorkers() {
         // the sparkline, so a fresh dashboard is not blind for an hour.
         hs: winFromPool,
         trend: ringTrend(rk),
+        hsSource: 'pool',                     // asicseer-pool's own averages
         idle: (Math.floor(Date.now() / 1000) - (Number(w.lastshare) || 0)) > 300,
         best: Number(w.bestshare) || 0,
         last: Number(w.lastshare) || 0,
@@ -1484,6 +1697,8 @@ app.get('/api/status', async (_req, res) => {
     out.roundShares = Math.max(0, out.accepted - sv1RoundBase);
     const hs = hashToHs(p.hashrate5m || p.hashrate1m);
     out.poolHs = hs;
+    // the hour's average too: what to hold a miner's own average against
+    out.poolHs1h = hashToHs(p.hashrate1hr);
     out.workerList = readWorkers();
     out.logShares = logSharesOn();
     out.blocks = Math.max(blockState.blocks.length, countBlocks());
@@ -1510,6 +1725,7 @@ app.get('/api/status', async (_req, res) => {
       out.accepted += Math.round(sv2State.allDiff); out.rejected += s2.rejected;
       out.bestShare = Math.max(out.bestShare, s2.best);
       out.poolHs = (out.poolHs || 0) + s2.hs;
+      out.poolHs1h = (out.poolHs1h || 0) + (s2.hs1h || 0);
       const th = fmtHs(out.poolHs);
       out.hashrate = { val: th.val, unit: th.unit };
     }
@@ -1582,7 +1798,6 @@ app.get('/api/status', async (_req, res) => {
         if (Array.isArray(w.trend) && Array.isArray(m.trend)) m.trend = m.trend.map((v, i) => (v || 0) + (w.trend[i] || 0));
         if (w.firstSeen && (!m.firstSeen || w.firstSeen < m.firstSeen)) m.firstSeen = w.firstSeen;
         m.last = Math.max(m.last || 0, w.last || 0);
-        m.rejected = (m.rejected || 0) + (w.rejected || 0);
         m.uptime = Math.max(m.uptime || 0, w.uptime || 0);
         m.idle = m.idle && w.idle;
         if (w.declared === 0) m.declared = 0;
@@ -1597,6 +1812,12 @@ app.get('/api/status', async (_req, res) => {
     for (const [cid2, ch2] of Object.entries(sv2State.channels)) nameOfCid[cid2] = ch2.name;
     const nowMs2 = Date.now();
     for (const m of Object.values(merged)) {
+      // 1.4.79: the pool's work counters of every channel under this name, live
+      // or dropped inside the window. The raw log window below missed the
+      // batch-acknowledged tenth of the shares and read ~11% low.
+      const keys = Object.keys(sv2Work).filter((k) => (nameOfCid[k] || sv2Work[k].name) === m.name);
+      const ex = keys.length ? sv2ExactRate(keys) : null;
+      if (ex) { m._hs = ex.hs; m._ex = ex; continue; }
       let work = 0;
       for (const [ts2, w2, c2] of sv2State.shares) {
         if (nameOfCid[c2] === m.name && nowMs2 - ts2 <= 300000) work += w2;
@@ -1604,7 +1825,12 @@ app.get('/api/status', async (_req, res) => {
       if (work > 0) m._hs = work * 4294967296 / 300;
     }
     const aggregated = Object.values(merged).map((m) => {
-      if (m.conns > 1) { const h = fmtHs(m._hs); m.hashrate = h.val + ' ' + h.unit; m.trend = [m._hs,m._hs,m._hs,m._hs,m._hs]; }
+      if (m.conns > 1) {
+        const h = fmtHs(m._hs); m.hashrate = h.val + ' ' + h.unit;
+        if (m._ex) { m.hs = m._ex.win; m.trend = m._ex.trend; m.hsSource = 'pool'; }
+        else { m.trend = [m._hs,m._hs,m._hs,m._hs,m._hs]; m.hsSource = 'log'; }
+      }
+      delete m._ex;
       return m;
     });
     out.workerList = out.workerList.concat(passthrough, aggregated).sort((a, b) => (b.best || 0) - (a.best || 0));
@@ -1858,7 +2084,7 @@ app.post('/api/electricity', (req, res) => {
 app.get('/api/sv2', (req, res) => {
   let pub = '';  try { pub  = fs.readFileSync(SV2_PUB_FILE,  'utf8').trim(); } catch (_) {}
   let addr = ''; try { addr = fs.readFileSync(SV2_ADDR_FILE, 'utf8').trim(); } catch (_) {}
-  let savedSpm = 6;
+  let savedSpm = SV2_SPM_DEFAULT;
   try { const v = parseFloat(fs.readFileSync(SV2_SPM_FILE, 'utf8')); if (v > 0) savedSpm = v; } catch (_) {}
   let activeSpm = 0;
   for (const c of Object.values(sv2Api.channels)) { if (c.spm > 0) { activeSpm = c.spm; break; } }
