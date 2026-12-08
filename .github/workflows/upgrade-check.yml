@@ -141,3 +141,36 @@ jobs:
           grep -Fqx 'rpcpassword = p@ss $w0rd' out2.conf
           diff out1.conf out2.conf
           echo "PASS: identical fulcrum.conf ($(wc -l < out2.conf) lines) on ${{ matrix.platform }}"
+
+  dashboards-arm64:
+    # The full node test boots the dashboard on amd64; this boots both pinned
+    # dashboards on arm64 (Raspberry Pi) as well.
+    name: Dashboards boot on arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: release-pins }
+
+      - uses: docker/setup-qemu-action@v3
+
+      - name: Pinned dashboards answer on linux/arm64
+        run: |
+          pinned() { grep -oE "image: *$1:[^ ]+" "$2" | head -1 | sed 's/^image: *//'; }
+          smoke() {
+            img="$1"; path="$2"; port="$3"; name="arm-$port"
+            docker run -d --platform linux/arm64 --name "$name" -p "$port:3000" "$img" > /dev/null
+            for i in $(seq 1 120); do
+              if curl -fsS -o /dev/null "http://127.0.0.1:$port$path"; then
+                echo "ok   $img answers $path on $(docker exec "$name" uname -m), node $(docker exec "$name" node --version)"
+                docker rm -f "$name" > /dev/null
+                return 0
+              fi
+              sleep 1
+            done
+            echo "FAIL $img did not answer $path"
+            docker logs "$name" 2>&1 | tail -40
+            return 1
+          }
+          smoke "$(pinned ghcr.io/danhaus93-ops/bchn-dashboard sslabs-bitcoin-cash-node/docker-compose.yml)" /healthz 3998
+          smoke "$(pinned ghcr.io/danhaus93-ops/solostrike-cash-dashboard sslabs-solostrike-cash/docker-compose.yml)" / 3997
