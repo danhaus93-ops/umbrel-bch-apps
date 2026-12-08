@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-fulcrum
 category: networking
 name: Fulcrum (BCH)
-version: "1.3.8"
+version: "1.3.9"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-fulcrum/icon.svg
 tagline: Electrum server for your Bitcoin Cash node — connect your wallet
 description: >-
@@ -16,9 +16,10 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  The status page now reads Fulcrum's stats from this app's own container.
-  Before, it used a generic name that the Bitcoin Fulcrum app also uses, so
-  with both apps installed it could show Bitcoin's numbers.
+  Fulcrum stays on version 2.1.4, the version the app already runs, and its
+  setup step moves to a supported Alpine Linux release.
+  Every part of the app is now locked to the exact build that was tested, so
+  an update or reinstall always installs the same software.
 developer: LoneStrike Labs
 website: https://github.com/cculianu/Fulcrum
 dependencies:
