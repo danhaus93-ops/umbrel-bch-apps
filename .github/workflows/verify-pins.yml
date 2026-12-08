@@ -1,0 +1,65 @@
+name: Verify image pins
+
+# Every image the store apps run is pinned to one build (name:tag@sha256).
+# This checks those pins where only the registry can tell: the digest is a
+# multi-arch index (amd64 + arm64), it pulls without logging in, and our own
+# tags really point at it. Then the pinned dashboards are started, so the
+# exact builds users get are known to boot.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [ master, main ]
+    paths:
+      - 'sslabs-*/docker-compose.yml'
+      - 'image-digests.json'
+      - 'scripts/pin_images.py'
+      - 'scripts/verify_pins.py'
+      - '.github/workflows/verify-pins.yml'
+  schedule:
+    # Weekly: a pinned build that went private or was deleted shows up here
+    # before a user hits it on install.
+    - cron: '17 9 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # No docker login anywhere in this job: users pull anonymously.
+      - name: Every pinned image, checked in its registry
+        run: python3 scripts/verify_pins.py
+      - name: Where the upstream tags point now
+        if: always()
+        run: |
+          python3 scripts/verify_pins.py --resolve \
+            cculianu/fulcrum:latest cculianu/fulcrum:v2.1.4 \
+            alpine:3.25.0 alpine:3.25 \
+            mariadb:11.4 mariadb:11.4.5 mariadb:11.4.6 mariadb:11.4.7 mariadb:11.4.8 \
+            mariadb:11.4.9 mariadb:11.4.10 mariadb:11.4.11 mariadb:11.4.12 mariadb:11.4.13
+      - name: The pinned dashboards start and answer
+        run: |
+          set -euo pipefail
+          pinned() { grep -oE "image: *$1:[^ ]+" "$2" | head -1 | sed 's/^image: *//'; }
+          smoke() {
+            local img="$1" path="$2" port=3999 name="smoke-$RANDOM"
+            docker run -d --name "$name" -p "$port:3000" "$img" > /dev/null
+            for _ in $(seq 1 40); do
+              if curl -fsS -o /dev/null "http://127.0.0.1:$port$path"; then
+                echo "ok   $img answers $path"
+                docker rm -f "$name" > /dev/null
+                return 0
+              fi
+              sleep 1
+            done
+            echo "FAIL $img did not answer $path"
+            docker logs "$name" 2>&1 | tail -40
+            docker rm -f "$name" > /dev/null
+            return 1
+          }
+          smoke "$(pinned ghcr.io/danhaus93-ops/bchn-dashboard sslabs-bitcoin-cash-node/docker-compose.yml)" /healthz
+          smoke "$(pinned ghcr.io/danhaus93-ops/solostrike-cash-dashboard sslabs-solostrike-cash/docker-compose.yml)" /

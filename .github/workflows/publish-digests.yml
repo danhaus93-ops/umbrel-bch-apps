@@ -6,6 +6,13 @@ name: Publish image digests
 # environments -- but inside Actions, GITHUB_TOKEN can read this repo's own
 # packages. Dump name -> {digest, tags} for every image into
 # image-digests.json on master so any environment can pin via the contents API.
+#
+# Then pin the store apps' compose files to those builds (scripts/pin_images.py)
+# and check every pin in the registry (scripts/verify_pins.py: multi-arch
+# index, anonymous pull, tag really published) before committing. A pin that
+# fails the check is never committed; the run goes red instead. Version
+# numbers are not touched here: users only get the new builds when an app's
+# version is bumped in a later commit.
 
 on:
   workflow_dispatch:
@@ -15,6 +22,13 @@ on:
   workflow_run:
     workflows: ["Build app images", "Build bchn-sv2-bridge", "Build BCH Explorer images", "Build lonestrike-sv2-pool", "Build bitcoin-cash-node"]
     types: [completed]
+    branches: [ master, main ]
+
+# One run at a time, queued not cancelled: two builds finishing together must
+# not race to commit pins over each other.
+concurrency:
+  group: publish-digests
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -22,6 +36,7 @@ permissions:
 
 jobs:
   digests:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,11 +58,20 @@ jobs:
           echo '' >> image-digests.json
           echo '}' >> image-digests.json
           python3 -m json.tool image-digests.json
+      - name: Pin the store apps to these builds
+        run: python3 scripts/pin_images.py
+      - uses: docker/setup-buildx-action@v3
+      - name: Check every pin in the registry (no login, as users pull)
+        run: python3 scripts/verify_pins.py
       - name: Commit
         run: |
           git config user.name "digest-bot"
           git config user.email "actions@github.com"
-          git add image-digests.json
+          git add image-digests.json sslabs-*/docker-compose.yml
           git diff --cached --quiet && echo "no change" && exit 0
-          git commit -m "image-digests.json: refresh [skip ci]"
-          git push
+          git commit -m "image-digests.json: refresh, compose pins follow [skip ci]"
+          for attempt in 1 2 3; do
+            git pull --rebase origin "${GITHUB_REF_NAME:-master}" && git push && exit 0
+            sleep 10
+          done
+          exit 1

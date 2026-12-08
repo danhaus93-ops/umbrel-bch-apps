@@ -14,7 +14,7 @@
 # This is safe because geo.bin is pure data, not code: every field is written
 # with explicit little-endian writers, so the artifact is byte-identical
 # whatever built it, and both arch images can share it.
-FROM --platform=$BUILDPLATFORM node:20-alpine AS geo
+FROM --platform=$BUILDPLATFORM node:22-alpine AS geo
 WORKDIR /geo
 COPY geo/build-geo.js ./
 RUN npm install --no-audit --no-fund --silent \
@@ -24,7 +24,9 @@ RUN npm install --no-audit --no-fund --silent \
  && test -s /geo/centroids.json
 
 # ---- runtime ---------------------------------------------------------------
-FROM node:20-alpine
+# Node 20 reached end of life in April 2026. 22 is LTS until April 2027, the
+# same as the LoneStrike Cash dashboard and the version the test suite runs on.
+FROM node:22-alpine
 
 ENV NODE_ENV=production
 WORKDIR /app

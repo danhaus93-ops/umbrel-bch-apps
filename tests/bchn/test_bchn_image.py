@@ -35,10 +35,23 @@ import urllib.error, urllib.request
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OLD_IMAGE = ('mainnet/bitcoin-cash-node:v29.0.0'
              '@sha256:5144a579369cbab859119b04c86e4e078cf8ef830a1cb721be96bdc0b7498a35')
-POOL_IMAGE = 'ghcr.io/danhaus93-ops/asicseer-pool:latest'
-DASH_IMAGE = 'ghcr.io/danhaus93-ops/bchn-dashboard:latest'
-FULCRUM_IMAGE = ('cculianu/fulcrum:v2.1.4'
-                 '@sha256:3de5dc10d6fd331a61adf54bc238bc01d1fc9618f2f763e2454e21b4e6d888b1')
+
+
+def compose_image(app, name):
+    """The image an app's compose file pins for `name` (name:tag@sha256:...),
+    so this test runs exactly the builds users install, never a moving tag."""
+    path = os.path.join(REPO, app, 'docker-compose.yml')
+    with open(path) as f:
+        for line in f:
+            image = line.split('image:', 1)[1].strip() if line.strip().startswith('image:') else ''
+            if image.split('@', 1)[0].rsplit(':', 1)[0] == name:
+                return image
+    raise SystemExit(f'{name} is not in {path}')
+
+
+POOL_IMAGE = compose_image('sslabs-solostrike-cash', 'ghcr.io/danhaus93-ops/asicseer-pool')
+DASH_IMAGE = compose_image('sslabs-bitcoin-cash-node', 'ghcr.io/danhaus93-ops/bchn-dashboard')
+FULCRUM_IMAGE = compose_image('sslabs-fulcrum', 'cculianu/fulcrum')
 PY_IMAGE = 'python:3.12-slim'
 NET = 'bchn-test'
 RPC_USER, RPC_PASS = 'lonestrike', 'a1' * 32
