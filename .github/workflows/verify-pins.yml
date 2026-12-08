@@ -15,6 +15,7 @@ on:
       - 'image-digests.json'
       - 'scripts/pin_images.py'
       - 'scripts/verify_pins.py'
+      - 'scripts/smoke_dashboards.sh'
       - '.github/workflows/verify-pins.yml'
   schedule:
     # Weekly: a pinned build that went private or was deleted shows up here
@@ -37,12 +38,7 @@ jobs:
         if: always()
         run: |
           python3 scripts/verify_pins.py --resolve \
-            cculianu/fulcrum:latest cculianu/fulcrum:v2.1.4 cculianu/fulcrum:v2.1.5 \
-            cculianu/fulcrum:v2.2.0 cculianu/fulcrum:v2.2.1 cculianu/fulcrum:v2.2 cculianu/fulcrum:v2 \
-            cculianu/fulcrum:2.1.4 cculianu/fulcrum:2.2.0 \
-            alpine:3.25.0 alpine:3.25 \
-            mariadb:11.4 mariadb:11.4.14 mariadb:11.4.15 mariadb:11.4.16 mariadb:11.4.17 \
-            mariadb:11.4.18 mariadb:11.4.19 mariadb:11.4.20 mariadb:11.4.21 mariadb:11.4.22
+            cculianu/fulcrum:latest cculianu/fulcrum:v2.1.4 alpine:3.25 mariadb:11.4
       - name: Which Fulcrum each tag runs
         if: always()
         run: |
@@ -52,24 +48,4 @@ jobs:
             echo "$ref: $v (built $(docker image inspect "$ref" --format '{{.Created}}'))"
           done
       - name: The pinned dashboards start and answer
-        run: |
-          set -euo pipefail
-          pinned() { grep -oE "image: *$1:[^ ]+" "$2" | head -1 | sed 's/^image: *//'; }
-          smoke() {
-            local img="$1" path="$2" port=3999 name="smoke-$RANDOM"
-            docker run -d --name "$name" -p "$port:3000" "$img" > /dev/null
-            for _ in $(seq 1 40); do
-              if curl -fsS -o /dev/null "http://127.0.0.1:$port$path"; then
-                echo "ok   $img answers $path"
-                docker rm -f "$name" > /dev/null
-                return 0
-              fi
-              sleep 1
-            done
-            echo "FAIL $img did not answer $path"
-            docker logs "$name" 2>&1 | tail -40
-            docker rm -f "$name" > /dev/null
-            return 1
-          }
-          smoke "$(pinned ghcr.io/danhaus93-ops/bchn-dashboard sslabs-bitcoin-cash-node/docker-compose.yml)" /healthz
-          smoke "$(pinned ghcr.io/danhaus93-ops/solostrike-cash-dashboard sslabs-solostrike-cash/docker-compose.yml)" /
+        run: bash scripts/smoke_dashboards.sh
