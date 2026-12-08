@@ -16,8 +16,8 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  Fulcrum is now locked to version 2.1.4, the same build the app already ran,
-  and its setup step moves to a supported Alpine Linux release.
+  Fulcrum stays on version 2.1.4, the version the app already runs, and its
+  setup step moves to a supported Alpine Linux release.
   Every part of the app is now locked to the exact build that was tested, so
   an update or reinstall always installs the same software.
 developer: LoneStrike Labs
