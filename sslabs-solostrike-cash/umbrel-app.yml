@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.4.80"
+version: "1.4.81"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,14 +78,23 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  Every part of the app is now locked to the exact build that was tested, so
-  an update or reinstall always installs the same software.
-  Nothing changes in how the app works.
+  Stratum V2 pool update: the SV2 pool moves to the latest Stratum V2
+  reference release (SRI v0.9.2).
 
 
-  From 1.4.79: Stratum V2 hashrate comes from the pool's own count of the work
-  it accepted, and SV2 miners aim for 18 shares a minute instead of 6. Coming
-  from an older version, restart the app once after updating to apply the new
-  share rate; the Stratum V2 card shows when that is pending.
+  NerdQAxe miners no longer get "difficulty too low" rejects after the pool
+  lowers their difficulty. Their firmware applies a new difficulty to the job
+  it is already mining; the pool now accepts those shares.
+
+
+  The SV2 pool now recovers by itself when its link to your node drops,
+  instead of staying down until you restart the app. A rare case where a
+  block found just after a new network block could be refused by your node is
+  fixed. The dashboard now runs on Node.js 24.
+
+
+  From 1.4.79: SV2 miners aim for 18 shares a minute instead of 6. Coming from
+  an older version, restart the app once after updating to apply it; the
+  Stratum V2 card shows when that is pending.
 submitter: LoneStrike Labs
 submission: https://github.com/danhaus93-ops/umbrel-bch-apps
