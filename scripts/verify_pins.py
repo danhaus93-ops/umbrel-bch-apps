@@ -50,7 +50,10 @@ def platforms(ref):
     for m in raw.get('manifests', []):
         p = m.get('platform') or {}
         if p.get('os') and p.get('architecture') and p['os'] != 'unknown':
-            out.add(f"{p['os']}/{p['architecture']}" + (f"/{p['variant']}" if p.get('variant') else ''))
+            variant = p.get('variant')
+            if p['architecture'] == 'arm64' and variant == 'v8':
+                variant = None   # arm64/v8 is plain arm64 (Docker Hub writes it out)
+            out.add(f"{p['os']}/{p['architecture']}" + (f"/{variant}" if variant else ''))
     return out
 
 
