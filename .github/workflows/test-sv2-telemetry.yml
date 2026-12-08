@@ -1,9 +1,11 @@
 name: SV2 telemetry regression suite
 on:
   workflow_dispatch:
+  # Every pull request runs the suite before it can be merged.
+  pull_request:
   push:
     branches: [ master, main ]
-    paths: [ 'sslabs-solostrike-cash/dashboard/**', 'tests/sv2-telemetry/**', 'sv2/bridge/**', 'sv2/pool/**', 'pools-v2.json', '*/umbrel-app.yml', 'dashboard/**', 'sslabs-bitcoin-cash-node/**' ]
+    paths: [ 'sslabs-solostrike-cash/dashboard/**', 'tests/sv2-telemetry/**', 'sv2/bridge/**', 'sv2/pool/**', 'pools-v2.json', '*/umbrel-app.yml', 'dashboard/**', 'sslabs-bitcoin-cash-node/**', 'sslabs-*/docker-compose.yml', 'image-digests.json', 'scripts/**' ]
 jobs:
   test:
     runs-on: ubuntu-latest

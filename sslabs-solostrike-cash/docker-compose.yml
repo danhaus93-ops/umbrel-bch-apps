@@ -5,7 +5,7 @@ services:
       APP_PORT: 3000
 
   pool:
-    image: ghcr.io/danhaus93-ops/asicseer-pool:latest
+    image: ghcr.io/danhaus93-ops/asicseer-pool:db30e426ea243b426e5f5152f20941905352fc1d@sha256:ea9e91834ae8d1ea9d90074349c93789fe0bb7bf15844e5a15c1bd96bbfb5188
     restart: on-failure
     stop_grace_period: 30s
     environment:
@@ -28,7 +28,7 @@ services:
       - "3335:3333"   # host 3335 (LoneStrike already owns 3333/3334/4333)
 
   dashboard:
-    image: ghcr.io/danhaus93-ops/solostrike-cash-dashboard:latest
+    image: ghcr.io/danhaus93-ops/solostrike-cash-dashboard:1620bed22a559ac963e6484ffb4dd3b1debf1c98@sha256:09c59dd9340e0c15ecc74968eadc6686ecd6921c80142484cf41ec66aa459ef2
     restart: on-failure
     environment:
       POOL_LOGDIR: /pool/logs
@@ -55,7 +55,7 @@ services:
       - pool
 
   sv2-bridge:
-    image: ghcr.io/danhaus93-ops/bchn-sv2-bridge:latest
+    image: ghcr.io/danhaus93-ops/bchn-sv2-bridge:9da1eca284412e9e83d1b972fa68e60f2f1831e8@sha256:4a5a12ab5f0227979b415b0e003b1e400da53aad366c83062bc9aa7b70dc36b6
     restart: on-failure
     environment:
       BCHN_RPC_URL: http://sslabs-bitcoin-cash-node_bitcoind_1:8332
@@ -78,7 +78,7 @@ services:
         max-file: "3"
 
   sv2-pool:
-    image: ghcr.io/danhaus93-ops/lonestrike-sv2-pool:latest
+    image: ghcr.io/danhaus93-ops/lonestrike-sv2-pool:e3e254ebf7d8fb12c74864f2495cff184d2340e7@sha256:2772216fdc33db965ad51251ee210df23f7ba43def00a11947634000b45678f5
     restart: on-failure
     environment:
       # Optional override; normally set via the dashboard's Stratum V2 card.

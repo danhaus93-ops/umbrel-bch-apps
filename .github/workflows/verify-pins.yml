@@ -1,0 +1,51 @@
+name: Verify image pins
+
+# Every image the store apps run is pinned to one build (name:tag@sha256).
+# This checks those pins where only the registry can tell: the digest is a
+# multi-arch index (amd64 + arm64), it pulls without logging in, and our own
+# tags really point at it. Then the pinned dashboards are started, so the
+# exact builds users get are known to boot.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [ master, main ]
+    paths:
+      - 'sslabs-*/docker-compose.yml'
+      - 'image-digests.json'
+      - 'scripts/pin_images.py'
+      - 'scripts/verify_pins.py'
+      - 'scripts/smoke_dashboards.sh'
+      - '.github/workflows/verify-pins.yml'
+  schedule:
+    # Weekly: a pinned build that went private or was deleted shows up here
+    # before a user hits it on install.
+    - cron: '17 9 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # No docker login anywhere in this job: users pull anonymously.
+      - name: Every pinned image, checked in its registry
+        run: python3 scripts/verify_pins.py
+      - name: Where the upstream tags point now
+        if: always()
+        run: |
+          python3 scripts/verify_pins.py --resolve \
+            cculianu/fulcrum:latest cculianu/fulcrum:v2.1.4 alpine:3.25 mariadb:11.4
+      - name: Which Fulcrum each tag runs
+        if: always()
+        run: |
+          for ref in cculianu/fulcrum:latest cculianu/fulcrum:v2.1.4; do
+            docker pull -q "$ref" > /dev/null
+            v=$(docker run --rm --entrypoint Fulcrum "$ref" --version 2>&1 | grep -m1 -iE 'fulcrum|version' || true)
+            echo "$ref: $v (built $(docker image inspect "$ref" --format '{{.Created}}'))"
+          done
+      - name: The pinned dashboards start and answer
+        run: bash scripts/smoke_dashboards.sh

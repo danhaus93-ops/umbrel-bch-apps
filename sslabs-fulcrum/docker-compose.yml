@@ -7,7 +7,7 @@ services:
   # Writes fulcrum.conf into the data volume with this Umbrel's RPC login for
   # the Bitcoin Cash Node app (derived per device in exports.sh).
   init:
-    image: alpine:3.20
+    image: alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     restart: "no"
     environment:
       RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
@@ -38,7 +38,7 @@ services:
         CONF
 
   fulcrum:
-    image: cculianu/fulcrum:latest
+    image: cculianu/fulcrum:v2.1.4@sha256:3de5dc10d6fd331a61adf54bc238bc01d1fc9618f2f763e2454e21b4e6d888b1
     restart: on-failure
     stop_grace_period: 1m
     depends_on:
@@ -73,7 +73,7 @@ services:
       - 50022:50022   # Electrum SSL
 
   web:
-    image: ghcr.io/danhaus93-ops/fulcrum-info:latest
+    image: ghcr.io/danhaus93-ops/fulcrum-info:de5bab336c06fddf5c5a4acd71f303c865c46413@sha256:de8942c62e72c6d7c8f4988f3c5d45e58cfb34c901f3babc5bbfb81ccf10fd46
     restart: on-failure
     environment:
       # /tip asks the node for its height with this login (read-only, fixed request).

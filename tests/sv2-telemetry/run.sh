@@ -59,6 +59,9 @@ python3 test_celebration.py
 python3 ../bchn-dashboard/test_onion_seeds.py
 python3 test_tor_health.py
 python3 test_manifests.py
+# Every image is pinned to one build (name:tag@sha256), own images in step with
+# image-digests.json, and the node test runs those same pins.
+python3 test_image_pins.py
 # No published secret may guard anything another app can reach (RPC, Tor control, Explorer DB).
 python3 test_app_secrets.py
 # Containers are reached by names no other app can own (not bare service aliases).
