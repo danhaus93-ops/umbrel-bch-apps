@@ -6,11 +6,11 @@ SRI hardcodes the miner-rollable extranonce space:
 patches/0002 turns it into a function reading SV2_EXTRANONCE2_BYTES, which the
 entrypoint exports from the file the dashboard writes.
 
-There is no Rust toolchain locally and CI takes ~2h, so these tests guard
-everything checkable without a compiler: patch integrity, every call site
-rewritten, no stale references, the Dockerfile guard, the entrypoint clamp,
-and that the patch still applies to the pinned upstream. Compile correctness
-is proven only by the CI build.
+These tests guard everything checkable without a compiler: patch integrity,
+every call site rewritten, no stale references, the Dockerfile guard, the
+entrypoint clamp, and that the patch still applies to the upstream commit the
+Dockerfile pins. Compile correctness is proven by the image build, behavior by
+tests/sv2-pool (CI).
 """
 import os, re, subprocess, sys, tempfile
 
@@ -21,7 +21,8 @@ P1 = os.path.join(PATCHES, "0001-vardiff-zero-floor.patch")
 P2 = os.path.join(PATCHES, "0002-tunable-extranonce2.patch")
 DOCKERFILE = os.path.join(ROOT, "sv2", "pool", "Dockerfile")
 ENTRY = os.path.join(ROOT, "sv2", "pool", "sv2-helpers", "entrypoint.sh")
-PIN = "26e4bbaa790d0bd58bd8b69696f4aaa44de44a9a"
+# the sv2-apps commit the image builds from, read from the Dockerfile
+PIN = re.search(r"git checkout ([0-9a-f]{40})", open(DOCKERFILE).read()).group(1)
 FAILURES = []
 
 
@@ -67,7 +68,8 @@ def test_every_callsite_rewritten():
     check("rewrites the channel advertisement",
           "CLIENT_SEARCH_SPACE_BYTES as u16" in rm and "client_search_space_bytes() as u16" in ad)
     check("fixes the import",
-          "CLIENT_SEARCH_SPACE_BYTES}" in rm and "client_search_space_bytes," in ad)
+          any("channel_manager::{" in l and "CLIENT_SEARCH_SPACE_BYTES" in l for l in rm.split("\n"))
+          and any("channel_manager::{" in l and "client_search_space_bytes" in l for l in ad.split("\n")))
 
 
 def test_bounds_and_default():

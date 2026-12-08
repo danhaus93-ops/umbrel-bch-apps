@@ -1,22 +1,49 @@
 FROM rust:1.88-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends git capnproto libcapnp-dev pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
+# SRI sv2-apps v0.9.2 (2026-11-06). Since v0.9 the repo root is one Cargo
+# workspace (pool, jd-server, jd-client, translator, integration tests).
 RUN git clone https://github.com/stratum-mining/sv2-apps.git /src/sv2-apps \
-    && cd /src/sv2-apps && git checkout 26e4bbaa790d0bd58bd8b69696f4aaa44de44a9a
+    && cd /src/sv2-apps && git checkout b37785efcffb765beb7e41396291774bd2e9858f
 COPY patches /patches
 RUN cd /src/sv2-apps && git apply /patches/0001-vardiff-zero-floor.patch \
     && grep -q "LoneStrike patch" pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs \
     && git apply /patches/0002-tunable-extranonce2.patch \
     && grep -q "fn client_search_space_bytes" pool-apps/pool/src/lib/channel_manager/mod.rs \
-    && ! grep -rq "CLIENT_SEARCH_SPACE_BYTES" pool-apps/pool/src/
+    && ! grep -rq "CLIENT_SEARCH_SPACE_BYTES" pool-apps/pool/src/ \
+    && grep -qF 'valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {}' \
+         pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
+# ^ the LoneStrike Cash dashboard parses that share line (SV2_RE_SHARE): a new
+#   SRI release that rewords it must fail here, not silently blind the dashboard.
+# 0003 patches a crates.io dependency, channels_sv2 9.0.0 (share validation):
+# take the exact source cargo resolved for this tree, patch it, and point the
+# workspace at it with [patch.crates-io]. The checks fail the build if the
+# patch is not what the pool compiles against.
+RUN cd /src/sv2-apps && cargo fetch \
+    && src=$(find "$CARGO_HOME/registry/src" -maxdepth 2 -type d -name 'channels_sv2-9.0.0' | head -1) \
+    && test -n "$src" && cp -r "$src" /src/channels_sv2 \
+    && cd /src/channels_sv2 && git apply /patches/0003-channels-sv2-retarget-grace.patch \
+    && grep -q "LoneStrike patch (retarget grace)" src/server/extended.rs \
+    && grep -q "LoneStrike patch (retarget grace)" src/server/standard.rs \
+    && printf '\n[patch.crates-io]\nchannels_sv2 = { path = "/src/channels_sv2" }\n' >> /src/sv2-apps/Cargo.toml \
+    && cd /src/sv2-apps && cargo tree -p pool_sv2 -i channels_sv2 --prefix none | grep -q "(/src/channels_sv2)"
 COPY noise-tp-shim /src/sv2-apps/noise-tp-shim
 COPY sri-keygen /src/sv2-apps/sri-keygen
-RUN cd /src/sv2-apps/pool-apps && cargo build --release -p pool_sv2
+RUN cd /src/sv2-apps && cargo build --release -p pool_sv2
 RUN cd /src/sv2-apps/noise-tp-shim && cargo build --release
 RUN cd /src/sv2-apps/sri-keygen && cargo build --release
+
+# ---- test kit (CI only: `docker build --target testkit`) ---------------------
+# SRI's CPU mining device (standard channels) and translator (SV1 miners on an
+# extended channel), from the same tree, for tests/sv2-pool. Not part of the
+# image the app runs; the release build never builds this stage.
+FROM build AS testkit
+RUN cd /src/sv2-apps && cargo build --release -p integration_tests_sv2 -p translator_sv2 --bin mining_device --bin translator_sv2 \
+    && cp target/release/mining_device target/release/translator_sv2 /usr/local/bin/
+
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/sv2-apps/pool-apps/target/release/pool_sv2 /usr/local/bin/
+COPY --from=build /src/sv2-apps/target/release/pool_sv2 /usr/local/bin/
 COPY --from=build /src/sv2-apps/noise-tp-shim/target/release/noise-tp-shim /usr/local/bin/
 COPY --from=build /src/sv2-apps/sri-keygen/target/release/sri-keygen /usr/local/bin/
 COPY sv2-helpers/addr_to_script.py /usr/local/bin/addr_to_script.py

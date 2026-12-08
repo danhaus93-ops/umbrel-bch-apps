@@ -1,0 +1,101 @@
+name: Test SV2 pool
+# The LoneStrike Cash Stratum V2 pool, end to end on a regtest BCH chain:
+# tests/sv2-pool/test_sv2_pool.py drives the node and bridge images the apps pin,
+# the pool image built from sv2/pool, and SRI's own miners (standard channel,
+# and an extended one through the translator). Native runners for both CPU
+# kinds: arm64 is what a Raspberry Pi install runs, and building the pool's
+# Rust under emulation takes hours.
+#
+# The pinned pool and bridge (what the Cash app's compose ships) run the same
+# checks too, on both CPU kinds: on a code PR they are the reference (a check
+# the new pool fails and the old one passes points at the pool, not the test);
+# on the release PR that pins new builds they test the exact published images.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'sv2/**'
+      - 'tests/sv2-pool/**'
+      - 'sslabs-solostrike-cash/docker-compose.yml'
+      - '.github/workflows/test-sv2-pool.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  retarget-grace:
+    # channels_sv2 9.0.0 with patches/0003 applied, exactly as the pool image
+    # builds it: the crate's own unit tests, the two LoneStrike ones included.
+    runs-on: ubuntu-latest
+    container: rust:1.88-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests of the patched channels_sv2
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(sed -n 's/.*git checkout \([0-9a-f]\{40\}\).*/\1/p' sv2/pool/Dockerfile)
+          git clone -q https://github.com/stratum-mining/sv2-apps.git /tmp/sv2-apps
+          cd /tmp/sv2-apps && git checkout -q "$sha" && cargo fetch -q
+          src=$(find "$CARGO_HOME/registry/src" -maxdepth 2 -type d -name 'channels_sv2-9.0.0' | head -1)
+          cp -r "$src" /tmp/channels_sv2 && cd /tmp/channels_sv2
+          git apply "$GITHUB_WORKSPACE/sv2/pool/patches/0003-channels-sv2-retarget-grace.patch"
+          cargo test --lib 2>&1 | tee /tmp/t.log
+          grep -q "test server::extended::tests::test_lonestrike_lowered_target_counts_on_jobs_sent_before_it ... ok" /tmp/t.log
+          grep -q "test server::standard::tests::test_lonestrike_lowered_target_counts_on_jobs_sent_before_it ... ok" /tmp/t.log
+
+  e2e:
+    name: e2e (${{ matrix.arch }}, ${{ matrix.pool }} pool)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    # the released leg is a reference for reading results, never a gate
+    continue-on-error: ${{ matrix.pool == 'released' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest,    pool: new }
+          - { arch: arm64, runner: ubuntu-24.04-arm, pool: new }
+          - { arch: amd64, runner: ubuntu-latest,    pool: released }
+          - { arch: arm64, runner: ubuntu-24.04-arm, pool: released }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the pool image
+        if: matrix.pool == 'new'
+        uses: docker/build-push-action@v5
+        with:
+          context: ./sv2/pool
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: test/sv2-pool:new
+          cache-from: type=gha,scope=sv2-pool-${{ matrix.arch }}
+          cache-to: type=gha,scope=sv2-pool-${{ matrix.arch }},mode=max
+      - name: Build the bridge image
+        if: matrix.pool == 'new'
+        run: docker build -t test/sv2-bridge:new sv2/bridge
+      - name: Build the test kit (SRI mining device + translator)
+        uses: docker/build-push-action@v5
+        with:
+          context: ./sv2/pool
+          target: testkit
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: test/sv2-testkit:pr
+          cache-from: type=gha,scope=sv2-pool-${{ matrix.arch }}
+          cache-to: type=gha,scope=sv2-pool-${{ matrix.arch }},mode=max
+      - name: Mine regtest blocks through the pool
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.pool }}" = new ]; then
+            python3 tests/sv2-pool/test_sv2_pool.py --pool-image test/sv2-pool:new \
+              --bridge-image test/sv2-bridge:new \
+              --testkit-image test/sv2-testkit:pr --platform linux/${{ matrix.arch }}
+          else
+            # the pool and bridge users run today; the pool's entrypoint does not restart pool_sv2
+            released=$(sed -n 's/^ *image: *\(ghcr.io\/danhaus93-ops\/lonestrike-sv2-pool:.*\)$/\1/p' \
+              sslabs-solostrike-cash/docker-compose.yml)
+            python3 tests/sv2-pool/test_sv2_pool.py --pool-image "$released" \
+              --testkit-image test/sv2-testkit:pr --platform linux/${{ matrix.arch }} --no-restart
+          fi

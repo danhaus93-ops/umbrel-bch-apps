@@ -128,5 +128,14 @@ mkdir -p "$DATA/pending_blocks" && chmod 777 "$DATA/pending_blocks"
         echo "[entrypoint] rotated pool_sv2.log in place"
     fi
   done ) &
-echo "[entrypoint] starting pool_sv2"
-/usr/local/bin/pool_sv2 -c "$POOL_CFG" 2>&1 | tee -a "$SV2_LOG"
+# Keep pool_sv2 running. It stops itself when its link to the template
+# provider breaks (the bridge restarted, or the node it talks to did); the shim
+# then hands the next pool session a fresh bridge connection. Before, the
+# container ended there: `| tee` masked the exit code, so restart: on-failure
+# never fired and SV2 mining stayed down until the app was restarted.
+while :; do
+    echo "[entrypoint] starting pool_sv2"
+    /usr/local/bin/pool_sv2 -c "$POOL_CFG" 2>&1 | tee -a "$SV2_LOG"
+    echo "[entrypoint] pool_sv2 stopped; starting it again in 5 s" | tee -a "$SV2_LOG"
+    sleep 5
+done
