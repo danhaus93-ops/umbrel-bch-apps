@@ -186,13 +186,24 @@ def start_pool(data):
            args.pool_image)
 
 
-def start_miners(pub, tproxy_cfg):
+def start_miners(pub, tproxy_cfg, pool_starts):
+    # the pool binds its miner port only after it has its template provider, and SRI's
+    # translator gives up after three quick connection attempts: wait for the pool first
+    wait(lambda: logs('pool').count('Starting downstream server at') >= pool_starts, 180,
+         'the pool to open its miner port')
+    time.sleep(3)
     docker('rm', '-f', 'miner-std', 'tproxy', check=False)
     docker('run', '-d', '--name', 'miner-std', '--network', NET, '--platform', PLAT, args.testkit_image,
            'mining_device', '--address-pool', 'pool:33333', '--pubkey-pool', pub,
            '--id-user', 'e2e-std.worker1', '--cores', '1')
     docker('run', '-d', '--name', 'tproxy', '--network', NET, '--platform', PLAT, '-p', '127.0.0.1::34255',
            '-v', f'{tproxy_cfg}:/cfg/tproxy.toml:ro', args.testkit_image, 'translator_sv2', '-c', '/cfg/tproxy.toml')
+    for _ in range(5):                    # still too early: start it again (it keeps its config)
+        time.sleep(5)
+        if docker('inspect', '-f', '{{.State.Running}}', 'tproxy').stdout.strip() == 'true':
+            break
+        print('  the translator stopped (pool not ready yet); starting it again', flush=True)
+        docker('start', 'tproxy')
     tport = host_port('tproxy', 34255)
 
     def listening():
@@ -201,6 +212,10 @@ def start_miners(pub, tproxy_cfg):
     wait(listening, 120, 'the translator to listen')
     miner = Sv1Miner(tport, 'e2e-ext.sv1worker')
     miner.start()
+    try:
+        wait(lambda: miner.job is not None, 90, 'work for the SV1 miner')
+    except RuntimeError as e:
+        print(f'  {e}\n---- tproxy\n' + '\n'.join(logs('tproxy').splitlines()[-30:]), flush=True)
     return miner
 
 
@@ -262,7 +277,7 @@ port = 33333
 authority_pubkey = "{pub}"
 user_identity = "e2e-ext"
 ''')
-    miner = start_miners(pub, cfg)
+    miner = start_miners(pub, cfg, 1)
     print(f'mining for {args.mine_secs} s', flush=True)
     time.sleep(args.mine_secs)
 
@@ -320,7 +335,7 @@ user_identity = "e2e-ext"
         check('the pool container kept running', docker('inspect', '-f', '{{.State.Running}}', 'pool')
               .stdout.strip() == 'true')
         h2 = rpc(nport, 'getblockcount')
-        miner = start_miners(pub, cfg)
+        miner = start_miners(pub, cfg, 2)
         print('mining for 60 s after the restart', flush=True)
         time.sleep(60)
         after = blocks_by_pool(nport, h2)
