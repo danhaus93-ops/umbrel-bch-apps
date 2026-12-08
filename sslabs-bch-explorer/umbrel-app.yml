@@ -25,8 +25,8 @@ description: >-
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
   The database moves to MariaDB 11.4.14, the latest fix release of the 11.4
-  series the app already used. It upgrades itself on first start; no
-  reindexing. Every part of the app is now locked to the exact build that was tested, so
+  series the app already used. Your data carries over as is; no reindexing.
+  Every part of the app is now locked to the exact build that was tested, so
   an update or reinstall always installs the same software.
 
 
