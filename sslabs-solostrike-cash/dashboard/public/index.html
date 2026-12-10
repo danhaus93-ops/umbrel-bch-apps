@@ -441,9 +441,24 @@ function strikeFrac(best,net){
   if(best>=net)return 1;
   return Math.min(1,Math.max(0,Math.log10(best)/Math.log10(net)));
 }
+// 1.4.82: tapping an SV2 miner's reject count shows the pool's reasons for
+// it. They come from the pool's own counters, which start over when the pool
+// restarts, while the count runs since the miner was last reset, so the
+// reasons can add up to less than the count.
+const REJ_OPEN=new Set();
+const REJ_HINT={'stale-share':'came in after a new block, normal','difficulty-too-low':"below the miner's difficulty",
+  'duplicate-share':'sent twice','invalid-job-id':'for a job the pool no longer had'};
+function rejTappable(w){return w.proto==='SV2'&&Number(w.rejected)>0;}
+function rejText(w){
+  if(w.rejectReasons==null)return 'The pool has not reported reasons for this miner yet.';
+  const r=Object.entries(w.rejectReasons).filter(([,n])=>Number(n)>0).sort((a,b)=>b[1]-a[1]);
+  if(!r.length)return 'No rejects since the pool last started.';
+  return 'Since the pool last started: '+r.map(([k,n])=>k+' '+n+(REJ_HINT[k]?' ('+REJ_HINT[k]+')':'')).join(' · ');
+}
 function render(d){
   const sd=document.getElementById('statusDot'),st=document.getElementById('statusText');
   window.__addr=d.address||'';
+  window.__lastStatus=d;
   if(d.poolUp){sd.className='dot';st.textContent=d.nodeUp?'mining':'pool up · node down';}
   else{sd.className='dot bad';st.textContent=(d.address?'pool offline':'set payout address');}
   const ai=document.getElementById('addrInput');
@@ -505,9 +520,13 @@ function render(d){
             w.proto==='SV2'&&w.declared===0?[' ',h('span',{title:'miner declares 0 hashrate - vardiff cannot engage',style:'font-size:9px;color:#FB7185'},'decl:0')]:null,
             (typeof w.accepted==='number'||typeof w.rejected==='number')?[' ',h('span',{style:tiny,title:'accepted / rejected shares since this miner was last reset'},
               typeof w.accepted==='number'?fmtDiff(w.accepted):'\u2014',h('span',{style:'opacity:.6'},'a'),' / ',
-              typeof w.rejected==='number'?String(w.rejected):'\u2014',h('span',{style:'opacity:.6'},'r'))]:null,
+              rejTappable(w)
+                ?h('span',{class:'rejc','data-w':name,role:'button',title:'tap to see why',
+                    style:'text-decoration:underline dotted;text-underline-offset:2px;cursor:pointer'},String(w.rejected),h('span',{style:'opacity:.6'},'r'))
+                :[typeof w.rejected==='number'?String(w.rejected):'\u2014',h('span',{style:'opacity:.6'},'r')])]:null,
             w.proto==='SV2'?[' ',h('span',{style:'font-size:9px;color:var(--mint);border:1px solid var(--line2);border-radius:3px;padding:1px 4px;vertical-align:middle'},'SV2')]:null),
-          h('span',{class:'wup'},'up '+fmtUp(w.uptime))),
+          h('span',{class:'wup'},'up '+fmtUp(w.uptime)),
+          REJ_OPEN.has(name)&&rejTappable(w)?h('div',{class:'wrej',style:tiny+';margin-top:3px;line-height:1.45;white-space:normal'},rejText(w)):null),
         h('div',{class:'hr wcol-r'},spark(w.trend),w.hashrate==null?'':String(w.hashrate),
           (w.hs&&w.hs['1h']>0)?h('div',{style:tiny+';margin-top:2px;white-space:nowrap',title:'1-hour average'},'1h '+fmtHsU(w.hs['1h'])):null),
         h('div',{class:'bd wcol-r bd-col'},fmtDiff(w.best)),
@@ -543,18 +562,28 @@ function render(d){
   var _bm=document.getElementById('blocksMore'); if(_bm){ if(d.blockList&&d.blockList.length>blocksShown){_bm.style.display='block';_bm.querySelector('button').textContent='Show more ('+(d.blockList.length-blocksShown)+' more)';} else {_bm.style.display='none';} }
 }
 const COPY={pass:'x'};
+// 1.4.82: copying over plain http, which is how most people open Umbrel apps.
+// navigator.clipboard exists only on secure pages (https, localhost); elsewhere
+// a hidden textarea and execCommand('copy') do it. iOS Safari copies only text
+// selected with setSelectionRange, and focusing a small field makes it zoom, so
+// this is the readonly 12pt textarea clipboard.js uses. execCommand reports a
+// refused copy by returning false: that result now reaches the button, which
+// used to say Copied either way.
+function copyFallback(txt){
+  var ta=document.createElement('textarea'),ok=false;
+  ta.value=txt; ta.setAttribute('readonly','');
+  ta.style.cssText='position:absolute;left:-9999px;top:'+(window.pageYOffset||document.documentElement.scrollTop||0)+'px;font-size:12pt;border:0;padding:0;margin:0';
+  document.body.appendChild(ta);
+  try{ta.select();ta.setSelectionRange(0,txt.length);ok=document.execCommand('copy')===true;}catch(e){ok=false;}
+  document.body.removeChild(ta);
+  try{var s=window.getSelection&&window.getSelection();if(s)s.removeAllRanges();}catch(e){}
+  return ok;
+}
 function copyText(txt){
-  if(navigator.clipboard&&window.isSecureContext){return navigator.clipboard.writeText(txt);}
-  return new Promise(function(res,rej){
-    var ta=document.createElement("textarea");
-    ta.value=txt; ta.setAttribute("readonly","");
-    ta.style.position="fixed"; ta.style.left="-9999px"; ta.style.top="0"; ta.style.opacity="0";
-    document.body.appendChild(ta);
-    ta.focus(); ta.select(); ta.setSelectionRange(0, txt.length);
-    var ok=false; try{ok=document.execCommand("copy");}catch(e){}
-    document.body.removeChild(ta);
-    ok?res():rej(new Error("copy failed"));
-  });
+  if(navigator.clipboard&&window.isSecureContext){
+    return navigator.clipboard.writeText(txt).then(function(){return true;},function(){return copyFallback(txt);});
+  }
+  return Promise.resolve(copyFallback(txt));
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('.copy');if(!b)return;
@@ -566,8 +595,11 @@ document.addEventListener('click',e=>{
   else if(key==='sv2pub')txt=document.getElementById('sv2pub').textContent;
   else txt=COPY[key]||'';
   if(!txt)return;
-  copyText(txt).catch(()=>{});
-  const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200);
+  // Say Copied only when it was; otherwise show the text to copy by hand.
+  copyText(txt).then(ok=>{
+    if(ok){if(!b.dataset.label)b.dataset.label=b.textContent;b.textContent='Copied';setTimeout(()=>{b.textContent=b.dataset.label;},1200);}
+    else{try{window.prompt('Copy this',txt);}catch(_){}}
+  });
 });
 /* ---- settings auth (GHSA-m3p8-h8vg-ffp2) ----------------------------------
    Every change goes through post(), which sends the app password this device
@@ -626,7 +658,9 @@ function loadSv2(){
   fetch('/api/sv2').then(r=>r.json()).then(d=>{
     const u=document.getElementById('sv2url'),p=document.getElementById('sv2pub'),
           ai=document.getElementById('sv2AddrInput');
-    u.textContent=d.enabled?('stratum2+tcp://'+d.endpoint):'\u2014';
+    // 1.4.82: the URL carries the authority key, host:port/key, the form
+    // Braiins OS takes; miners with separate fields use the rows apart.
+    u.textContent=d.enabled?('stratum2+tcp://'+d.endpoint+(d.authorityPub?'/'+d.authorityPub:'')):'\u2014';
     const spmEl=document.getElementById('sv2SpmInput');
     if(spmEl&&document.activeElement!==spmEl){
       spmEl.value=d.savedSpm||18;
@@ -737,6 +771,13 @@ document.getElementById('diffSave').addEventListener('click',async e=>{
   setTimeout(()=>btn.textContent='Save',1800);
 });
 document.getElementById('workersTable').addEventListener('click',async e=>{
+  const rc=e.target.closest('.rejc');
+  if(rc){
+    const n=rc.dataset.w;
+    if(REJ_OPEN.has(n))REJ_OPEN.delete(n);else REJ_OPEN.add(n);
+    if(window.__lastStatus)render(window.__lastStatus);
+    return;
+  }
   const hb=e.target.closest('.whide');
   if(hb){
     if(hb.dataset.arm!=='1'){hb.dataset.arm='1';hb.textContent='?';hb.style.color='var(--red)';
