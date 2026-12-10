@@ -525,15 +525,16 @@ function render(d){
                     style:'text-decoration:underline dotted;text-underline-offset:2px;cursor:pointer'},String(w.rejected),h('span',{style:'opacity:.6'},'r'))
                 :[typeof w.rejected==='number'?String(w.rejected):'\u2014',h('span',{style:'opacity:.6'},'r')])]:null,
             w.proto==='SV2'?[' ',h('span',{style:'font-size:9px;color:var(--mint);border:1px solid var(--line2);border-radius:3px;padding:1px 4px;vertical-align:middle'},'SV2')]:null),
-          h('span',{class:'wup'},'up '+fmtUp(w.uptime)),
-          REJ_OPEN.has(name)&&rejTappable(w)?h('div',{class:'wrej',style:tiny+';margin-top:3px;line-height:1.45;white-space:normal'},rejText(w)):null),
+          h('span',{class:'wup'},'up '+fmtUp(w.uptime))),
         h('div',{class:'hr wcol-r'},spark(w.trend),w.hashrate==null?'':String(w.hashrate),
           (w.hs&&w.hs['1h']>0)?h('div',{style:tiny+';margin-top:2px;white-space:nowrap',title:'1-hour average'},'1h '+fmtHsU(w.hs['1h'])):null),
         h('div',{class:'bd wcol-r bd-col'},fmtDiff(w.best)),
         h('div',{class:'ls'},ago(w.last)),
         h('div',{style:'display:flex;gap:4px;justify-content:flex-end'},
           h('button',{class:'wreset','data-w':name,title:"reset this miner's best"},'\u27F2'),
-          h('button',{class:'wreset whide','data-h':name,title:'remove from list'},'\u2715'))));
+          h('button',{class:'wreset whide','data-h':name,title:'remove from list'},'\u2715')),
+        // the reasons, when open, on a line of their own across the whole row
+        REJ_OPEN.has(name)&&rejTappable(w)?h('div',{class:'wrej',style:tiny+';grid-column:1/-1;margin-top:-2px;line-height:1.5;white-space:normal'},rejText(w)):null));
     });
   }else{emp.style.display='block';}
   try{celebCheck(d.blockList)}catch(_){}
