@@ -1,8 +1,75 @@
 diff --git a/src/server/extended.rs b/src/server/extended.rs
-index 61d88b6..7ea0700 100644
+index 61d88b6..4f7a1fc 100644
 --- a/src/server/extended.rs
 +++ b/src/server/extended.rs
-@@ -1044,6 +1044,18 @@ impl ExtendedChannel {
+@@ -109,6 +109,10 @@ pub struct ExtendedChannel {
+     requested_max_target: Target,
+     target: Target,
+     job_id_to_target: HashMap<u32, Target>,
++    // LoneStrike patch (retarget grace): for each job that was already sent
++    // when the channel's target changed, the easiest target the channel has
++    // offered since that job was created. See `lonestrike_note_target_change`.
++    lonestrike_job_grace: HashMap<u32, Target>,
+     nominal_hashrate: f32,
+     stable_hashrate: bool,
+     job_store: JobStore<ExtendedJob>,
+@@ -284,6 +288,7 @@ impl ExtendedChannel {
+             requested_max_target: max_target,
+             target,
+             job_id_to_target: HashMap::new(),
++            lonestrike_job_grace: HashMap::new(),
+             nominal_hashrate,
+             stable_hashrate: false,
+             job_store: JobStore::new(max_past_jobs),
+@@ -469,10 +474,31 @@ impl ExtendedChannel {
+         }
+ 
+         self.target = target;
++        self.lonestrike_note_target_change();
+ 
+         Ok(())
+     }
+ 
++    /// LoneStrike patch (retarget grace): record a target change against every
++    /// job already sent. Some miners (NerdQAxe firmware) apply a SetTarget to
++    /// the job they are already mining, so a share on that job can meet any
++    /// target the channel has offered since the job was sent. When the
++    /// difficulty is lowered and raised again before the job ends, the shares
++    /// found in between met a target that is neither the job's own nor the
++    /// current one. Jobs sent later carry the new target themselves, and a new
++    /// chain tip clears this along with the jobs.
++    fn lonestrike_note_target_change(&mut self) {
++        let target = self.target;
++        let jobs = &self.job_id_to_target;
++        self.lonestrike_job_grace.retain(|job_id, _| jobs.contains_key(job_id));
++        for (job_id, job_target) in jobs.iter() {
++            let grace = self.lonestrike_job_grace.entry(*job_id).or_insert(*job_target);
++            if target > *grace {
++                *grace = target;
++            }
++        }
++    }
++
+     /// Returns the job ID for a future job from a template ID, if any.
+     pub fn get_future_job_id_from_template_id(&self, template_id: u64) -> Option<u32> {
+         self.job_store
+@@ -574,6 +600,7 @@ impl ExtendedChannel {
+         self.nominal_hashrate = new_nominal_hashrate;
+         self.target = new_target;
+         self.requested_max_target = *requested_max_target;
++        self.lonestrike_note_target_change();
+ 
+         Ok(())
+     }
+@@ -819,6 +846,7 @@ impl ExtendedChannel {
+         // clear the job id to target mapping only after a successful activation,
+         // so that an early-return error path does not corrupt channel state.
+         self.job_id_to_target.clear();
++        self.lonestrike_job_grace.clear();
+         // associate the new active job with the current target
+         self.job_id_to_target.insert(job_id, self.target);
+ 
+@@ -1044,6 +1072,25 @@ impl ExtendedChannel {
                  ERROR_CODE_SUBMIT_SHARES_INVALID_JOB_ID,
              ));
          };
@@ -18,10 +85,17 @@ index 61d88b6..7ea0700 100644
 +        } else {
 +            job_target
 +        };
++        // ...or to the easiest target offered since the job was sent, when the
++        // difficulty was lowered and raised again while the miner worked it
++        // (see `lonestrike_note_target_change`).
++        let job_target: &Target = match self.lonestrike_job_grace.get(&job_id) {
++            Some(grace) if *grace > *job_target => grace,
++            _ => job_target,
++        };
  
          let extranonce_size = share.extranonce.len();
          if extranonce_size != self.rollable_extranonce_size as usize {
-@@ -5664,4 +5676,117 @@ mod tests {
+@@ -5664,4 +5711,142 @@ mod tests {
              ));
          }
      }
@@ -30,8 +104,9 @@ index 61d88b6..7ea0700 100644
 +    fn test_lonestrike_lowered_target_counts_on_jobs_sent_before_it() {
 +        // LoneStrike patch (retarget grace): after the difficulty is lowered, a share on a job
 +        // sent before the SetTarget is held to the easier current target, not the job's own
-+        // harder one, and is credited at the target it met. Raising the difficulty again ends
-+        // that: there is no grace for a target the channel no longer offers.
++        // harder one, and is credited at the target it met. Raising the difficulty again keeps
++        // that for the jobs sent before the raise, which the miner may still be finishing;
++        // jobs sent after it get no grace.
 +        let channel_id = 1;
 +        let extranonce_prefix = [
 +            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
@@ -131,19 +206,118 @@ index 61d88b6..7ea0700 100644
 +            max_target.difficulty_float()
 +        );
 +
-+        // raised again: the job is back to its own target
++        // raised again before job 1 is done: the miner may still send shares it found at the
++        // lowered difficulty, so job 1 keeps the easiest target offered since it was sent,
++        // and the share is credited at it
 +        channel.set_target(hard).unwrap();
++        let before = channel.get_share_accounting().get_share_work_sum();
 +        assert!(matches!(
 +            channel.validate_share(share(2, 2)),
++            Ok(ShareValidationResult::Valid(_))
++        ));
++        assert_eq!(
++            channel.get_share_accounting().get_share_work_sum() - before,
++            max_target.difficulty_float()
++        );
++
++        // a job sent after the raise gets no grace: its shares must meet the target the channel
++        // offered when it was sent. Job 1, now a past job, keeps its grace.
++        channel
++            .on_new_template(template(2), coinbase_reward_outputs.clone())
++            .unwrap();
++        assert!(matches!(
++            channel.validate_share(SubmitSharesExtended {
++                job_id: 2,
++                ..share(3, 3)
++            }),
 +            Err(ShareValidationError::DoesNotMeetTarget(_))
++        ));
++        assert!(matches!(
++            channel.validate_share(share(4, 4)),
++            Ok(ShareValidationResult::Valid(_))
 +        ));
 +    }
  }
 diff --git a/src/server/standard.rs b/src/server/standard.rs
-index eadc95a..bcd00c1 100644
+index eadc95a..500e9bf 100644
 --- a/src/server/standard.rs
 +++ b/src/server/standard.rs
-@@ -919,6 +919,18 @@ impl StandardChannel {
+@@ -95,6 +95,10 @@ pub struct StandardChannel {
+     requested_max_target: Target,
+     target: Target,
+     job_id_to_target: HashMap<u32, Target>,
++    // LoneStrike patch (retarget grace): for each job that was already sent
++    // when the channel's target changed, the easiest target the channel has
++    // offered since that job was created. See `lonestrike_note_target_change`.
++    lonestrike_job_grace: HashMap<u32, Target>,
+     nominal_hashrate: f32,
+     stable_hashrate: bool,
+     share_accounting: ShareAccounting,
+@@ -257,6 +261,7 @@ impl StandardChannel {
+             requested_max_target,
+             target,
+             job_id_to_target: HashMap::new(),
++            lonestrike_job_grace: HashMap::new(),
+             nominal_hashrate,
+             stable_hashrate: false,
+             share_accounting: ShareAccounting::new(
+@@ -382,10 +387,31 @@ impl StandardChannel {
+         }
+ 
+         self.target = target;
++        self.lonestrike_note_target_change();
+ 
+         Ok(())
+     }
+ 
++    /// LoneStrike patch (retarget grace): record a target change against every
++    /// job already sent. Some miners (NerdQAxe firmware) apply a SetTarget to
++    /// the job they are already mining, so a share on that job can meet any
++    /// target the channel has offered since the job was sent. When the
++    /// difficulty is lowered and raised again before the job ends, the shares
++    /// found in between met a target that is neither the job's own nor the
++    /// current one. Jobs sent later carry the new target themselves, and a new
++    /// chain tip clears this along with the jobs.
++    fn lonestrike_note_target_change(&mut self) {
++        let target = self.target;
++        let jobs = &self.job_id_to_target;
++        self.lonestrike_job_grace.retain(|job_id, _| jobs.contains_key(job_id));
++        for (job_id, job_target) in jobs.iter() {
++            let grace = self.lonestrike_job_grace.entry(*job_id).or_insert(*job_target);
++            if target > *grace {
++                *grace = target;
++            }
++        }
++    }
++
+     /// Updates the nominal hashrate for this channel.
+     pub fn set_nominal_hashrate(&mut self, nominal_hashrate: f32) {
+         self.nominal_hashrate = nominal_hashrate;
+@@ -505,6 +531,7 @@ impl StandardChannel {
+         self.target = new_target;
+         self.nominal_hashrate = nominal_hashrate;
+         self.requested_max_target = requested_max_target;
++        self.lonestrike_note_target_change();
+         Ok(())
+     }
+ 
+@@ -765,6 +792,7 @@ impl StandardChannel {
+         // clear the job id to target mapping only after a successful activation,
+         // so that an early-return error path does not corrupt channel state.
+         self.job_id_to_target.clear();
++        self.lonestrike_job_grace.clear();
+ 
+         // associate the new active job with the current target
+         self.job_id_to_target.insert(job_id, self.target);
+@@ -828,6 +856,7 @@ impl StandardChannel {
+             // there is no active job in this branch, so any previous job target
+             // mappings are obsolete after the chain tip update.
+             self.job_id_to_target.clear();
++            self.lonestrike_job_grace.clear();
+             self.update_chain_tip(set_new_prev_hash.into());
+             return Ok(());
+         }
+@@ -919,6 +948,25 @@ impl StandardChannel {
                  ERROR_CODE_SUBMIT_SHARES_INVALID_JOB_ID,
              ));
          };
@@ -159,10 +333,17 @@ index eadc95a..bcd00c1 100644
 +        } else {
 +            job_target
 +        };
++        // ...or to the easiest target offered since the job was sent, when the
++        // difficulty was lowered and raised again while the miner worked it
++        // (see `lonestrike_note_target_change`).
++        let job_target: &Target = match self.lonestrike_job_grace.get(&job_id) {
++            Some(grace) if *grace > *job_target => grace,
++            _ => job_target,
++        };
  
          let merkle_root = job.get_merkle_root().to_array();
  
-@@ -4572,4 +4584,106 @@ mod tests {
+@@ -4572,4 +4620,125 @@ mod tests {
              ));
          }
      }
@@ -239,33 +420,52 @@ index eadc95a..bcd00c1 100644
 +        standard_channel
 +            .on_new_template(template(1), coinbase_reward_outputs.clone())
 +            .unwrap();
-+        let share = |job_id: u32| SubmitSharesStandardOwned {
++        let share = |job_id: u32, nonce: u32| SubmitSharesStandardOwned {
 +            channel_id: standard_channel_id,
 +            sequence_number: 0,
 +            job_id,
-+            nonce: 0,
++            nonce,
 +            ntime: tip_ntime,
 +            version: 536870912,
 +        };
 +        assert!(matches!(
-+            standard_channel.validate_share(share(1)),
++            standard_channel.validate_share(share(1, 0)),
 +            Err(ShareValidationError::DoesNotMeetTarget(_))
 +        ));
 +        standard_channel.set_target(max_target).unwrap();
 +        assert_eq!(standard_channel.get_job_target(1), Some(&hard));
 +        let before = standard_channel.get_share_accounting().get_share_work_sum();
 +        assert!(matches!(
-+            standard_channel.validate_share(share(1)),
++            standard_channel.validate_share(share(1, 0)),
 +            Ok(ShareValidationResult::Valid(_))
 +        ));
 +        assert_eq!(
 +            standard_channel.get_share_accounting().get_share_work_sum() - before,
 +            max_target.difficulty_float()
 +        );
++        // raised again before job 1 is done: job 1 keeps the easiest target offered since it
++        // was sent, and the share is credited at it
 +        standard_channel.set_target(hard).unwrap();
++        let before = standard_channel.get_share_accounting().get_share_work_sum();
 +        assert!(matches!(
-+            standard_channel.validate_share(share(1)),
++            standard_channel.validate_share(share(1, 1)),
++            Ok(ShareValidationResult::Valid(_))
++        ));
++        assert_eq!(
++            standard_channel.get_share_accounting().get_share_work_sum() - before,
++            max_target.difficulty_float()
++        );
++        // a job sent after the raise gets no grace; job 1, now a past job, keeps its own
++        standard_channel
++            .on_new_template(template(2), coinbase_reward_outputs.clone())
++            .unwrap();
++        assert!(matches!(
++            standard_channel.validate_share(share(2, 2)),
 +            Err(ShareValidationError::DoesNotMeetTarget(_))
++        ));
++        assert!(matches!(
++            standard_channel.validate_share(share(1, 3)),
++            Ok(ShareValidationResult::Valid(_))
 +        ));
 +    }
  }

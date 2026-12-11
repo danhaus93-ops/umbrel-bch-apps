@@ -27,6 +27,8 @@ jobs:
   retarget-grace:
     # channels_sv2 9.0.0 with patches/0003 applied, exactly as the pool image
     # builds it: the crate's own unit tests, the two LoneStrike ones included.
+    # Since 1.4.82 those also lower the difficulty and raise it again mid-job:
+    # the job sent before keeps the lowered target, a job sent after doesn't.
     runs-on: ubuntu-latest
     container: rust:1.88-bookworm
     steps:

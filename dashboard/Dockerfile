@@ -32,9 +32,11 @@ FROM node:24-alpine
 ENV NODE_ENV=production
 WORKDIR /app
 
-# Install deps first for layer caching
-COPY package.json package-lock.json* ./
-RUN npm install --omit=dev && npm cache clean --force
+# Install deps first for layer caching. 29.1.46: exactly what the lockfile
+# says (Express 4.22.3 with the body-parser, proxy-addr and qs fixes); npm ci
+# fails the build if package.json and the lockfile disagree.
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
 
 COPY server.js ./
 COPY public ./public

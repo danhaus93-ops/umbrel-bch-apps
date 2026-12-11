@@ -18,13 +18,18 @@ RUN cd /src/sv2-apps && git apply /patches/0001-vardiff-zero-floor.patch \
 # 0003 patches a crates.io dependency, channels_sv2 9.0.0 (share validation):
 # take the exact source cargo resolved for this tree, patch it, and point the
 # workspace at it with [patch.crates-io]. The checks fail the build if the
-# patch is not what the pool compiles against.
+# patch is not what the pool compiles against. 1.4.82: a job also keeps the
+# easiest target offered since it was sent (lonestrike_note_target_change),
+# so a difficulty lowered and raised again mid-job no longer rejects the
+# shares found in between.
 RUN cd /src/sv2-apps && cargo fetch \
     && src=$(find "$CARGO_HOME/registry/src" -maxdepth 2 -type d -name 'channels_sv2-9.0.0' | head -1) \
     && test -n "$src" && cp -r "$src" /src/channels_sv2 \
     && cd /src/channels_sv2 && git apply /patches/0003-channels-sv2-retarget-grace.patch \
     && grep -q "LoneStrike patch (retarget grace)" src/server/extended.rs \
     && grep -q "LoneStrike patch (retarget grace)" src/server/standard.rs \
+    && grep -q "fn lonestrike_note_target_change" src/server/extended.rs \
+    && grep -q "fn lonestrike_note_target_change" src/server/standard.rs \
     && printf '\n[patch.crates-io]\nchannels_sv2 = { path = "/src/channels_sv2" }\n' >> /src/sv2-apps/Cargo.toml \
     && cd /src/sv2-apps && cargo tree -p pool_sv2 -i channels_sv2 --prefix none | grep -q "(/src/channels_sv2)"
 COPY noise-tp-shim /src/sv2-apps/noise-tp-shim

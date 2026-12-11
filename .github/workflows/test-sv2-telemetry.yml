@@ -5,7 +5,7 @@ on:
   pull_request:
   push:
     branches: [ master, main ]
-    paths: [ 'sslabs-solostrike-cash/dashboard/**', 'tests/sv2-telemetry/**', 'sv2/bridge/**', 'sv2/pool/**', 'pools-v2.json', '*/umbrel-app.yml', 'dashboard/**', 'sslabs-bitcoin-cash-node/**', 'sslabs-*/docker-compose.yml', 'image-digests.json', 'scripts/**' ]
+    paths: [ 'sslabs-solostrike-cash/dashboard/**', 'tests/sv2-telemetry/**', 'tests/dashboard-ui/**', 'sv2/bridge/**', 'sv2/pool/**', 'pools-v2.json', '*/umbrel-app.yml', 'dashboard/**', 'sslabs-bitcoin-cash-node/**', 'sslabs-*/docker-compose.yml', 'image-digests.json', 'scripts/**' ]
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -16,3 +16,12 @@ jobs:
           node-version: 24
       - run: pip install pyyaml
       - run: bash tests/sv2-telemetry/run.sh
+  dashboard-ui:
+    # The Cash dashboard in a real browser (the runner's Chrome), opened over
+    # plain http: tap-to-see reject reasons, the SV2 URL with its key, and Copy
+    # saying Copied only when the text reached the clipboard (1.4.82).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install playwright
+      - run: python3 tests/dashboard-ui/test_cash_ui.py --chrome "$(command -v google-chrome)"
