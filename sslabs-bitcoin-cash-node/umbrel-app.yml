@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.45"
+version: "29.1.46"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -22,8 +22,8 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  The dashboard now runs on Node.js 24, supported until April 2028. Nothing
-  changes in how the app works.
+  The dashboard's web server gets the latest security fixes. Nothing changes
+  in how the app works.
 
 
   New in 29.1.42: Pruned mode, for a small disk. Under Storage mode in the
