@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.0"
+version: "1.5.1"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,11 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.1: The Stratum card shows again; in 1.5.0 an error box stood in its
+  place. The ZMQ light in the header is on: it shows the node's block
+  broadcasts reaching LoneStrike Cash, the same ones the pool listens to.
+
+
   1.5.0: LoneStrike Cash now runs the full LoneStrike dashboard, in Cash's own
   green look: live hashrate charts and averages, the Hunt card, the ticker,
   per-miner telemetry and Near Strikes, a desktop layout and 18 languages,

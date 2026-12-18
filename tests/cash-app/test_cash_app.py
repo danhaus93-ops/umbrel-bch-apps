@@ -7,10 +7,11 @@ container name).
   1. The released app (--old-compose, 1.4.x): its dashboard takes a payout
      address, a difficulty range and SV2 settings, and records two blocks found
      to that address.
-  2. This app (--new-compose, 1.5.0) starts on the same data, as an update does.
+  2. This app (--new-compose) starts on the same data, as an update does.
      LoneStrike's dashboard (api + ui, in Cash mode) must keep all of it: it
      pairs with the app password, shows the address, difficulty and SV2
-     settings, the ports and SV2 key, and the blocks; finds a new one; resets
+     settings, the ports and SV2 key, and the blocks; finds a new one, with
+     the ZMQ light hearing it and both port lights green (1.5.1); resets
      best shares without restarting the pool; and writes new settings into the
      pool's files as uid 1000. The ui serves Cash mode and passes /api through.
   3. A fresh install of this app: no address yet; setting one through the
@@ -18,7 +19,7 @@ container name).
 
 Prints "ok"/"FAIL" per check and exits non-zero if any failed.
 """
-import argparse, base64, hashlib, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, base64, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time
 import urllib.error, urllib.request
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -271,6 +272,33 @@ def main():
     rpc('generatetoaddress', [1, PAYOUT])
     st = wait(lambda: (lambda s: s if len(blocks_of(s)) >= 3 else None)(state()), 240, 'a new block, through the engine')
     check('finds a new block after the update', len(blocks_of(st)) >= 3, st.get('blocks'))
+    # 1.5.1: the header's ZMQ light hears the node's block broadcasts
+    try:
+        st = wait(lambda: (lambda s: s if (s.get('zmq') or {}).get('status') == 'live' else None)(state()), 60, 'the ZMQ light')
+    except RuntimeError:
+        st = state()
+    check('the ZMQ light is on: it heard the block', (st.get('zmq') or {}).get('status') == 'live'
+          and (st.get('zmq') or {}).get('lastBlockHeardAt'), st.get('zmq'))
+    # the port lights: the pool's V1 port answers a subscribe, the SV2 port a connect
+    def ports_ok():
+        h = (http(api, 'GET', '/api/stratum-health', key=key)[1] or {}).get('ports') or {}
+        return h if all((h.get(p) or {}).get('status') == 'healthy' for p in ('3335', '33333')) else None
+    try:
+        health = wait(ports_ok, 120, 'the port lights')
+    except RuntimeError:
+        health = None
+    check('both port lights are green: 3335 and 33333', bool(health),
+          (http(api, 'GET', '/api/stratum-health', key=key)[1] or {}).get('ports'))
+    if not health:
+        # what the pool said, and what a miner on the host gets from port 3335
+        print('    pool log:\n      ' + '\n      '.join(logs(f'{APP}_pool_1', 60).splitlines()[-60:]))
+        try:
+            with socket.create_connection(('127.0.0.1', 3335), timeout=5) as so:
+                so.sendall(b'{"id": 1, "method": "mining.subscribe", "params": ["probe/1.0"]}\n')
+                so.settimeout(5)
+                print('    a subscribe on the host\'s 3335 gets:', so.recv(400)[:400])
+        except Exception as e:  # noqa: BLE001
+            print('    a subscribe on the host\'s 3335:', repr(e))
 
     reset_req = os.path.join(data, 'data', 'pool', 'config', 'reset_request')
     if os.path.exists(reset_req):
@@ -289,7 +317,8 @@ def main():
     check('with share logging on for the dashboard', os.path.exists(os.path.join(data, 'data', 'pool', 'config', 'logshares')))
 
     code, coin = http(ui, 'GET', '/coin.js', raw=True)
-    check('the ui runs in Cash mode, as 1.5.0', code == 200 and "__LS_COIN='bch'" in coin and "__LS_APP_VERSION='1.5.0'" in coin, coin)
+    ver = re.search(r'LS_APP_VERSION: "([^"]+)"', open(args.new_compose).read()).group(1)
+    check(f'the ui runs in Cash mode, as {ver}', code == 200 and "__LS_COIN='bch'" in coin and f"__LS_APP_VERSION='{ver}'" in coin, coin)
     code, page = http(ui, 'GET', '/', raw=True)
     check('the ui serves the dashboard', code == 200 and '<div id="root"' in page, page[:200])
     check('and passes /api through to the api', http(ui, 'GET', '/api/auth/mode')[1] == mode)

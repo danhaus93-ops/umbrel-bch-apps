@@ -29,7 +29,7 @@ services:
         echo "[init-permissions] pool/config, sv2 and lonestrike are writable by the api"
 
   api:
-    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.10@sha256:d4ae1899fbd64b68737887a38cf1614e45a19571286a420b95fe398225ca4d5f
+    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.11@sha256:048d67a082f46f22d7df943f733ee92e26dff797ecd87b3f8ee01fe212e8c9ba
     restart: on-failure
     security_opt:
       - no-new-privileges:true
@@ -52,7 +52,7 @@ services:
     environment:
       NODE_ENV: production
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.0"
+      LS_APP_VERSION: "1.5.1"
       APP_PASSWORD: ${APP_PASSWORD}
       CONFIG_DIR: /app/config
       # asicseer-pool's logs, laid out like ckpool's
@@ -65,16 +65,19 @@ services:
       BITCOIN_RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
       STRATUM_PORT: "3335"
       STRATUM_PORT_SV2: "33333"
+      # The header's ZMQ light: the node's block broadcasts, the same ones
+      # the pool listens to (BCHN publishes them for LoneStrike Cash)
+      BITCOIN_ZMQ_HASHBLOCK: tcp://sslabs-bitcoin-cash-node_bitcoind_1:28332
 
   ui:
-    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.10@sha256:f19f83e8d6fc6d2775229ff43bab3794d982ca8e49d316f35608f8e677884899
+    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.11@sha256:be2d5fd2a3aef289f21dd1fda8a1a861a53554979ba81347fe064ee0ce8ebdd7
     restart: on-failure
     security_opt:
       - no-new-privileges:true
     environment:
       API_HOST: sslabs-solostrike-cash_api_1
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.0"
+      LS_APP_VERSION: "1.5.1"
     depends_on:
       - api
 
@@ -116,7 +119,7 @@ services:
       # still be on 29.1.37 or older. Removed in the next release.
       RPC_LEGACY_USER: bchn
       RPC_LEGACY_PASS: bchn_local_rpc_pw_2f9c
-      APP_VERSION: v1.5.0
+      APP_VERSION: v1.5.1
       # SV2 pool monitoring API, by container name (not a shared alias)
       SV2_MON_URL: http://sslabs-solostrike-cash_sv2-pool_1:9090
       # Settings password (GHSA-m3p8-h8vg-ffp2). umbrelOS shows it to the owner
