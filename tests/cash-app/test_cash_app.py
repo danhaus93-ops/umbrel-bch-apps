@@ -21,6 +21,7 @@ Prints "ok"/"FAIL" per check and exits non-zero if any failed.
 """
 import argparse, base64, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time
 import urllib.error, urllib.request
+from html.parser import HTMLParser
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 APP = 'sslabs-solostrike-cash'
@@ -344,11 +345,39 @@ def main():
     def raw_bytes(path):
         with urllib.request.urlopen(f'http://127.0.0.1:{ui}{path}', timeout=20) as r:
             return r.read()
-    for icon in ('apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'favicon-32.png'):
-        mine, cash = raw_bytes('/' + icon), raw_bytes('/bch/' + icon)
-        check(f'the Home Screen icon is Cash\'s own: {icon}', mine == cash and len(cash) > 500, (len(mine), len(cash)))
-    code, man = http(ui, 'GET', '/manifest.webmanifest')
-    check('the manifest names LoneStrike Cash', (man or {}).get('name') == 'LoneStrike Cash', man)
+    # 1.5.3: Safari asks for Home Screen icons without cookies, and browsers
+    # ask for the manifest without them, so each address the page and the
+    # manifest name has to get past Umbrel's login without one: its path,
+    # read without the query string, is an exact PROXY_AUTH_WHITELIST entry
+    # (which every umbrelOS lets through). And each is new (LoneStrike 3.9.14's
+    # ?v=2): up to 1.5.1 these files were sent as unchanging for 30 days.
+    class Links(HTMLParser):
+        found = []
+        def handle_starttag(self, tag, attrs):
+            a = dict(attrs)
+            if tag == 'link' and set((a.get('rel') or '').lower().split()) & {'icon', 'apple-touch-icon', 'manifest'}:
+                self.found.append(a.get('href') or '')
+            if tag == 'meta' and a.get('property') == 'og:image':
+                self.found.append(a.get('content') or '')
+    links = Links()
+    links.feed(page)
+    addresses = list(links.found)
+    mf = [a for a in addresses if 'manifest' in a]
+    man = json.loads(raw_bytes(mf[0])) if len(mf) == 1 else {}
+    check('the manifest names LoneStrike Cash', man.get('name') == 'LoneStrike Cash', (mf, man))
+    addresses += [i.get('src', '') for i in man.get('icons', [])]
+    wl = re.search(r'PROXY_AUTH_WHITELIST:\s*"([^"]*)"', open(args.new_compose).read())
+    rules = [x for x in re.split(r'[, ]+', wl.group(1)) if x] if wl else []
+    check('the page and manifest name the Home Screen icons', len(set(addresses)) >= 5, addresses)
+    for a in sorted(set(addresses)):
+        bare = a.split('?')[0]
+        check(f'{a}: gets past Umbrel\'s login without one', bare in rules, rules)
+        check(f'{a}: a new address (?v=), not one a phone kept', '?v=' in a)
+        if bare.endswith('.png'):
+            mine, cash = raw_bytes(a), raw_bytes('/bch' + bare)
+            check(f'{a}: the Home Screen icon is Cash\'s own', mine == cash and len(cash) > 500, (len(mine), len(cash)))
+    check('the login whitelist is those files, /metrics and /api/device, nothing more',
+          sorted(rules) == sorted({a.split('?')[0] for a in addresses} | {'/metrics', '/api/device'}), rules)
     check('and passes /api through to the api', http(ui, 'GET', '/api/auth/mode')[1] == mode)
     compose(args.new_compose, over, data, 'down')
 

@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.2"
+version: "1.5.3"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,14 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.3: Adding LoneStrike Cash to an iPhone's Home Screen now gets its green
+  icon. Safari asks for the icon without your Umbrel login, so Umbrel
+  answered with its sign-in page and the phone kept the orange one. The
+  icons and the app's name file now load without a login (nothing else
+  does), at new addresses. Runs LoneStrike 3.9.14. If your Home Screen icon
+  is orange, remove it and add it again.
+
+
   1.5.2: Adding LoneStrike Cash to an iPhone's Home Screen gives its own green
   icon and name again; if you added it on 1.5.0 or 1.5.1, remove that icon
   and add it again. The pool now uses a single login to the node instead of
