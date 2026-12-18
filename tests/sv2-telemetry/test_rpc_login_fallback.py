@@ -91,6 +91,12 @@ check("ZMQ on the first entry only (two subscriptions would announce every block
       b[0].get("zmq") == "tcp://h:28332" and "zmq" not in b[1], b)
 b = pool_conf({"RPC_USER": NEW[0], "RPC_PASS": NEW[1]})
 check("without RPC_LEGACY_* (official store, next release): one entry", len(b) == 1 and "zmq" not in b[0], b)
+# 1.5.2's compose gives the pool the same pair as both (the per-device login, or
+# the old one from a node app that hands out none): one entry, never two
+b = pool_conf({"RPC_USER": NEW[0], "RPC_PASS": NEW[1], "RPC_LEGACY_USER": NEW[0], "RPC_LEGACY_PASS": NEW[1]})
+check("the same login as both: one entry, the per-device one", len(b) == 1 and b[0]["auth"] == NEW[0], b)
+b = pool_conf({"RPC_USER": OLD[0], "RPC_PASS": OLD[1], "RPC_LEGACY_USER": OLD[0], "RPC_LEGACY_PASS": OLD[1]})
+check("an old node app (no per-device login): one entry, the old login", len(b) == 1 and b[0]["auth"] == OLD[0], b)
 
 # ---- bridge ---------------------------------------------------------------------
 print("SV2 bridge")
