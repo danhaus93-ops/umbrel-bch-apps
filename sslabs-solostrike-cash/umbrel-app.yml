@@ -78,12 +78,12 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  1.5.2: The pool uses a single login to the node. With two, it could pick the
-  old shared login, and on a node that no longer accepts it the pool would
-  crash and restart every few seconds, turning miners away on port 3335.
-  Adding LoneStrike Cash to an iPhone's Home Screen gives its own green icon
-  and name again; if you added it on 1.5.0 or 1.5.1, remove that icon and
-  add it again.
+  1.5.2: Adding LoneStrike Cash to an iPhone's Home Screen gives its own green
+  icon and name again; if you added it on 1.5.0 or 1.5.1, remove that icon
+  and add it again. The pool now uses a single login to the node instead of
+  two. The pool also gets a fix that only matters on a private test chain,
+  where it stopped and restarted every few seconds on Intel and AMD
+  machines; on the real Bitcoin Cash network it works exactly as before.
 
 
   1.5.1: The Stratum card shows again; in 1.5.0 an error box stood in its
