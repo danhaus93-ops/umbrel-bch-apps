@@ -6,7 +6,13 @@ services:
     environment:
       APP_HOST: sslabs-solostrike-cash_ui_1
       APP_PORT: 8080
-      PROXY_AUTH_WHITELIST: "/metrics,/api/device"
+      # 1.5.3: the dashboard's icons and manifest, five public files, each an
+      # exact path (umbrelOS reads the rule without the ?v=2 the page adds).
+      # Safari asks for a Home Screen icon without cookies, and browsers ask
+      # for the manifest without them, so behind the login an iPhone got
+      # Umbrel's sign-in page and kept an old orange icon. Everything under
+      # /api/ still needs LoneStrike's API key.
+      PROXY_AUTH_WHITELIST: "/metrics,/api/device,/manifest.webmanifest,/apple-touch-icon.png,/icon-192.png,/icon-512.png,/favicon-32.png"
 
   # The api runs as uid 1000 and writes the pool's and the SV2 pool's settings
   # files (payout address, difficulty, share logging), which the root-run
@@ -29,7 +35,7 @@ services:
         echo "[init-permissions] pool/config, sv2 and lonestrike are writable by the api"
 
   api:
-    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.13@sha256:a5242f54e230a3646d8f3a1085275aca594d3f905575fc172be4edcf86dde095
+    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.14@sha256:61df89ee61b7a1b50c83bdecb6d30a9eb903449a7fa2a3581caa23b1f06c51b9
     restart: on-failure
     security_opt:
       - no-new-privileges:true
@@ -52,7 +58,7 @@ services:
     environment:
       NODE_ENV: production
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.2"
+      LS_APP_VERSION: "1.5.3"
       APP_PASSWORD: ${APP_PASSWORD}
       CONFIG_DIR: /app/config
       # asicseer-pool's logs, laid out like ckpool's
@@ -70,14 +76,14 @@ services:
       BITCOIN_ZMQ_HASHBLOCK: tcp://sslabs-bitcoin-cash-node_bitcoind_1:28332
 
   ui:
-    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.13@sha256:8f4448b16d39d5d9c9b005ba7cc1099ac425240a140ebc8274b7c9527915828d
+    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.14@sha256:b0e8ed32db364fe7ab4ba2e453ba3525c9a7013164d584f197ea092d81917607
     restart: on-failure
     security_opt:
       - no-new-privileges:true
     environment:
       API_HOST: sslabs-solostrike-cash_api_1
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.2"
+      LS_APP_VERSION: "1.5.3"
     depends_on:
       - api
 
@@ -124,7 +130,7 @@ services:
       # still be on 29.1.37 or older. Removed in the next release.
       RPC_LEGACY_USER: bchn
       RPC_LEGACY_PASS: bchn_local_rpc_pw_2f9c
-      APP_VERSION: v1.5.2
+      APP_VERSION: v1.5.3
       # SV2 pool monitoring API, by container name (not a shared alias)
       SV2_MON_URL: http://sslabs-solostrike-cash_sv2-pool_1:9090
       # Settings password (GHSA-m3p8-h8vg-ffp2). umbrelOS shows it to the owner
