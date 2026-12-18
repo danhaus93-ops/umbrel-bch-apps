@@ -1,0 +1,41 @@
+name: Test LoneStrike Cash app
+# The whole app as umbrelOS runs it, on a regtest BCH chain, on both
+# architectures: the released app (the compose file on master) is set up and
+# finds blocks, then this one starts on its data, as an update does, and must
+# carry everything over and keep working; then a fresh install of this one.
+# tests/cash-app/test_cash_app.py has the checks.
+on:
+  pull_request:
+    paths:
+      - 'sslabs-solostrike-cash/**'
+      - 'tests/cash-app/**'
+      - '.github/workflows/test-cash-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: update from the released app (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The released app's compose file
+        run: git show origin/master:sslabs-solostrike-cash/docker-compose.yml > "$RUNNER_TEMP/released-compose.yml"
+      - name: Update it to this one, on regtest
+        run: |
+          python3 tests/cash-app/test_cash_app.py \
+            --old-compose "$RUNNER_TEMP/released-compose.yml" \
+            --new-compose sslabs-solostrike-cash/docker-compose.yml

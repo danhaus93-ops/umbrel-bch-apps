@@ -21,7 +21,9 @@ import glob, json, os, re, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OWNER = 'ghcr.io/danhaus93-ops/'
-MANUAL = {'bitcoin-cash-node'}
+# Pinned by hand: the node's builds, and LoneStrike's dashboard images (built and
+# tagged in danhaus93-ops/solostrike-umbrel), which LoneStrike Cash runs in Cash mode
+MANUAL = {'bitcoin-cash-node', 'solostrike-api', 'solostrike-ui'}
 COMMIT_TAG = re.compile(r'^[0-9a-f]{40}$')
 LINE = re.compile(r'^(?P<indent>\s*image:\s*)' + re.escape(OWNER) +
                   r'(?P<name>[a-z0-9._-]+)(?P<rest>[^\s#]*)(?P<tail>.*)$')
