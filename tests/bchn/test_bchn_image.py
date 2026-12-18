@@ -13,6 +13,8 @@ Always (any platform):
   - storage mode: full by default; "pruned <MiB>" in node-mode prunes to that
     size and drops the tx index; back to "full" deletes the pruned chain (not
     the node's other files) and starts it fresh with the tx index
+  - the memory cache (-dbcache) the start script gives the node fits the
+    machine: 512 MiB below 7 GiB of memory, 1 GiB from 7, 2 GiB from 12
 
 --full (amd64) also:
   - upgrade    data directories written by the image the apps ran before
@@ -29,7 +31,7 @@ Always (any platform):
                node's chain and logs the line its progress tap reads
   - dashboard  the node dashboard image reports this node, version and height
 """
-import argparse, base64, hashlib, json, os, shutil, socket, struct, subprocess, sys, tempfile, time
+import argparse, base64, hashlib, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time
 import urllib.error, urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -141,9 +143,36 @@ check('app flags rendered from the compose file', f'-rpcpassword={RPC_PASS}' in 
 # an app update copies no other new file into the app's folder.
 check('bitcoind starts through the storage-mode script in its entrypoint, flags without a mode',
       len(ENTRY) == 4 and ENTRY[:2] == ['/bin/sh', '-c'] and ENTRY[3] == 'node-start'
-      and 'exec bitcoind "$@" -txindex=1' in ENTRY[2] and 'exec bitcoind "$@" -txindex=0 "-prune=$mib"' in ENTRY[2]
-      and not any(f.startswith(('-txindex', '-prune')) for f in FLAGS)
+      and 'exec bitcoind "$@" -txindex=1 "-dbcache=$cache"' in ENTRY[2]
+      and 'exec bitcoind "$@" -txindex=0 "-prune=$mib" "-dbcache=$cache"' in ENTRY[2]
+      and not any(f.startswith(('-txindex', '-prune', '-dbcache')) for f in FLAGS)
       and all(v.get('target') == '/data' for v in SVC.get('volumes', [])), (ENTRY[:2], ENTRY[3:], SVC.get('volumes')))
+
+# 29.1.47: the same script sizes the node's memory cache (-dbcache) to the
+# machine: 512 MiB below 7 GiB of memory, 1 GiB from 7 GiB, 2 GiB from 12 GiB.
+# Run here with a stand-in bitcoind that prints what it was started with.
+def cache_for(meminfo_text):
+    stub = tempfile.mkdtemp(prefix='bchn-stub-')
+    open(f'{stub}/bitcoind', 'w').write('#!/bin/sh\necho "bitcoind $*"\n')
+    os.chmod(f'{stub}/bitcoind', 0o755)
+    env = dict(os.environ, PATH=f'{stub}:' + os.environ['PATH'])
+    if meminfo_text is not None:
+        f = f'{stub}/meminfo'
+        open(f, 'w').write(meminfo_text)
+        env['NODE_MEMINFO'] = f
+    else:
+        env['NODE_MEMINFO'] = f'{stub}/no-such-file'
+    r = subprocess.run(['sh', '-c', ENTRY[2], ENTRY[3], '-datadir=/nonexistent-test-data'], env=env, capture_output=True, text=True)
+    m = re.search(r'-dbcache=(\d+)', r.stdout)
+    return (int(m.group(1)) if m else None), r
+for label, text, want in [('a 4 GB Pi', 'MemTotal:        3906250 kB\n', 512),
+                          ('8 GB', 'MemTotal:        7812500 kB\n', 1024),
+                          ('this Umbrel\'s 15 GB', 'MemTotal:       16106127 kB\n', 2048),
+                          ('unreadable memory', 'MemTotal:  lots kB\n', 512),
+                          ('no meminfo', None, 512)]:
+    got, r = cache_for(text)
+    check(f'memory cache for {label}: {want} MiB', got == want and r.returncode == 0
+          and f'node-start: memory cache {want} MiB' in r.stderr, (got, r.returncode, r.stdout[-200:], r.stderr[-200:]))
 
 # ---- node helpers ---------------------------------------------------------------
 def rpc(port, method, params=None, auth=(RPC_USER, RPC_PASS), timeout=120):
@@ -300,6 +329,11 @@ try:
     check('storage: pruned still mines and serves the pool its template', rpc(port, 'getblockcount') == 6 and gbt.get('height') == 7)
     code, logs = stop_node('bchn-mode')
     check('storage: the start script says what it does', 'node-start: pruned mode, keeping the newest 550 MiB' in logs, logs[-400:])
+    # 29.1.47: and the memory cache it gave the node, for this machine's memory
+    mib = next((int(l.split()[1]) // 1024 for l in open('/proc/meminfo') if l.startswith('MemTotal:')), 0)
+    want = 2048 if mib >= 12000 else 1024 if mib >= 7000 else 512
+    check(f'storage: the node runs with a {want} MiB memory cache ({mib} MiB of memory here)',
+          f'node-start: memory cache {want} MiB' in logs, logs[-600:])
 
     set_mode('pruned 2000')
     port = start_node('bchn-mode', args.image, d, user='1000:1000')

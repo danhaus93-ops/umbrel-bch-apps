@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.46"
+version: "29.1.47"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -22,8 +22,10 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  The dashboard's web server gets the latest security fixes. Nothing changes
-  in how the app works.
+  The node's memory cache now fits your machine: 2 GB on an Umbrel with 12 GB
+  of memory or more, 1 GB from 7 GB, and 512 MB as before on smaller ones. A
+  node downloading the chain gets through it about twice as fast with the
+  bigger cache.
 
 
   New in 29.1.42: Pruned mode, for a small disk. Under Storage mode in the
