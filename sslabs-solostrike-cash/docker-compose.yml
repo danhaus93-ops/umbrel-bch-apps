@@ -51,6 +51,13 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+    # 1.5.5: the pool runs as root and keeps its stats (pool.status, users/,
+    # share logs) in folders only root and root's group may open (0750). The
+    # api runs as uid 1000, so it read nothing there: 0 H/s and no miners on
+    # the dashboard while the pool was mining. Root's group lets it read them;
+    # it still can't write there.
+    group_add:
+      - "0"
     volumes:
       - ${APP_DATA_DIR}/data/pool:/pool
       - ${APP_DATA_DIR}/data/sv2:/sv2
@@ -58,7 +65,7 @@ services:
     environment:
       NODE_ENV: production
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.4"
+      LS_APP_VERSION: "1.5.5"
       APP_PASSWORD: ${APP_PASSWORD}
       CONFIG_DIR: /app/config
       # asicseer-pool's logs, laid out like ckpool's
@@ -83,7 +90,7 @@ services:
     environment:
       API_HOST: sslabs-solostrike-cash_api_1
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.4"
+      LS_APP_VERSION: "1.5.5"
     depends_on:
       - api
 
@@ -130,7 +137,7 @@ services:
       # still be on 29.1.37 or older. Removed in the next release.
       RPC_LEGACY_USER: bchn
       RPC_LEGACY_PASS: bchn_local_rpc_pw_2f9c
-      APP_VERSION: v1.5.4
+      APP_VERSION: v1.5.5
       # SV2 pool monitoring API, by container name (not a shared alias)
       SV2_MON_URL: http://sslabs-solostrike-cash_sv2-pool_1:9090
       # Settings password (GHSA-m3p8-h8vg-ffp2). umbrelOS shows it to the owner

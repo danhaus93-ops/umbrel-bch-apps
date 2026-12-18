@@ -169,23 +169,29 @@ def compose(compose_file, over, data_dir, *a, check=True):
               env=env_for(data_dir), check=check, timeout=1200)
 
 
-def stratum_login(user, port=3335, timeout=20):
+def stratum_miner(user, port=3335, timeout=20):
     """A miner's first two messages to the pool on the host's port: subscribe,
-    then authorize as `user`. Returns the pool's answer to each (None if it
-    hung up first)."""
-    with socket.create_connection(('127.0.0.1', port), timeout=timeout) as s:
-        f = s.makefile('rwb')
-        def ask(i, method, params):
-            f.write((json.dumps({'id': i, 'method': method, 'params': params}) + '\n').encode())
-            f.flush()
-            while True:  # the pool also sends mining.set_difficulty and mining.notify
-                line = f.readline()
-                if not line:
-                    return None
-                msg = json.loads(line)
-                if msg.get('id') == i:
-                    return msg
-        return ask(1, 'mining.subscribe', ['cash-app-e2e/1.0']), ask(2, 'mining.authorize', [user, 'x'])
+    then authorize as `user`. Returns the open connection and the pool's
+    answer to each (None if it hung up first); the caller closes it."""
+    s = socket.create_connection(('127.0.0.1', port), timeout=timeout)
+    f = s.makefile('rwb')
+    def ask(i, method, params):
+        f.write((json.dumps({'id': i, 'method': method, 'params': params}) + '\n').encode())
+        f.flush()
+        while True:  # the pool also sends mining.set_difficulty and mining.notify
+            line = f.readline()
+            if not line:
+                return None
+            msg = json.loads(line)
+            if msg.get('id') == i:
+                return msg
+    return s, ask(1, 'mining.subscribe', ['cash-app-e2e/1.0']), ask(2, 'mining.authorize', [user, 'x'])
+
+
+def stratum_login(user, port=3335, timeout=20):
+    s, sub, auth = stratum_miner(user, port, timeout)
+    s.close()
+    return sub, auth
 
 
 def logs(name, tail=200):
@@ -333,6 +339,26 @@ def main():
     check('and is let in with the payout address as its username', bool(auth and auth.get('result') is True), auth)
     sub, auth = stratum_login('worker_name')
     check('a bare worker name is turned away', not (auth and auth.get('result') is True), auth)
+    # 1.5.5: the dashboard reads what the pool counts. The pool (root) keeps its
+    # stats in folders only root's group may open; the api (uid 1000) read
+    # nothing there and showed 0 H/s and no miners while one was mining.
+    r = in_container(f'{APP}_api_1', 'sh', '-c', 'cat /pool/logs/pool/pool.status > /dev/null && ls /pool/logs/users > /dev/null '
+                     '&& for f in /pool/logs/users/*; do [ ! -e "$f" ] || cat "$f" > /dev/null || exit 1; done')
+    check('the api can read the pool\'s stats: pool.status and every miner\'s file', r.returncode == 0, (r.stdout + r.stderr)[-300:])
+    # a miner connected, with no shares yet (a CPU can't find one at difficulty
+    # 2): the pool counts it in pool.status within a minute, and the dashboard
+    # has to show that count
+    so, sub, auth = stratum_miner(f'{PAYOUT}.e2e_rig')
+    try:
+        try:
+            st = wait(lambda: (lambda s: s if ((s.get('pool') or {}).get('workers') or 0) >= 1 else None)(state()),
+                      150, 'the pool\'s miner count on the dashboard')
+        except RuntimeError:
+            st = state()
+        check('the dashboard shows the miner the pool counts', ((st.get('pool') or {}).get('workers') or 0) >= 1,
+              {k: (st.get('pool') or {}).get(k) for k in ('workers', 'users', 'idle', 'lastPolledAt')})
+    finally:
+        so.close()
     if not health:
         # what the pool said, and what a miner on the host gets from port 3335
         print('    pool log:\n      ' + '\n      '.join(logs(f'{APP}_pool_1', 60).splitlines()[-60:]))
