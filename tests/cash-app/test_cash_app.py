@@ -19,7 +19,7 @@ container name).
 
 Prints "ok"/"FAIL" per check and exits non-zero if any failed.
 """
-import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, base64, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time
 import urllib.error, urllib.request
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -289,6 +289,16 @@ def main():
         health = None
     check('both port lights are green: 3335 and 33333', bool(health),
           (http(api, 'GET', '/api/stratum-health', key=key)[1] or {}).get('ports'))
+    if not health:
+        # what the pool said, and what a miner on the host gets from port 3335
+        print('    pool log:\n      ' + '\n      '.join(logs(f'{APP}_pool_1', 60).splitlines()[-60:]))
+        try:
+            with socket.create_connection(('127.0.0.1', 3335), timeout=5) as so:
+                so.sendall(b'{"id": 1, "method": "mining.subscribe", "params": ["probe/1.0"]}\n')
+                so.settimeout(5)
+                print('    a subscribe on the host\'s 3335 gets:', so.recv(400)[:400])
+        except Exception as e:  # noqa: BLE001
+            print('    a subscribe on the host\'s 3335:', repr(e))
 
     reset_req = os.path.join(data, 'data', 'pool', 'config', 'reset_request')
     if os.path.exists(reset_req):
