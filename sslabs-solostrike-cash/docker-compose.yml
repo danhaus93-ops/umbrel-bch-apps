@@ -101,17 +101,11 @@ services:
     environment:
       RPC_HOST: sslabs-bitcoin-cash-node_bitcoind_1
       RPC_PORT: "8332"
-      # One login only (1.5.2). With two, the pool also asked the node with
-      # the old shared one, and a node that doesn't accept it (the Bitcoin
-      # Cash Node app still does, for the transition; the tests' node doesn't)
-      # answers with 401 Unauthorized. The node's per-device login when the
-      # node app hands one out; the old shared login only from an app
-      # (29.1.37 or older) that doesn't. The same pair as the fallback below
-      # tells the pool not to add a second.
-      RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER:-bchn}
-      RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS:-bchn_local_rpc_pw_2f9c}
-      RPC_LEGACY_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER:-bchn}
-      RPC_LEGACY_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS:-bchn_local_rpc_pw_2f9c}
+      # The node's per-device login, and only that (1.5.8). The old shared
+      # login (published in this repo) is gone from every part of Cash: the
+      # api never had it, and the Bitcoin Cash Node app stops accepting it.
+      RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
+      RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
       # Lowest-latency block notifications via BCHN's ZMQ hashblock publisher.
       # Requires BCHN to run with: -zmqpubhashblock=tcp://0.0.0.0:28332
       ZMQ_ENDPOINT: tcp://sslabs-bitcoin-cash-node_bitcoind_1:28332
@@ -133,10 +127,6 @@ services:
       RPC_PORT: "8332"
       RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
       RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
-      # The old shared login, a fallback only while the Bitcoin Cash Node app may
-      # still be on 29.1.37 or older. Removed in the next release.
-      RPC_LEGACY_USER: bchn
-      RPC_LEGACY_PASS: bchn_local_rpc_pw_2f9c
       APP_VERSION: v1.5.7
       # SV2 pool monitoring API, by container name (not a shared alias)
       SV2_MON_URL: http://sslabs-solostrike-cash_sv2-pool_1:9090
@@ -156,10 +146,6 @@ services:
       BCHN_RPC_URL: http://sslabs-bitcoin-cash-node_bitcoind_1:8332
       BCHN_RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
       BCHN_RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
-      # The old shared login, a fallback only while the Bitcoin Cash Node app may
-      # still be on 29.1.37 or older. Removed in the next release.
-      BCHN_RPC_LEGACY_USER: bchn
-      BCHN_RPC_LEGACY_PASS: bchn_local_rpc_pw_2f9c
       TP_PORT: "8443"
       SV2_DATA: /data
       ZMQ_ADDR: tcp://sslabs-bitcoin-cash-node_bitcoind_1:28332

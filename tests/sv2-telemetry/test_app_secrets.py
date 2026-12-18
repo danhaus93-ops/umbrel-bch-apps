@@ -44,13 +44,7 @@ OLD_RPC = "bchn_local_rpc_pw_2f9c"
 OLD_TOR = "solostrike_tor_ctrl_7f2c"
 OLD_DB_ROOT = "explorer_root_local_pw"
 ALLOWED = {
-    # Cash's labelled fallback while nodes update (retired by the next node release)
-    (OLD_RPC, "sslabs-solostrike-cash", "pool", "RPC_LEGACY_PASS"),
-    # 1.5.2: the pool takes one login; the old one only as the default when the
-    # node app hands out no per-device login (29.1.37 or older)
-    (OLD_RPC, "sslabs-solostrike-cash", "pool", "RPC_PASS"),
-    (OLD_RPC, "sslabs-solostrike-cash", "dashboard", "RPC_LEGACY_PASS"),
-    (OLD_RPC, "sslabs-solostrike-cash", "sv2-bridge", "BCHN_RPC_LEGACY_PASS"),
+    # (Cash 1.5.8: none of Cash's fallbacks to the old node login remain.)
     # db-login needs the old Explorer logins once, to replace them
     (OLD_DB_ROOT, "sslabs-bch-explorer", "db-login", "OLD_ROOT_PASS"),
 }
