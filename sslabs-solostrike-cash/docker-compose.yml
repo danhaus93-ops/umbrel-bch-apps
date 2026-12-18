@@ -82,7 +82,7 @@ services:
       - api
 
   pool:
-    image: ghcr.io/danhaus93-ops/asicseer-pool:db30e426ea243b426e5f5152f20941905352fc1d@sha256:ea9e91834ae8d1ea9d90074349c93789fe0bb7bf15844e5a15c1bd96bbfb5188
+    image: ghcr.io/danhaus93-ops/asicseer-pool:70ea2b232759a4bee1589bcdb9a646875e1f7722@sha256:71a7b043e0dd5ef9461ed402b765de73978e7e4298864e77fb3dfb781914433a
     restart: on-failure
     stop_grace_period: 30s
     environment:
