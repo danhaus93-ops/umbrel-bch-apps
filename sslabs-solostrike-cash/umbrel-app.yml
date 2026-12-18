@@ -78,9 +78,11 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  1.5.2: Adding LoneStrike Cash to an iPhone's Home Screen gives its own green
-  icon and name again, not LoneStrike's orange one. If you added it on 1.5.0
-  or 1.5.1, remove that icon and add it again.
+  1.5.2: The pool uses one login to the node. With two, it could pick the old
+  one that recent Bitcoin Cash Node versions refuse, crash and restart every
+  few seconds, and turn miners away on port 3335. Adding LoneStrike Cash to
+  an iPhone's Home Screen gives its own green icon and name again; if you
+  added it on 1.5.0 or 1.5.1, remove that icon and add it again.
 
 
   1.5.1: The Stratum card shows again; in 1.5.0 an error box stood in its

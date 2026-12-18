@@ -298,6 +298,9 @@ def main():
     # second after each start (pool/patches/regtest-difficulty.patch), and the
     # entrypoint restarted it every 5 seconds
     plog = logs(f'{APP}_pool_1', 2000)
+    # 1.5.2: one login for the pool, and the node takes it: no 401
+    check('the pool gets its block templates: no 401 Unauthorized from the node', '401 Unauthorized' not in plog,
+          [l for l in plog.splitlines() if '401' in l][-3:])
     check('the pool runs steadily: no crash', 'Floating point exception' not in plog and 'core dumped' not in plog,
           [l for l in plog.splitlines() if 'exception' in l or 'dumped' in l][-3:])
     check('the pool runs steadily: no restart loop since the update',
