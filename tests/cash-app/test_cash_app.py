@@ -34,6 +34,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--old-compose', required=True, help='the released app\'s docker-compose.yml')
 ap.add_argument('--new-compose', default=os.path.join(REPO, APP, 'docker-compose.yml'))
 ap.add_argument('--keep', action='store_true', help='leave the containers running at the end')
+ap.add_argument('--pool-image', help="run this app's pool from this local image (a build of the branch's "
+                'pool source) instead of its pinned one, for a change to the pool itself')
 args = ap.parse_args()
 
 failures = []
@@ -145,13 +147,16 @@ def env_for(data_dir):
     return e
 
 
-def override(tmp, services):
+def override(tmp, services, pool_image=None):
     """umbrelOS's part, for the test: an app proxy stand-in, the shared network,
-    and host ports to reach the dashboards from here"""
+    and host ports to reach the dashboards from here; and, when the pool itself
+    changed, the branch's build of it"""
     path = os.path.join(tmp, 'override.yml')
     lines = ['services:', '  app_proxy:', '    image: busybox:1.36', '    command: ["sleep", "infinity"]']
     for svc in services:
         lines += [f'  {svc}:', '    ports:', f'      - "127.0.0.1:{PORTS[svc]}:{ {"dashboard": 3000, "api": 3001, "ui": 8080}[svc] }"']
+    if pool_image:
+        lines += ['  pool:', f'    image: {pool_image}']
     lines += ['networks:', '  default:', '    external: true', f'    name: {NET}']
     with open(path, 'w') as f:
         f.write('\n'.join(lines) + '\n')
@@ -235,7 +240,7 @@ def main():
     # ---- 2. updated to this app ---------------------------------------------------
     print(f'this app ({args.new_compose}), updated from it', flush=True)
     names = services_of(args.new_compose)
-    over = override(tmp, [s for s in ('dashboard', 'api', 'ui') if s in names])
+    over = override(tmp, [s for s in ('dashboard', 'api', 'ui') if s in names], args.pool_image)
     compose(args.new_compose, over, data, 'up', '-d')
     init = sh('docker', 'inspect', '-f', '{{.State.ExitCode}}', f'{APP}_init-permissions_1', check=False).stdout.strip()
     check('the settings folders are handed to the api', init == '0', logs(f'{APP}_init-permissions_1'))
@@ -289,6 +294,14 @@ def main():
         health = None
     check('both port lights are green: 3335 and 33333', bool(health),
           (http(api, 'GET', '/api/stratum-health', key=key)[1] or {}).get('ports'))
+    # the pool keeps running: on regtest an x86 pool used to stop with SIGFPE a
+    # second after each start (pool/patches/regtest-difficulty.patch), and the
+    # entrypoint restarted it every 5 seconds
+    plog = logs(f'{APP}_pool_1', 2000)
+    check('the pool runs steadily: no crash', 'Floating point exception' not in plog and 'core dumped' not in plog,
+          [l for l in plog.splitlines() if 'exception' in l or 'dumped' in l][-3:])
+    check('the pool runs steadily: no restart loop since the update',
+          plog.count('starting asicseer-pool') <= 3, plog.count('starting asicseer-pool'))
     if not health:
         # what the pool said, and what a miner on the host gets from port 3335
         print('    pool log:\n      ' + '\n      '.join(logs(f'{APP}_pool_1', 60).splitlines()[-60:]))

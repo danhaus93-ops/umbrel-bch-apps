@@ -34,8 +34,20 @@ jobs:
           fetch-depth: 0
       - name: The released app's compose file
         run: git show origin/master:sslabs-solostrike-cash/docker-compose.yml > "$RUNNER_TEMP/released-compose.yml"
+      # A change to the pool itself is tested from this branch's source: its
+      # image is only built and pinned after the merge. Otherwise the pinned
+      # image, the one an update pulls, is the one tested.
+      - name: The pool, built from this branch if its source changed
+        run: |
+          if git diff --quiet origin/master -- sslabs-solostrike-cash/pool; then
+            echo "the pool's source is the released one: testing its pinned image"
+          else
+            docker build -t lonestrike-cash-pool:branch sslabs-solostrike-cash/pool
+            echo "POOL_IMAGE=lonestrike-cash-pool:branch" >> "$GITHUB_ENV"
+          fi
       - name: Update it to this one, on regtest
         run: |
           python3 tests/cash-app/test_cash_app.py \
             --old-compose "$RUNNER_TEMP/released-compose.yml" \
-            --new-compose sslabs-solostrike-cash/docker-compose.yml
+            --new-compose sslabs-solostrike-cash/docker-compose.yml \
+            ${POOL_IMAGE:+--pool-image "$POOL_IMAGE"}

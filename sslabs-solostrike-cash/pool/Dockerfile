@@ -10,6 +10,10 @@ WORKDIR /src
 ARG ASICSEER_POOL_COMMIT=6b5c0e97b94b15a0481116aa0426cc44221b32b9
 RUN git init -q . && git remote add origin https://github.com/cculianu/asicseer-pool.git \
  && git fetch -q --depth 1 origin "${ASICSEER_POOL_COMMIT}" && git checkout -q FETCH_HEAD
+# Our fixes on top of that commit, each explained in its file. The build stops
+# if one no longer applies cleanly.
+COPY patches/ /patches/
+RUN for p in /patches/*.patch; do git apply --verbose "$p"; done
 RUN mkdir build && cd build && cmake .. && make -j"$(nproc)"
 
 # ---- runtime ----

@@ -1,0 +1,35 @@
+Keep the pool running on regtest on x86: never store a network difficulty below 1.
+
+asicseer-pool keeps the network difficulty in its stats as a whole number, and
+statsupdate divides by it when it writes pool.status, a second after start and
+then every minute. regtest's difficulty is 0.00000000047, so the stored value is
+0. main() turns on floating point traps (FE_DIVBYZERO | FE_INVALID), so on x86
+the division stops the pool with SIGFPE ("Floating point exception (core
+dumped)") and the entrypoint restarts it every 5 seconds; ARM does not trap, so
+arm64 ran fine. A real network's difficulty is far above 1, where this changes
+nothing: the stored values are exactly the ones the pool stored before.
+
+diff --git a/src/stratifier.c b/src/stratifier.c
+index 8e7b64b..ca9da66 100644
+--- a/src/stratifier.c
++++ b/src/stratifier.c
+@@ -1586,11 +1586,17 @@ static void add_base(pool_t *ckp, sdata_t *sdata, workbase_t *wb, bool *new_bloc
+     if (!ckp->proxy) {
+         pool_stats_t *stats = &ckp_sdata->stats;
+         double reward = wb->coinbasevalue;
++        /* LoneStrike Cash: regtest's difficulty is below 1, which these whole
++         * number fields would hold as 0. statsupdate divides by it, and with
++         * the floating point traps main() turns on, an x86 pool then stops
++         * with SIGFPE a second after it starts (ARM does not trap). A real
++         * network's difficulty is far above 1, so there nothing changes. */
++        const double stats_diff = wb->network_diff < 1.0 ? 1.0 : wb->network_diff;
+ 
+         /* Set the herp window */
+         mutex_lock(&ckp_sdata->stats_lock);
+-        stats->network_diff = wb->network_diff;
+-        stats->herp_window = wb->network_diff * HERP_N;
++        stats->network_diff = stats_diff;
++        stats->herp_window = stats_diff * HERP_N;
+         stats->reward = reward;
+         mutex_unlock(&ckp_sdata->stats_lock);
+     }
