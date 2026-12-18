@@ -45,9 +45,23 @@ jobs:
             docker build -t lonestrike-cash-pool:branch sslabs-solostrike-cash/pool
             echo "POOL_IMAGE=lonestrike-cash-pool:branch" >> "$GITHUB_ENV"
           fi
+      # 1.5.7: an SV2 miner for the Strike Velocity and Crew checks: SRI's CPU
+      # mining device, the test kit tests/sv2-pool uses, from the same tree and
+      # build cache (read only here: the SV2 pool test keeps it up to date)
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the SV2 test kit (SRI mining device)
+        uses: docker/build-push-action@v5
+        with:
+          context: ./sv2/pool
+          target: testkit
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: test/sv2-testkit:pr
+          cache-from: type=gha,scope=sv2-pool-${{ matrix.arch }}
       - name: Update it to this one, on regtest
         run: |
           python3 tests/cash-app/test_cash_app.py \
             --old-compose "$RUNNER_TEMP/released-compose.yml" \
             --new-compose sslabs-solostrike-cash/docker-compose.yml \
+            --testkit-image test/sv2-testkit:pr \
             ${POOL_IMAGE:+--pool-image "$POOL_IMAGE"}
