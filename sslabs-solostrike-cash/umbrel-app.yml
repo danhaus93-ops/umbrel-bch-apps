@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.1"
+version: "1.5.2"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,11 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.2: Adding LoneStrike Cash to an iPhone's Home Screen gives its own green
+  icon and name again, not LoneStrike's orange one. If you added it on 1.5.0
+  or 1.5.1, remove that icon and add it again.
+
+
   1.5.1: The Stratum card shows again; in 1.5.0 an error box stood in its
   place. The ZMQ light in the header is on: it shows the node's block
   broadcasts reaching LoneStrike Cash, the same ones the pool listens to.

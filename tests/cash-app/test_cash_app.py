@@ -334,6 +334,18 @@ def main():
     check(f'the ui runs in Cash mode, as {ver}', code == 200 and "__LS_COIN='bch'" in coin and f"__LS_APP_VERSION='{ver}'" in coin, coin)
     code, page = http(ui, 'GET', '/', raw=True)
     check('the ui serves the dashboard', code == 200 and '<div id="root"' in page, page[:200])
+    # 1.5.2: what an iPhone adding it to the Home Screen gets: Cash's name, and
+    # its green icon (LoneStrike 3.9.13 serves /bch/'s files at these addresses)
+    check('the page names LoneStrike Cash for the Home Screen', '<title>LoneStrike Cash</title>' in page
+          and 'name="apple-mobile-web-app-title" content="LoneStrike Cash"' in page, page[:600])
+    def raw_bytes(path):
+        with urllib.request.urlopen(f'http://127.0.0.1:{ui}{path}', timeout=20) as r:
+            return r.read()
+    for icon in ('apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'favicon-32.png'):
+        mine, cash = raw_bytes('/' + icon), raw_bytes('/bch/' + icon)
+        check(f'the Home Screen icon is Cash\'s own: {icon}', mine == cash and len(cash) > 500, (len(mine), len(cash)))
+    code, man = http(ui, 'GET', '/manifest.webmanifest')
+    check('the manifest names LoneStrike Cash', (man or {}).get('name') == 'LoneStrike Cash', man)
     check('and passes /api through to the api', http(ui, 'GET', '/api/auth/mode')[1] == mode)
     compose(args.new_compose, over, data, 'down')
 
