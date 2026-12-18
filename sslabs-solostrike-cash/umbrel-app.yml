@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.3"
+version: "1.5.4"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,13 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.4: The Crew showed "user: worker_name" for a new miner, but Cash's pool
+  only accepts a miner whose username starts with your BCH payout address
+  (that address is the one paid), so a miner set up that way never showed
+  up. The Crew now shows your address in front, and a miner's Point at
+  LoneStrike button puts it there for you. Runs LoneStrike 3.9.15.
+
+
   1.5.3: Adding LoneStrike Cash to an iPhone's Home Screen now gets its green
   icon. Safari asks for the icon without your Umbrel login, so Umbrel
   answered with its sign-in page and the phone kept the orange one. The

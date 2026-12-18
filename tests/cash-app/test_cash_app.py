@@ -169,6 +169,25 @@ def compose(compose_file, over, data_dir, *a, check=True):
               env=env_for(data_dir), check=check, timeout=1200)
 
 
+def stratum_login(user, port=3335, timeout=20):
+    """A miner's first two messages to the pool on the host's port: subscribe,
+    then authorize as `user`. Returns the pool's answer to each (None if it
+    hung up first)."""
+    with socket.create_connection(('127.0.0.1', port), timeout=timeout) as s:
+        f = s.makefile('rwb')
+        def ask(i, method, params):
+            f.write((json.dumps({'id': i, 'method': method, 'params': params}) + '\n').encode())
+            f.flush()
+            while True:  # the pool also sends mining.set_difficulty and mining.notify
+                line = f.readline()
+                if not line:
+                    return None
+                msg = json.loads(line)
+                if msg.get('id') == i:
+                    return msg
+        return ask(1, 'mining.subscribe', ['cash-app-e2e/1.0']), ask(2, 'mining.authorize', [user, 'x'])
+
+
 def logs(name, tail=200):
     r = sh('docker', 'logs', '--tail', str(tail), name, check=False, timeout=60)
     return r.stdout + r.stderr
@@ -306,6 +325,14 @@ def main():
           [l for l in plog.splitlines() if 'exception' in l or 'dumped' in l][-3:])
     check('the pool runs steadily: no restart loop since the update',
           plog.count('starting asicseer-pool') <= 3, plog.count('starting asicseer-pool'))
+    # 1.5.4: what a miner gets. Cash's pool (solo) takes a username that starts
+    # with a BCH address, the one it pays, and turns away anything else; The
+    # Crew used to tell new miners "user: worker_name"
+    sub, auth = stratum_login(f'{PAYOUT}.e2e_rig')
+    check('a miner subscribes on 3335', bool(sub and sub.get('result')), sub)
+    check('and is let in with the payout address as its username', bool(auth and auth.get('result') is True), auth)
+    sub, auth = stratum_login('worker_name')
+    check('a bare worker name is turned away', not (auth and auth.get('result') is True), auth)
     if not health:
         # what the pool said, and what a miner on the host gets from port 3335
         print('    pool log:\n      ' + '\n      '.join(logs(f'{APP}_pool_1', 60).splitlines()[-60:]))
