@@ -1988,6 +1988,19 @@ app.post('/api/diff', (req, res) => {
 app.post('/api/reset', (req, res) => {
   const scope = ((req.body && req.body.scope) || 'all').toString().slice(0, 120);
   if (!/^[A-Za-z0-9:._\-]+$|^all$/.test(scope)) return res.status(400).json({ ok: false, error: 'bad scope' });
+  // 1.5.0: the LoneStrike dashboard resets the SV1 numbers itself and asks
+  // this engine only for the SV2 pool's, one kind at a time: 'best' (best
+  // shares) or 'counts' (share counts). Nothing else is touched and the pool
+  // is not restarted.
+  const kind = req.body && req.body.kind;
+  if (kind === 'best' || kind === 'counts') {
+    try {
+      const sv2Names = new Set(Object.values(sv2State.channels).map((c) => c.name));
+      const sv2 = scope === 'all' || sv2Names.has(scope);
+      if (sv2) (kind === 'best' ? sv2ApplyReset : sv2ApplyCountReset)(scope);
+      return res.json({ ok: true, scope, kind, sv2 });
+    } catch (e) { return res.status(500).json({ ok: false, error: 'could not reset' }); }
+  }
   try {
     const sv2Names = new Set(Object.values(sv2State.channels).map((c) => c.name));
     if (scope === 'all' || sv2Names.has(scope)) { sv2ApplyReset(scope); sv2ApplyCountReset(scope); }
