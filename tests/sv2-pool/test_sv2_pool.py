@@ -325,6 +325,12 @@ user_identity = "e2e-ext"
         check('the pool logs each miner\'s IP with its downstream_id', len(addr) >= 2, addr[:4])
         check('the IPs are the test miners\' private ones', addr and all(re.match(r'^(10|172|192)\.', ip) for _, ip in addr), addr[:4])
         check('one IP per downstream_id', len({d for d, _ in addr}) == len(addr), addr[:6])
+        # the dashboard names a channel by the downstream_id its open-success
+        # line gives (SV2_RE_OPEN_OK2) and looks the IP up by that same id
+        opened = sorted(set(re.findall(r'\(downstream_id[=:\s]+(\d+)\)[^\n]*?MiningChannelSuccess\(request_id[=:\s]+\d+,\s*channel_id[=:\s]+\d+', plog)))
+        print(f'  downstream addresses {addr[:6]}; channels opened by downstream {opened}', flush=True)
+        check('every miner that opened a channel has its IP, under the id the dashboard keys it by',
+              bool(opened) and set(opened) <= {d for d, _ in addr}, (opened, addr[:6]))
     # a solution on a tip that already moved is a race every pool loses sometimes; anything
     # else the node refuses (high-hash, bad merkle root, bad height...) is a broken block
     verdicts = re.findall(r'!! submitblock returned: (\S+)', logs('bridge'))
