@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.4"
+version: "1.5.5"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,11 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.5: The dashboard shows your miners and hashrate again. The pool kept its
+  stats where the dashboard wasn't allowed to read them, so it showed 0 H/s
+  and no miners while your miners were mining. Nothing changes in the pool.
+
+
   1.5.4: The Crew showed "user: worker_name" for a new miner, but Cash's pool
   only accepts a miner whose username starts with your BCH payout address
   (that address is the one paid), so a miner set up that way never showed
