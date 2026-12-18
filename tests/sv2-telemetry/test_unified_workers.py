@@ -50,7 +50,7 @@ def row_block(marker):
     return ""
 
 
-UNIFIED_FIELDS = ["name", "proto", "conns", "declared", "accepted", "rejected",
+UNIFIED_FIELDS = ["name", "proto", "ip", "conns", "declared", "accepted", "rejected",
                   "rejectReasons", "hashrate", "hs", "trend", "hsSource", "idle",
                   "best", "last", "firstSeen"]
 

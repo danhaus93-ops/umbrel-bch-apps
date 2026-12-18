@@ -56,6 +56,8 @@ python3 test_pool_signature.py
 python3 test_extranonce2.py
 python3 test_addr_to_script.py
 python3 test_unified_workers.py
+# 1.5.6: an SV2 miner's IP from the pool's log, for its telemetry
+python3 test_sv2_miner_ip.py
 python3 test_celebration.py
 python3 ../bchn-dashboard/test_onion_seeds.py
 python3 test_tor_health.py

@@ -317,6 +317,14 @@ user_identity = "e2e-ext"
     check('log lines start with the timestamp it parses', bool(ts_re.search(plog)))
     check("the pool log reports the blocks ('Block Found')", 'Block Found' in plog)
     check('no panic in the pool', 'panicked' not in plog and 'panic:' not in plog)
+    # 1.5.6: each miner's IP with its downstream_id (patches/0004), which the
+    # Cash engine reads to give an SV2 miner its IP and telemetry. Only a pool
+    # built from this tree has it: the released one predates the patch.
+    if args.pool_image.startswith('test/'):
+        addr = re.findall(r'LoneStrike: downstream address[^\n]*?downstream_id[=:\s]+(\d+)[^\n]*?\bip(?:=|:\s+)"?(?:::ffff:)?([0-9a-fA-F.:]+)', plog)
+        check('the pool logs each miner\'s IP with its downstream_id', len(addr) >= 2, addr[:4])
+        check('the IPs are the test miners\' private ones', addr and all(re.match(r'^(10|172|192)\.', ip) for _, ip in addr), addr[:4])
+        check('one IP per downstream_id', len({d for d, _ in addr}) == len(addr), addr[:6])
     # a solution on a tip that already moved is a race every pool loses sometimes; anything
     # else the node refuses (high-hash, bad merkle root, bad height...) is a broken block
     verdicts = re.findall(r'!! submitblock returned: (\S+)', logs('bridge'))
