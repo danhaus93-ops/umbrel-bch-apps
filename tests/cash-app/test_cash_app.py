@@ -14,6 +14,8 @@ container name).
      the ZMQ light hearing it and both port lights green (1.5.1); resets
      best shares without restarting the pool; and writes new settings into the
      pool's files as uid 1000. The ui serves Cash mode and passes /api through.
+     An SV2 miner's shares, as the SV2 pool logs them, reach Strike Velocity
+     and the miner's Crew row (1.5.7).
   3. A fresh install of this app: no address yet; setting one through the
      dashboard reaches the pool.
 
@@ -369,6 +371,66 @@ def main():
                 print('    a subscribe on the host\'s 3335 gets:', so.recv(400)[:400])
         except Exception as e:  # noqa: BLE001
             print('    a subscribe on the host\'s 3335:', repr(e))
+
+    # 1.5.7: an SV2 miner's shares on Strike Velocity and the Crew card. They
+    # go to the SV2 pool, which asicseer-pool never sees, so with only SV2
+    # miners Strike Velocity read 0 shares a second (its bars flat, its
+    # headline an estimate from the hashrate) and an SV2 miner's Crew row had
+    # no accepted-work bar or uptime strip; LoneStrike 3.9.19 counts the SV2
+    # pool's accepted shares through the engine. On regtest every share a
+    # miner finds is also a block: the pool logs "Block Found" in place of its
+    # "valid share" line, and the engine, which reads that line, lists no SV2
+    # miner (the real pool and miners are tests/sv2-pool's). So the pool's own
+    # log gets the line a mainnet SV2 miner's share writes, in the format the
+    # pool image's build checks, one every 5 s on a connection of its own; the
+    # app's engine and api do the rest. The V1 miner above sent no shares.
+    def sv2_view(s):
+        shares = s.get('shares') or {}
+        hist = [h for h in (shares.get('spsHistory') or []) if isinstance(h, dict)]
+        rows = [w for w in (s.get('workers') or []) if isinstance(w, dict) and w.get('protocol') == 'sv2']
+        return shares.get('sps1m') or 0, hist, rows
+
+    def sv2_share(seq):
+        t = time.time()
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t)) + '.%06dZ' % int((t % 1) * 1e6)
+        h = hashlib.sha256(b'cash-app-e2e-sv2-%d' % seq).hexdigest()
+        return (f'{stamp}  INFO pool_sv2::channel_manager::mining_message_handler: SubmitSharesStandard: '
+                f'valid share | downstream_id: 900, channel_id: 1, sequence_number: {seq}, '
+                f'share_hash: {h}, share_work: 4096.0\n')
+
+    t0, seq, st, wrote = time.time(), 0, None, None
+    while time.time() - t0 < 240:
+        seq += 1
+        wrote = subprocess.run(['docker', 'exec', '-i', f'{APP}_sv2-pool_1', 'sh', '-c', 'cat >> /data/pool_sv2.log'],
+                               input=sv2_share(seq), capture_output=True, text=True, timeout=60)
+        if wrote.returncode:
+            break
+        s_ = state()
+        sps, hist, rows = sv2_view(s_)
+        if (sps > 0 and hist and (hist[-1].get('sps') or 0) > 0
+                and any((w.get('shares') or 0) > 0 and w.get('statusHistory') for w in rows)):
+            st = s_
+            break
+        time.sleep(5)
+    check("the SV2 pool's log takes the share lines", wrote is not None and wrote.returncode == 0,
+          wrote and (wrote.stdout + wrote.stderr)[-300:])
+    st = st or state()
+    sps, hist, rows = sv2_view(st)
+    print(f'  {seq} shares in {time.time() - t0:.0f} s; shares a second {sps}; newest bars '
+          f'{[h.get("sps") for h in hist[-3:]]}; SV2 rows '
+          f'{[(w.get("name"), w.get("shares"), w.get("status"), len(w.get("statusHistory") or [])) for w in rows]}', flush=True)
+    check('the SV2 miner is on the Crew card', bool(rows), [w.get('name') for w in st.get('workers') or []])
+    check("Strike Velocity counts its shares: shares a second above 0", sps > 0, sps)
+    check('at about the rate it sends them (one every 5 s), not an estimate from the hashrate', 0.02 < sps < 2, sps)
+    check('the newest Strike Velocity bar is above 0, not flat', bool(hist) and (hist[-1].get('sps') or 0) > 0, hist[-3:])
+    check("its Crew row counts its accepted shares (the accepted-work bar)",
+          any((w.get('shares') or 0) > 0 for w in rows), rows[:1])
+    check('and has its uptime strip, online', any(any(isinstance(x, dict) and x.get('status') == 'online'
+                                                       for x in (w.get('statusHistory') or [])) for w in rows), rows[:1])
+    if not (sps > 0 and rows):
+        eng = http(PORTS['dashboard'], 'GET', '/api/status')[1] or {}
+        print('    the engine\'s SV2 rows:', [w for w in (eng.get('workerList') or []) if isinstance(w, dict)
+                                              and w.get('proto') == 'SV2'][:3], flush=True)
 
     reset_req = os.path.join(data, 'data', 'pool', 'config', 'reset_request')
     if os.path.exists(reset_req):

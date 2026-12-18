@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.6"
+version: "1.5.7"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,14 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.7: Strike Velocity and the Crew card count Stratum V2 miners. With only
+  SV2 miners connected, Strike Velocity's bars lay flat and its headline showed
+  a made-up rate, because the SV1 pool it read sees none of their shares. It
+  now counts the shares the SV2 pool accepts, so the bars and the headline move
+  with your miners. On the Crew card an SV2 miner's uptime strip and accepted
+  bar fill in as well. The old flat bars scroll off on their own.
+
+
   1.5.6: Stratum V2 miners show their IP and their readings. A miner on SV2
   said "waiting for auth" under Miner IP, so its temperature, fans and power
   were never read. Its IP now shows and links to the miner's own page, and its
