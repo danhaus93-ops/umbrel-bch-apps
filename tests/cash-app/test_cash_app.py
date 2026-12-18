@@ -14,9 +14,8 @@ container name).
      the ZMQ light hearing it and both port lights green (1.5.1); resets
      best shares without restarting the pool; and writes new settings into the
      pool's files as uid 1000. The ui serves Cash mode and passes /api through.
-     With --testkit-image, an SV2 miner (SRI's CPU mining device) mines on
-     the app's SV2 port: Strike Velocity and the miner's Crew row count its
-     shares (1.5.7).
+     An SV2 miner's shares, as the SV2 pool logs them, reach Strike Velocity
+     and the miner's Crew row (1.5.7).
   3. A fresh install of this app: no address yet; setting one through the
      dashboard reaches the pool.
 
@@ -33,7 +32,6 @@ NET = 'cashapp-e2e'
 RPC_USER, RPC_PASS = 'e2e', 'e2e-pass-0123456789'
 APP_PASSWORD = 'e2e-app-password-0123456789abcdef'     # umbrelOS's are long; the engine wants 16+
 PORTS = {'dashboard': 13000, 'api': 13001, 'ui': 18080}
-SV2_MINER = 'cashapp-e2e-sv2-miner'
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--old-compose', required=True, help='the released app\'s docker-compose.yml')
@@ -41,8 +39,6 @@ ap.add_argument('--new-compose', default=os.path.join(REPO, APP, 'docker-compose
 ap.add_argument('--keep', action='store_true', help='leave the containers running at the end')
 ap.add_argument('--pool-image', help="run this app's pool from this local image (a build of the branch's "
                 'pool source) instead of its pinned one, for a change to the pool itself')
-ap.add_argument('--testkit-image', help="SRI's mining device (sv2/pool/Dockerfile, target testkit), for the "
-                'SV2 miner checks; without it they are skipped')
 args = ap.parse_args()
 
 failures = []
@@ -224,7 +220,7 @@ def services_of(compose_file):
 
 def cleanup():
     sh('docker', 'compose', '--compatibility', '-p', APP, 'down', '--remove-orphans', check=False, timeout=300)
-    sh('docker', 'rm', '-f', NODE, SV2_MINER, check=False, timeout=120)
+    sh('docker', 'rm', '-f', NODE, check=False, timeout=120)
     sh('docker', 'network', 'rm', NET, check=False, timeout=60)
 
 
@@ -376,49 +372,65 @@ def main():
         except Exception as e:  # noqa: BLE001
             print('    a subscribe on the host\'s 3335:', repr(e))
 
-    # 1.5.7: an SV2 miner's shares. They go to the SV2 pool, which
-    # asicseer-pool never sees, so with only SV2 miners Strike Velocity read 0
-    # shares a second (its bars lay flat, its headline an estimate from the
-    # hashrate) and the miner's Crew row had no accepted-work bar. LoneStrike
-    # 3.9.19 counts the SV2 pool's accepted shares through the engine. SRI's CPU
-    # mining device, on a standard channel to the app's own SV2 port (on
-    # regtest each share it sends is also a block); the V1 miner above sent
-    # none, so every share counted here is the SV2 pool's.
-    if args.testkit_image:
-        def sv2_view(s):
-            shares = s.get('shares') or {}
-            hist = [h for h in (shares.get('spsHistory') or []) if isinstance(h, dict)]
-            rows = [w for w in (s.get('workers') or []) if isinstance(w, dict) and w.get('protocol') == 'sv2']
-            return shares.get('sps1m') or 0, hist, rows
+    # 1.5.7: an SV2 miner's shares on Strike Velocity and the Crew card. They
+    # go to the SV2 pool, which asicseer-pool never sees, so with only SV2
+    # miners Strike Velocity read 0 shares a second (its bars flat, its
+    # headline an estimate from the hashrate) and an SV2 miner's Crew row had
+    # no accepted-work bar or uptime strip; LoneStrike 3.9.19 counts the SV2
+    # pool's accepted shares through the engine. On regtest every share a
+    # miner finds is also a block: the pool logs "Block Found" in place of its
+    # "valid share" line, and the engine, which reads that line, lists no SV2
+    # miner (the real pool and miners are tests/sv2-pool's). So the pool's own
+    # log gets the line a mainnet SV2 miner's share writes, in the format the
+    # pool image's build checks, one every 5 s on a connection of its own; the
+    # app's engine and api do the rest. The V1 miner above sent no shares.
+    def sv2_view(s):
+        shares = s.get('shares') or {}
+        hist = [h for h in (shares.get('spsHistory') or []) if isinstance(h, dict)]
+        rows = [w for w in (s.get('workers') or []) if isinstance(w, dict) and w.get('protocol') == 'sv2']
+        return shares.get('sps1m') or 0, hist, rows
 
-        def sv2_counted():
-            s = state()
-            sps, hist, rows = sv2_view(s)
-            return s if (sps > 0 and hist and (hist[-1].get('sps') or 0) > 0
-                         and any((w.get('shares') or 0) > 0 for w in rows)) else None
-        sh('docker', 'run', '-d', '--name', SV2_MINER, '--network', NET, args.testkit_image,
-           'mining_device', '--address-pool', f'{APP}_sv2-pool_1:33333', '--pubkey-pool', pub,
-           '--id-user', 'e2e-sv2.rig', '--cores', '1')
-        try:
-            try:
-                st = wait(sv2_counted, 300, "the SV2 miner's shares on the dashboard")
-            except RuntimeError:
-                st = state()
-            sps, hist, rows = sv2_view(st)
-            print(f'  shares a second {sps}; newest bars {[h.get("sps") for h in hist[-3:]]}; SV2 rows '
-                  f'{[(w.get("name"), w.get("shares"), w.get("status")) for w in rows]}', flush=True)
-            check('an SV2 miner is on the Crew card', bool(rows), [w.get('name') for w in st.get('workers') or []])
-            check("Strike Velocity counts the SV2 miner's shares: shares a second above 0", sps > 0, sps)
-            check('and its newest bar is above 0, not flat', bool(hist) and (hist[-1].get('sps') or 0) > 0, hist[-3:])
-            check("the SV2 miner's Crew row counts its accepted shares (its accepted bar)",
-                  any((w.get('shares') or 0) > 0 for w in rows), rows[:2])
-            if not (sps > 0 and rows):
-                print('    mining device:\n      ' + '\n      '.join(logs(SV2_MINER, 30).splitlines()[-30:]), flush=True)
-                print('    SV2 pool:\n      ' + '\n      '.join(logs(f'{APP}_sv2-pool_1', 30).splitlines()[-30:]), flush=True)
-        finally:
-            sh('docker', 'rm', '-f', SV2_MINER, check=False, timeout=120)
-    else:
-        print('  (no --testkit-image: the SV2 miner checks are skipped)', flush=True)
+    def sv2_share(seq):
+        t = time.time()
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t)) + '.%06dZ' % int((t % 1) * 1e6)
+        h = hashlib.sha256(b'cash-app-e2e-sv2-%d' % seq).hexdigest()
+        return (f'{stamp}  INFO pool_sv2::channel_manager::mining_message_handler: SubmitSharesStandard: '
+                f'valid share | downstream_id: 900, channel_id: 1, sequence_number: {seq}, '
+                f'share_hash: {h}, share_work: 4096.0\n')
+
+    t0, seq, st, wrote = time.time(), 0, None, None
+    while time.time() - t0 < 240:
+        seq += 1
+        wrote = subprocess.run(['docker', 'exec', '-i', f'{APP}_sv2-pool_1', 'sh', '-c', 'cat >> /data/pool_sv2.log'],
+                               input=sv2_share(seq), capture_output=True, text=True, timeout=60)
+        if wrote.returncode:
+            break
+        s_ = state()
+        sps, hist, rows = sv2_view(s_)
+        if (sps > 0 and hist and (hist[-1].get('sps') or 0) > 0
+                and any((w.get('shares') or 0) > 0 and w.get('statusHistory') for w in rows)):
+            st = s_
+            break
+        time.sleep(5)
+    check("the SV2 pool's log takes the share lines", wrote is not None and wrote.returncode == 0,
+          wrote and (wrote.stdout + wrote.stderr)[-300:])
+    st = st or state()
+    sps, hist, rows = sv2_view(st)
+    print(f'  {seq} shares in {time.time() - t0:.0f} s; shares a second {sps}; newest bars '
+          f'{[h.get("sps") for h in hist[-3:]]}; SV2 rows '
+          f'{[(w.get("name"), w.get("shares"), w.get("status"), len(w.get("statusHistory") or [])) for w in rows]}', flush=True)
+    check('the SV2 miner is on the Crew card', bool(rows), [w.get('name') for w in st.get('workers') or []])
+    check("Strike Velocity counts its shares: shares a second above 0", sps > 0, sps)
+    check('at about the rate it sends them (one every 5 s), not an estimate from the hashrate', 0.02 < sps < 2, sps)
+    check('the newest Strike Velocity bar is above 0, not flat', bool(hist) and (hist[-1].get('sps') or 0) > 0, hist[-3:])
+    check("its Crew row counts its accepted shares (the accepted-work bar)",
+          any((w.get('shares') or 0) > 0 for w in rows), rows[:1])
+    check('and has its uptime strip, online', any(any(isinstance(x, dict) and x.get('status') == 'online'
+                                                       for x in (w.get('statusHistory') or [])) for w in rows), rows[:1])
+    if not (sps > 0 and rows):
+        eng = http(PORTS['dashboard'], 'GET', '/api/status')[1] or {}
+        print('    the engine\'s SV2 rows:', [w for w in (eng.get('workerList') or []) if isinstance(w, dict)
+                                              and w.get('proto') == 'SV2'][:3], flush=True)
 
     reset_req = os.path.join(data, 'data', 'pool', 'config', 'reset_request')
     if os.path.exists(reset_req):
