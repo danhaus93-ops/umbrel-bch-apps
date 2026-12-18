@@ -12,9 +12,14 @@ RUN cd /src/sv2-apps && git apply /patches/0001-vardiff-zero-floor.patch \
     && grep -q "fn client_search_space_bytes" pool-apps/pool/src/lib/channel_manager/mod.rs \
     && ! grep -rq "CLIENT_SEARCH_SPACE_BYTES" pool-apps/pool/src/ \
     && grep -qF 'valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {}' \
-         pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
+         pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs \
+    && git apply /patches/0004-log-downstream-address.patch \
+    && grep -qF 'info!(downstream_id, ip = %socket_address.ip(), "LoneStrike: downstream address");' \
+         pool-apps/pool/src/lib/channel_manager/mod.rs
 # ^ the LoneStrike Cash dashboard parses that share line (SV2_RE_SHARE): a new
 #   SRI release that rewords it must fail here, not silently blind the dashboard.
+#   0004 (1.5.6) logs each miner's IP with its downstream_id (SV2_RE_ADDR), so
+#   the dashboard can read SV2 miners' own telemetry.
 # 0003 patches a crates.io dependency, channels_sv2 9.0.0 (share validation):
 # take the exact source cargo resolved for this tree, patch it, and point the
 # workspace at it with [patch.crates-io]. The checks fail the build if the

@@ -134,7 +134,9 @@ mkdir -p "$DATA/pending_blocks" && chmod 777 "$DATA/pending_blocks"
 # container ended there: `| tee` masked the exit code, so restart: on-failure
 # never fired and SV2 mining stayed down until the app was restarted.
 while :; do
-    echo "[entrypoint] starting pool_sv2"
+    # into the log too: each pool_sv2 counts its connections' downstream_ids
+    # from 1, so the dashboard forgets the last one's miner IPs here (1.5.6)
+    echo "[entrypoint] starting pool_sv2" | tee -a "$SV2_LOG"
     /usr/local/bin/pool_sv2 -c "$POOL_CFG" 2>&1 | tee -a "$SV2_LOG"
     echo "[entrypoint] pool_sv2 stopped; starting it again in 5 s" | tee -a "$SV2_LOG"
     sleep 5

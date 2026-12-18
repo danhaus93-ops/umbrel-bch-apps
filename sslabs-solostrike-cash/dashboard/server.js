@@ -679,6 +679,37 @@ const SV2_RE_OPEN_OK2 = /\(downstream_id[=:\s]+(\d+)\).*?MiningChannelSuccess\(r
 const SV2_RE_IDENT = /Open(?:Standard|Extended)MiningChannel\b[^\n]*?user_identity[^"\x27]*["\x27]?([^"\x27,\s)]+)/;
 const SV2_RE_OPENOK = /Open(?:Standard|Extended)MiningChannelSuccess[^\n]*?channel_id[=:\s]+(\d+)/;
 const SV2_RE_BAD   = /(?:invalid share|SubmitSharesError)[^\n]*?channel_id[=:\s]+(\d+)/;
+// 1.5.6: the pool's own line tying a connection to the miner's IP (sv2/pool
+// patch 0004: "LoneStrike: downstream address downstream_id=3 ip=192.168.1.20"),
+// so the dashboard can read the miner's telemetry as it does on SV1
+const SV2_RE_ADDR  = /LoneStrike: downstream address[^\n]*?downstream_id[=:\s]+(\d+)[^\n]*?\bip(?:=|:\s+)"?(?:::ffff:)?([0-9a-fA-F.:]+)/;
+const sv2Ips = new Map();                          // downstream_id -> the miner's IP
+// kept across engine restarts: the line is written once, when the miner
+// connects, and a long-lived connection's line can rotate out of the log
+const SV2_IPS_FILE = path.join(SV2_DIR, 'sv2_ips.json');
+try {
+  for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(SV2_IPS_FILE, 'utf8')) || {})) {
+    if (/^\d+$/.test(k) && typeof v === 'string') sv2Ips.set(k, v);
+  }
+} catch (_) {}
+let sv2IpsSaved = '';
+function sv2SaveIps() {
+  const j = JSON.stringify(Object.fromEntries(sv2Ips));
+  if (j === sv2IpsSaved) return;
+  try { fs.writeFileSync(SV2_IPS_FILE + '.tmp', j); fs.renameSync(SV2_IPS_FILE + '.tmp', SV2_IPS_FILE); sv2IpsSaved = j; } catch (_) {}
+}
+
+// A LAN or other private address a dashboard may poll; anything else is no
+// miner's management page (and nothing to hand on)
+function sv2MinerIp(ip) {
+  const s = String(ip || '').trim();
+  if (/^(10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(s)) return s.startsWith('127.') ? null : s;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(s)) return s;
+  if (/^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(s)) return s;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(s)) return s;   // Tailscale / CGNAT
+  if (/^f[cd][0-9a-f]{2}:/i.test(s) || /^fe80:/i.test(s)) return s;
+  return null;
+}
 
 function sv2Chan(cid) {
   return sv2State.channels[cid] || (sv2State.channels[cid] = {
@@ -719,6 +750,18 @@ function sv2Ingest() {
   sv2State.offset = st.size;
   const nowS = Math.floor(Date.now() / 1000);
   for (const line of chunk.split('\n')) {
+    // a new pool_sv2 numbers its connections from 1 again: the last one's IPs
+    // would land on whichever miners get those numbers now
+    if (line.includes('[entrypoint] starting pool_sv2') || line.includes('[entrypoint] pool_sv2 stopped')) {
+      if (sv2Ips.size) { sv2Ips.clear(); sv2SaveIps(); }
+    }
+    const am = SV2_RE_ADDR.exec(line);
+    if (am) {
+      const ip = sv2MinerIp(am[2]);
+      if (ip) sv2Ips.set(am[1], ip); else sv2Ips.delete(am[1]);
+      if (sv2Ips.size > 1024) sv2Ips.delete(sv2Ips.keys().next().value);
+      sv2SaveIps();
+    }
     const xg = SV2_RE_XN_GRANT.exec(line) || SV2_RE_XN_BOOT.exec(line);
     if (xg) { const n = parseInt(xg[1], 10); if (n >= 1 && n <= 32) sv2State.activeXn = n; }
     const oq2 = SV2_RE_OPEN_REQ.exec(line);
@@ -999,6 +1042,8 @@ function sv2Stats() {
     // UNIFIED SCHEMA -- identical field set to the SV1 rows in readWorkers().
     workerList.push({
       name: ch.name, proto: 'SV2',
+      // keyed downstream_id:channel_id; a bare channel_id names no connection
+      ip: String(cid).includes(':') ? (sv2Ips.get(String(cid).split(':')[0]) || null) : null,
       conns: 1,
       declared: api ? api.nominal : null,
       accepted: sv2CntFor(ch).accepted,
@@ -1133,6 +1178,8 @@ function readWorkers() {
       };
       out.push({
         name: wn, proto: 'SV1',
+        // the IP is in asicseer's share log, which LoneStrike's share watcher reads
+        ip: null,
         conns: 1,
         declared: null,
         // asicseer's per-user file carries an accepted counter but no

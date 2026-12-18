@@ -1,0 +1,29 @@
+LoneStrike patch (downstream address): log each SV2 miner's IP with its
+downstream_id once the handshake has given it one.
+
+The pool logs "New downstream connection" with the socket address at accept,
+before the noise handshake and before the connection has a downstream_id, and
+nothing afterwards names the two together, so the Cash dashboard could not tell
+which IP an SV2 miner was on: its Miner IP read "waiting for auth" and no
+telemetry was read from the miner. This adds one line:
+
+  INFO pool_sv2::...: LoneStrike: downstream address downstream_id=3 ip=192.168.1.20
+
+which the Cash engine reads (SV2_RE_ADDR in the dashboard's server.js).
+
+diff --git a/pool-apps/pool/src/lib/channel_manager/mod.rs b/pool-apps/pool/src/lib/channel_manager/mod.rs
+index 61e2bd6..eeab858 100644
+--- a/pool-apps/pool/src/lib/channel_manager/mod.rs
++++ b/pool-apps/pool/src/lib/channel_manager/mod.rs
+@@ -373,6 +373,11 @@ impl ChannelManager {
+                                         .downstream_id_factory
+                                         .fetch_add(1, Ordering::SeqCst);
+ 
++                                    // LoneStrike patch (downstream address): the dashboard ties a
++                                    // miner's IP to its downstream_id from this line, to read the
++                                    // miner's own telemetry. Nothing else here names the two together.
++                                    info!(downstream_id, ip = %socket_address.ip(), "LoneStrike: downstream address");
++
+                                     let channel_id_factory = AtomicU32::new(1);
+                                     let group_channel_id = channel_id_factory.fetch_add(1, Ordering::SeqCst);
+ 
