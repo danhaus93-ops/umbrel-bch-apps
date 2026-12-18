@@ -89,9 +89,10 @@ services:
       RPC_HOST: sslabs-bitcoin-cash-node_bitcoind_1
       RPC_PORT: "8332"
       # One login only (1.5.2). With two, asicseer-pool could take the old
-      # shared one, which Bitcoin Cash Node 29.1.38 and later refuse: its
-      # getblocktemplate got 401 Unauthorized, the pool crashed (floating point
-      # exception) and restarted every 5 seconds, and port 3335 hung up on
+      # shared one, and a node that doesn't accept it (the Bitcoin Cash Node
+      # app still does, for the transition; the tests' node doesn't) answers
+      # getblocktemplate with 401 Unauthorized: the pool crashed (floating
+      # point exception), restarted every 5 seconds, and port 3335 hung up on
       # miners. The node's per-device login when the node app hands one out;
       # the old shared login only from an app (29.1.37 or older) that doesn't.
       # The same pair as the fallback below tells the pool not to add a second.
