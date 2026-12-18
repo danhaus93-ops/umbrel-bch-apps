@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""LoneStrike Cash, updated from the released app to this one, on a regtest BCH
+chain, run the way umbrelOS runs it (project sslabs-solostrike-cash, container
+names with underscores, the app's data in one folder, the node by its Umbrel
+container name).
+
+  1. The released app (--old-compose, 1.4.x): its dashboard takes a payout
+     address, a difficulty range and SV2 settings, and records two blocks found
+     to that address.
+  2. This app (--new-compose, 1.5.0) starts on the same data, as an update does.
+     LoneStrike's dashboard (api + ui, in Cash mode) must keep all of it: it
+     pairs with the app password, shows the address, difficulty and SV2
+     settings, the ports and SV2 key, and the blocks; finds a new one; resets
+     best shares without restarting the pool; and writes new settings into the
+     pool's files as uid 1000. The ui serves Cash mode and passes /api through.
+  3. A fresh install of this app: no address yet; setting one through the
+     dashboard reaches the pool.
+
+Prints "ok"/"FAIL" per check and exits non-zero if any failed.
+"""
+import argparse, base64, hashlib, json, os, shutil, subprocess, sys, tempfile, time
+import urllib.error, urllib.request
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+APP = 'sslabs-solostrike-cash'
+NODE = 'sslabs-bitcoin-cash-node_bitcoind_1'
+NET = 'cashapp-e2e'
+RPC_USER, RPC_PASS = 'e2e', 'e2e-pass-0123456789'
+APP_PASSWORD = 'e2e-app-password-0123456789abcdef'     # umbrelOS's are long; the engine wants 16+
+PORTS = {'dashboard': 13000, 'api': 13001, 'ui': 18080}
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--old-compose', required=True, help='the released app\'s docker-compose.yml')
+ap.add_argument('--new-compose', default=os.path.join(REPO, APP, 'docker-compose.yml'))
+ap.add_argument('--keep', action='store_true', help='leave the containers running at the end')
+args = ap.parse_args()
+
+failures = []
+
+
+def check(name, cond, detail=''):
+    print(('  ok   ' if cond else '  FAIL ') + name + ('' if cond else f'  -- {detail}'), flush=True)
+    if not cond:
+        failures.append(name)
+
+
+def sh(*cmd, check=True, timeout=900, env=None):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+    if check and r.returncode:
+        raise RuntimeError(f'{" ".join(cmd)} -> {r.returncode}\n{r.stdout[-3000:]}\n{r.stderr[-3000:]}')
+    return r
+
+
+def wait(pred, timeout, what):
+    t0, last = time.time(), None
+    while time.time() - t0 < timeout:
+        try:
+            v = pred()
+            if v:
+                return v
+        except Exception as e:  # noqa: BLE001 -- retried until the deadline
+            last = e
+        time.sleep(2)
+    raise RuntimeError(f'timed out waiting for {what}: {last}')
+
+
+def compose_image(app, name):
+    with open(os.path.join(REPO, app, 'docker-compose.yml')) as f:
+        for line in f:
+            s = line.strip()
+            if s.startswith('image:'):
+                image = s.split('image:', 1)[1].strip()
+                if image.split('@', 1)[0].rsplit(':', 1)[0] == name:
+                    return image
+    raise SystemExit(f'{name} is not pinned in {app}')
+
+
+# ---- regtest addresses (the SV2 pool's own address code) ------------------------
+sys.path.insert(0, os.path.join(REPO, 'sv2', 'pool', 'sv2-helpers'))
+import addr_to_script  # noqa: E402
+
+
+def cashaddr(prefix, hash160):
+    data, acc, bits = [], 0, 0
+    for b in bytes([0]) + hash160:
+        acc = (acc << 8) | b
+        bits += 8
+        while bits >= 5:
+            bits -= 5
+            data.append((acc >> bits) & 31)
+    if bits:
+        data.append((acc << (5 - bits)) & 31)
+    pd = [ord(c) & 31 for c in prefix] + [0]
+    pm = addr_to_script.cashaddr_polymod(pd + data + [0] * 8)
+    chk = [(pm >> 5 * (7 - i)) & 31 for i in range(8)]
+    return prefix + ':' + ''.join(addr_to_script.CHARSET[d] for d in data + chk)
+
+
+PAYOUT = cashaddr('bchreg', hashlib.sha256(b'cash-app-e2e').digest()[:20])
+PAYOUT2 = cashaddr('bchreg', hashlib.sha256(b'cash-app-e2e-second').digest()[:20])
+ELSEWHERE = cashaddr('bchreg', hashlib.sha256(b'cash-app-e2e-elsewhere').digest()[:20])
+
+
+# ---- HTTP ---------------------------------------------------------------------
+def http(port, method, path, body=None, key=None, raw=False, timeout=20):
+    headers = {'accept': 'application/json'}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers['content-type'] = 'application/json'
+    if key:
+        headers['x-api-key'] = key
+    req = urllib.request.Request(f'http://127.0.0.1:{port}{path}', data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            text = r.read().decode('utf-8', 'replace')
+            return r.status, (text if raw else (json.loads(text) if text.strip() else None))
+    except urllib.error.HTTPError as e:
+        text = e.read().decode('utf-8', 'replace')
+        try:
+            return e.code, (text if raw else json.loads(text))
+        except ValueError:
+            return e.code, text
+
+
+def rpc(method, params=None):
+    req = urllib.request.Request(
+        'http://127.0.0.1:18332/', data=json.dumps({'jsonrpc': '1.0', 'id': 1, 'method': method,
+                                                    'params': params or []}).encode(),
+        headers={'Authorization': 'Basic ' + base64.b64encode(f'{RPC_USER}:{RPC_PASS}'.encode()).decode(),
+                 'content-type': 'text/plain'})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        out = json.loads(r.read())
+    if out.get('error'):
+        raise RuntimeError(out['error'])
+    return out['result']
+
+
+# ---- the app, as umbrelOS runs it -----------------------------------------------
+def env_for(data_dir):
+    e = dict(os.environ)
+    e.update({'APP_DATA_DIR': data_dir, 'APP_PASSWORD': APP_PASSWORD, 'DEVICE_DOMAIN_NAME': 'umbrel.local',
+              'APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER': RPC_USER, 'APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS': RPC_PASS})
+    return e
+
+
+def override(tmp, services):
+    """umbrelOS's part, for the test: an app proxy stand-in, the shared network,
+    and host ports to reach the dashboards from here"""
+    path = os.path.join(tmp, 'override.yml')
+    lines = ['services:', '  app_proxy:', '    image: busybox:1.36', '    command: ["sleep", "infinity"]']
+    for svc in services:
+        lines += [f'  {svc}:', '    ports:', f'      - "127.0.0.1:{PORTS[svc]}:{ {"dashboard": 3000, "api": 3001, "ui": 8080}[svc] }"']
+    lines += ['networks:', '  default:', '    external: true', f'    name: {NET}']
+    with open(path, 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    return path
+
+
+def compose(compose_file, over, data_dir, *a, check=True):
+    return sh('docker', 'compose', '--compatibility', '-p', APP, '-f', compose_file, '-f', over, *a,
+              env=env_for(data_dir), check=check, timeout=1200)
+
+
+def logs(name, tail=200):
+    r = sh('docker', 'logs', '--tail', str(tail), name, check=False, timeout=60)
+    return r.stdout + r.stderr
+
+
+def in_container(name, *cmd):
+    return sh('docker', 'exec', name, *cmd, check=False, timeout=60)
+
+
+def services_of(compose_file):
+    names, in_services = [], False
+    with open(compose_file) as f:
+        for line in f:
+            if line.startswith('services:'):
+                in_services = True
+            elif in_services and line[:2] == '  ' and line[2:3].isalpha() and line.rstrip().endswith(':'):
+                names.append(line.strip()[:-1])
+            elif line[:1].isalpha():
+                in_services = False
+    return names
+
+
+def cleanup():
+    sh('docker', 'compose', '--compatibility', '-p', APP, 'down', '--remove-orphans', check=False, timeout=300)
+    sh('docker', 'rm', '-f', NODE, check=False, timeout=120)
+    sh('docker', 'network', 'rm', NET, check=False, timeout=60)
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix='cash-app-')
+    os.chmod(tmp, 0o755)
+    cleanup()
+    sh('docker', 'network', 'create', NET)
+
+    # ---- the node: regtest, by its Umbrel name, on the app's RPC port -----------
+    node_image = compose_image('sslabs-bitcoin-cash-node', 'ghcr.io/danhaus93-ops/bitcoin-cash-node')
+    nodedir = os.path.join(tmp, 'node')
+    os.makedirs(nodedir)
+    os.chmod(nodedir, 0o777)
+    sh('docker', 'run', '-d', '--name', NODE, '--network', NET, '--user', '1000:1000',
+       '-p', '127.0.0.1:18332:8332', '-v', f'{nodedir}:/data', '--entrypoint', 'bitcoind', node_image,
+       '-regtest', '-datadir=/data', '-printtoconsole', '-server', '-rpcbind=0.0.0.0', '-rpcallowip=0.0.0.0/0',
+       '-rpcport=8332', f'-rpcuser={RPC_USER}', f'-rpcpassword={RPC_PASS}',
+       '-zmqpubhashblock=tcp://0.0.0.0:28332', '-allowunconnectedmining=1')
+    wait(lambda: rpc('getblockcount') is not None, 300, 'the node RPC')
+    rpc('generatetoaddress', [101, ELSEWHERE])          # out of initial block download
+
+    # ---- 1. the released app ---------------------------------------------------
+    data = os.path.join(tmp, 'app-data')
+    os.makedirs(data)
+    print(f'released app ({args.old_compose}) on {data}', flush=True)
+    over = override(tmp, ['dashboard'])
+    compose(args.old_compose, over, data, 'up', '-d')
+    wait(lambda: http(PORTS['dashboard'], 'GET', '/api/status')[0] == 200, 300, 'the 1.4.x dashboard')
+    k = APP_PASSWORD
+    check('1.4.x: takes the payout address', http(PORTS['dashboard'], 'POST', '/api/address', {'address': PAYOUT}, key=k)[0] == 200)
+    check('1.4.x: takes a difficulty range', http(PORTS['dashboard'], 'POST', '/api/diff', {'min': 2, 'start': 64, 'max': 0}, key=k)[0] == 200)
+    code, sv2 = http(PORTS['dashboard'], 'POST', '/api/sv2', {'address': PAYOUT, 'sharesPerMinute': 12,
+                                                            'workerTtlMin': 30, 'extranonce2Bytes': 8}, key=k)
+    check('1.4.x: takes SV2 settings', code == 200, (code, sv2))
+    time.sleep(5)                                       # the block scanner has seen the chain tip
+    rpc('generatetoaddress', [2, PAYOUT])
+    blocks_a = wait(lambda: (lambda st: st if len((st or {}).get('blockList') or []) >= 2 else None)(
+        http(PORTS['dashboard'], 'GET', '/api/status')[1]), 240, 'the 1.4.x block scanner')['blockList']
+    check('1.4.x: records the two blocks found to the address', len(blocks_a) >= 2, blocks_a)
+    pub = wait(lambda: open(os.path.join(data, 'data', 'sv2', 'keys', 'authority.pub')).read().strip(), 240,
+               'the SV2 pool key')
+    compose(args.old_compose, over, data, 'down')
+
+    # ---- 2. updated to this app ---------------------------------------------------
+    print(f'this app ({args.new_compose}), updated from it', flush=True)
+    names = services_of(args.new_compose)
+    over = override(tmp, [s for s in ('dashboard', 'api', 'ui') if s in names])
+    compose(args.new_compose, over, data, 'up', '-d')
+    init = sh('docker', 'inspect', '-f', '{{.State.ExitCode}}', f'{APP}_init-permissions_1', check=False).stdout.strip()
+    check('the settings folders are handed to the api', init == '0', logs(f'{APP}_init-permissions_1'))
+    api, ui = PORTS['api'], PORTS['ui']
+    wait(lambda: http(api, 'GET', '/api/health')[0] == 200, 300, 'the api')
+    code, mode = http(api, 'GET', '/api/auth/mode')
+    check('pairs with the app password, as LoneStrike Cash', (code, mode) == (200, {'mode': 'password', 'platform': 'umbrel', 'coin': 'bch'}), mode)
+    check('a wrong app password is refused', http(api, 'POST', '/api/auth/login', {'password': 'nope-nope-nope'})[0] == 401)
+    code, login = http(api, 'POST', '/api/auth/login', {'password': APP_PASSWORD})
+    key = (login or {}).get('key') if isinstance(login, dict) else None
+    check('the app password returns the key', code == 200 and bool(key), login)
+    code, cfg = http(api, 'GET', '/api/config', key=key)
+    check('keeps the payout address', code == 200 and (cfg or {}).get('payoutAddress') == PAYOUT, cfg)
+    code, diff = http(api, 'GET', '/api/cash/diff', key=key)
+    check('keeps the difficulty range', code == 200 and isinstance(diff, dict)
+          and (diff.get('min'), diff.get('start'), diff.get('max')) == (2, 64, 0), diff)
+    code, sv2 = http(api, 'GET', '/api/cash/sv2', key=key)
+    sv2s = json.dumps(sv2)
+    check('keeps the SV2 settings', code == 200 and PAYOUT in sv2s and '12' in sv2s, sv2)
+    code, ports = http(api, 'GET', '/api/ports', key=key)
+    check('gives miners the Cash ports and the SV2 key', code == 200 and ports.get('main') == '3335'
+          and ports.get('sv2') == '33333' and ports.get('coin') == 'bch' and ports.get('sv2Pubkey') == pub, ports)
+
+    def state():
+        return http(api, 'GET', '/api/state', key=key)[1] or {}
+
+    def blocks_of(st):
+        return [b for b in (st.get('blocks') or []) if isinstance(b, dict)]
+    st = wait(lambda: (lambda s: s if len(blocks_of(s)) >= 2 else None)(state()), 120, 'the blocks, through the engine')
+    check('shows the blocks found before the update', len(blocks_of(st)) >= 2, st.get('blocks'))
+    tip = rpc('getblockcount')
+    st = wait(lambda: (lambda s: s if (s.get('network') or {}).get('height') == tip else None)(state()), 120, 'the node\'s height')
+    check('reads the node: its height', (st.get('network') or {}).get('height') == tip, st.get('network'))
+    rpc('generatetoaddress', [1, PAYOUT])
+    st = wait(lambda: (lambda s: s if len(blocks_of(s)) >= 3 else None)(state()), 240, 'a new block, through the engine')
+    check('finds a new block after the update', len(blocks_of(st)) >= 3, st.get('blocks'))
+
+    reset_req = os.path.join(data, 'data', 'pool', 'config', 'reset_request')
+    if os.path.exists(reset_req):
+        os.remove(reset_req)
+    code, out = http(api, 'POST', '/api/reset-best-diff', {}, key=key)
+    check('resets best shares', code == 200, out)
+    time.sleep(2)
+    check('without restarting the pool', not os.path.exists(reset_req))
+    code, out = http(api, 'POST', '/api/cash/diff', {'min': 4, 'start': 128, 'max': 0}, key=key)
+    check('saves a new difficulty range', code == 200 and http(api, 'GET', '/api/cash/diff', key=key)[1].get('start') == 128, out)
+    code, out = http(api, 'POST', '/api/setup', {'payoutAddress': PAYOUT2}, key=key)
+    addr_file = os.path.join(data, 'data', 'pool', 'config', 'bch_address')
+    got = wait(lambda: open(addr_file).read().strip() == PAYOUT2 or None, 30, 'the new address in the pool\'s file') if code == 200 else None
+    check('writes a new payout address into the pool\'s file', code == 200 and got, (code, out))
+    check('as uid 1000', os.stat(addr_file).st_uid == 1000, os.stat(addr_file).st_uid)
+    check('with share logging on for the dashboard', os.path.exists(os.path.join(data, 'data', 'pool', 'config', 'logshares')))
+
+    code, coin = http(ui, 'GET', '/coin.js', raw=True)
+    check('the ui runs in Cash mode, as 1.5.0', code == 200 and "__LS_COIN='bch'" in coin and "__LS_APP_VERSION='1.5.0'" in coin, coin)
+    code, page = http(ui, 'GET', '/', raw=True)
+    check('the ui serves the dashboard', code == 200 and '<div id="root"' in page, page[:200])
+    check('and passes /api through to the api', http(ui, 'GET', '/api/auth/mode')[1] == mode)
+    compose(args.new_compose, over, data, 'down')
+
+    # ---- 3. a fresh install of this app ------------------------------------------
+    fresh = os.path.join(tmp, 'fresh-data')
+    os.makedirs(fresh)
+    print(f'a fresh install of this app on {fresh}', flush=True)
+    compose(args.new_compose, over, fresh, 'up', '-d')
+    wait(lambda: http(api, 'GET', '/api/health')[0] == 200, 300, 'the api')
+    key = http(api, 'POST', '/api/auth/login', {'password': APP_PASSWORD})[1].get('key')
+    check('fresh: pairs with the app password', bool(key))
+    check('fresh: asks for a payout address', not (http(api, 'GET', '/api/config', key=key)[1] or {}).get('payoutAddress'))
+    code, out = http(api, 'POST', '/api/setup', {'payoutAddress': PAYOUT}, key=key)
+    addr_file = os.path.join(fresh, 'data', 'pool', 'config', 'bch_address')
+    got = wait(lambda: os.path.exists(addr_file) and open(addr_file).read().strip() == PAYOUT or None, 30, 'the address file')
+    check('fresh: the address reaches the pool', code == 200 and got, (code, out))
+    if not args.keep:
+        compose(args.new_compose, over, fresh, 'down')
+    return tmp
+
+
+if __name__ == '__main__':
+    tmp = None
+    try:
+        tmp = main()
+    except Exception as e:  # noqa: BLE001 -- report, print what the containers said, fail
+        failures.append(f'stopped: {e}')
+        print(f'  FAIL stopped: {e}', flush=True)
+        for n in ('init-permissions', 'api', 'ui', 'dashboard', 'pool', 'sv2-bridge', 'sv2-pool'):
+            print(f'---- {APP}_{n}_1 ----\n{logs(f"{APP}_{n}_1", 60)}', flush=True)
+        print(f'---- {NODE} ----\n{logs(NODE, 40)}', flush=True)
+    finally:
+        if not args.keep:
+            cleanup()
+            if tmp:
+                shutil.rmtree(tmp, ignore_errors=True)
+    print(f'{len(failures)} failed' if failures else 'all checks passed', flush=True)
+    sys.exit(1 if failures else 0)

@@ -1,8 +1,82 @@
 services:
+  # 1.5.0: the dashboard is LoneStrike's (the api and ui below, the same images
+  # LoneStrike runs, in Cash mode). Cash's 1.4.x dashboard server keeps running
+  # behind it as the engine: SV2 accounting, block records, resets.
   app_proxy:
     environment:
-      APP_HOST: sslabs-solostrike-cash_dashboard_1
-      APP_PORT: 3000
+      APP_HOST: sslabs-solostrike-cash_ui_1
+      APP_PORT: 8080
+      PROXY_AUTH_WHITELIST: "/metrics,/api/device"
+
+  # The api runs as uid 1000 and writes the pool's and the SV2 pool's settings
+  # files (payout address, difficulty, share logging), which the root-run
+  # containers made in 1.4.x: their folders are handed to uid 1000 first. Root
+  # still writes there as before.
+  init-permissions:
+    image: alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    user: "0:0"
+    restart: on-failure
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data/pool/config /data/pool/logs /data/sv2 /data/lonestrike
+        chown 1000:1000 /data/pool/config /data/sv2
+        chown -R 1000:1000 /data/lonestrike
+        echo "[init-permissions] pool/config, sv2 and lonestrike are writable by the api"
+
+  api:
+    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.10@sha256:d4ae1899fbd64b68737887a38cf1614e45a19571286a420b95fe398225ca4d5f
+    restart: on-failure
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    depends_on:
+      init-permissions:
+        condition: service_completed_successfully
+      dashboard:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "--timeout=5", "http://localhost:3001/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    volumes:
+      - ${APP_DATA_DIR}/data/pool:/pool
+      - ${APP_DATA_DIR}/data/sv2:/sv2
+      - ${APP_DATA_DIR}/data/lonestrike:/app/config
+    environment:
+      NODE_ENV: production
+      LS_COIN: bch
+      LS_APP_VERSION: "1.5.0"
+      APP_PASSWORD: ${APP_PASSWORD}
+      CONFIG_DIR: /app/config
+      # asicseer-pool's logs, laid out like ckpool's
+      CKPOOL_LOG_DIR: /pool/logs
+      # the engine, by container name (not a shared alias)
+      CASH_ENGINE_URL: http://sslabs-solostrike-cash_dashboard_1:3000
+      BITCOIN_RPC_HOST: sslabs-bitcoin-cash-node_bitcoind_1
+      BITCOIN_RPC_PORT: "8332"
+      BITCOIN_RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
+      BITCOIN_RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
+      STRATUM_PORT: "3335"
+      STRATUM_PORT_SV2: "33333"
+
+  ui:
+    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.10@sha256:f19f83e8d6fc6d2775229ff43bab3794d982ca8e49d316f35608f8e677884899
+    restart: on-failure
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      API_HOST: sslabs-solostrike-cash_api_1
+      LS_COIN: bch
+      LS_APP_VERSION: "1.5.0"
+    depends_on:
+      - api
 
   pool:
     image: ghcr.io/danhaus93-ops/asicseer-pool:db30e426ea243b426e5f5152f20941905352fc1d@sha256:ea9e91834ae8d1ea9d90074349c93789fe0bb7bf15844e5a15c1bd96bbfb5188
@@ -42,7 +116,7 @@ services:
       # still be on 29.1.37 or older. Removed in the next release.
       RPC_LEGACY_USER: bchn
       RPC_LEGACY_PASS: bchn_local_rpc_pw_2f9c
-      APP_VERSION: v1.4.82
+      APP_VERSION: v1.5.0
       # SV2 pool monitoring API, by container name (not a shared alias)
       SV2_MON_URL: http://sslabs-solostrike-cash_sv2-pool_1:9090
       # Settings password (GHSA-m3p8-h8vg-ffp2). umbrelOS shows it to the owner
