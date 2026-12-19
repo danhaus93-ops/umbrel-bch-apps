@@ -427,6 +427,15 @@ def main():
           any((w.get('shares') or 0) > 0 for w in rows), rows[:1])
     check('and has its uptime strip, online', any(any(isinstance(x, dict) and x.get('status') == 'online'
                                                        for x in (w.get('statusHistory') or [])) for w in rows), rows[:1])
+    # 1.5.8: System Diagnostics' pool check reads the pool's last share, which
+    # only V1 shares set: with SV2 miners only it said "No shares yet" and the
+    # diagnostics DEGRADED (Gavin, 2026-12-18) while they mined
+    diag = http(api, 'GET', '/api/health/detailed', key=key)[1] or {}
+    pool_chk = (diag.get('checks') or {}).get('ckpool') or {}
+    check("System Diagnostics' pool check sees the SV2 shares (not 'No shares yet')",
+          pool_chk.get('status') == 'green' and str(pool_chk.get('value', '')).startswith('Share '), pool_chk)
+    reds = [k for k, c in (diag.get('checks') or {}).items() if isinstance(c, dict) and c.get('status') == 'red']
+    check('so it is no reason for DEGRADED', 'ckpool' not in reds, reds)
     if not (sps > 0 and rows):
         eng = http(PORTS['dashboard'], 'GET', '/api/status')[1] or {}
         print('    the engine\'s SV2 rows:', [w for w in (eng.get('workerList') or []) if isinstance(w, dict)
