@@ -90,6 +90,10 @@ const SV2_DIR = '';
 %s
 const sv2Ips = new Map();
 function sv2SaveIps() {}
+const sv2Api = { channels: {} };   // 1.5.11: a restart also drops the pool API's last answer,
+const sv2State = {}; let clock = 0; // and sets the last pool's connections aside
+const sv2NameHints = { at: 0, names: {} };
+function sv2RetireAll() {}
 function ingest(lines) {
   for (const line of lines) {
 %s

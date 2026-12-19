@@ -1,14 +1,23 @@
 name: Test LoneStrike Cash app
-# The whole app as umbrelOS runs it, on a regtest BCH chain, on both
-# architectures: the released app (the compose file on master) is set up and
-# finds blocks, then this one starts on its data, as an update does, and must
-# carry everything over and keep working; then a fresh install of this one.
-# tests/cash-app/test_cash_app.py has the checks.
+# The whole app as umbrelOS runs it, on a regtest BCH chain:
+#   - e2e: on both architectures, the released app (the compose file of its
+#     last release) is set up and finds blocks, then this one starts on its
+#     data, as an update does, and must carry everything over and keep working;
+#     then a fresh install of this one. tests/cash-app/test_cash_app.py.
+#   - lifecycle (1.5.11): real Stratum V2 miners through the restarts and
+#     reconnects an Umbrel goes through -- a miner reconnecting, the SV2 pool
+#     restarting, "Reset share stats", the engine alone, the whole app -- read
+#     the way the dashboard reads them. tests/cash-app/test_cash_lifecycle.py.
+# A change to the engine, the bridge or a pool is tested from this branch's
+# source: their images are only built and pinned after the merge, so the
+# pinned ones are last release's code, not this change.
 on:
   pull_request:
     paths:
       - 'sslabs-solostrike-cash/**'
+      - 'sv2/**'
       - 'tests/cash-app/**'
+      - 'tests/sv2-pool/sv1_miner.py'
       - '.github/workflows/test-cash-app.yml'
   workflow_dispatch:
 
@@ -32,22 +41,83 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The last RELEASE, not master: an engine or bridge fix merged ahead of
+      # its release has its new images pinned on master already, so master's
+      # compose is not what users updating from the last release run.
       - name: The released app's compose file
-        run: git show origin/master:sslabs-solostrike-cash/docker-compose.yml > "$RUNNER_TEMP/released-compose.yml"
-      # A change to the pool itself is tested from this branch's source: its
-      # image is only built and pinned after the merge. Otherwise the pinned
-      # image, the one an update pulls, is the one tested.
-      - name: The pool, built from this branch if its source changed
         run: |
-          if git diff --quiet origin/master -- sslabs-solostrike-cash/pool; then
-            echo "the pool's source is the released one: testing its pinned image"
-          else
-            docker build -t lonestrike-cash-pool:branch sslabs-solostrike-cash/pool
-            echo "POOL_IMAGE=lonestrike-cash-pool:branch" >> "$GITHUB_ENV"
-          fi
+          rel=$(git log -1 --format=%H -G'^version:' origin/master -- sslabs-solostrike-cash/umbrel-app.yml)
+          echo "the last release: $(git log -1 --format='%h %s' "$rel")"
+          git show "$rel":sslabs-solostrike-cash/docker-compose.yml > "$RUNNER_TEMP/released-compose.yml"
+      - name: This branch's pool, engine and bridge, where their source changed
+        run: |
+          build() {   # build <dir> <tag> <env var>
+            if git diff --quiet origin/master -- "$1"; then
+              echo "$1: the released source; testing its pinned image"
+            else
+              docker build -t "$2" "$1"
+              echo "$3=$2" >> "$GITHUB_ENV"
+            fi
+          }
+          build sslabs-solostrike-cash/pool lonestrike-cash-pool:branch POOL_IMAGE
+          build sslabs-solostrike-cash/dashboard lonestrike-cash-engine:branch ENGINE_IMAGE
+          build sv2/bridge lonestrike-cash-bridge:branch BRIDGE_IMAGE
       - name: Update it to this one, on regtest
         run: |
           python3 tests/cash-app/test_cash_app.py \
             --old-compose "$RUNNER_TEMP/released-compose.yml" \
             --new-compose sslabs-solostrike-cash/docker-compose.yml \
-            ${POOL_IMAGE:+--pool-image "$POOL_IMAGE"}
+            ${POOL_IMAGE:+--pool-image "$POOL_IMAGE"} \
+            ${ENGINE_IMAGE:+--dashboard-image "$ENGINE_IMAGE"} \
+            ${BRIDGE_IMAGE:+--bridge-image "$BRIDGE_IMAGE"}
+
+  lifecycle:
+    name: real SV2 miners through restarts (amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: docker/setup-buildx-action@v3
+      # SRI's CPU mining device and translator, from the SV2 pool's own source
+      # tree (sv2/pool/Dockerfile, target testkit), cached with test-sv2-pool's
+      - name: The test kit (SRI mining device + translator)
+        uses: docker/build-push-action@v5
+        with:
+          context: ./sv2/pool
+          target: testkit
+          platforms: linux/amd64
+          load: true
+          tags: test/sv2-testkit:pr
+          cache-from: type=gha,scope=sv2-pool-amd64
+          cache-to: type=gha,scope=sv2-pool-amd64,mode=max
+      - name: This branch's SV2 pool, if its source changed
+        run: |
+          if git diff --quiet origin/master -- sv2/pool; then
+            echo "sv2/pool: the released source; testing its pinned image"
+          else
+            echo "SV2_POOL_CHANGED=1" >> "$GITHUB_ENV"
+          fi
+      - name: Build it
+        if: env.SV2_POOL_CHANGED == '1'
+        uses: docker/build-push-action@v5
+        with:
+          context: ./sv2/pool
+          platforms: linux/amd64
+          load: true
+          tags: test/sv2-pool:pr
+          cache-from: type=gha,scope=sv2-pool-amd64
+      # always this branch's engine and bridge: quick to build, and the bridge
+      # runs through the test's harness from its own image
+      - name: This branch's engine and bridge
+        run: |
+          docker build -t test/cash-engine:pr sslabs-solostrike-cash/dashboard
+          docker build -t test/sv2-bridge:pr sv2/bridge
+      - name: Real SV2 miners through restarts and reconnects
+        run: |
+          python3 tests/cash-app/test_cash_lifecycle.py \
+            --testkit-image test/sv2-testkit:pr \
+            --dashboard-image test/cash-engine:pr \
+            --bridge-image test/sv2-bridge:pr \
+            ${SV2_POOL_CHANGED:+--pool-image test/sv2-pool:pr}

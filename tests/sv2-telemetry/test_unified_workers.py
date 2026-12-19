@@ -69,7 +69,7 @@ def test_accepted_present_for_sv2():
     """Chris #4: per-worker accept/reject on the SV2 worker list."""
     sv2 = row_block("UNIFIED SCHEMA -- identical field set to the SV1 rows")
     check("SV2 reports accepted (was absent entirely)",
-          "accepted:" in sv2 and "sv2CntFor" in sv2)
+          "accepted: cnt.accepted" in sv2 and "const cnt = sv2CntFor(cid, ch);" in SRC)
     check("SV2 reports rejected", "rejected:" in sv2)
 
 
@@ -127,8 +127,9 @@ def test_sv2_restart_persistence():
 def test_reset_clears_counters():
     """Chris #1: an individual reset must also clear that row's acc/rej."""
     check("count-reset applies a baseline", "function sv2ApplyCountReset(" in SRC)
+    # (1.5.11: each channel's own baseline -- see test_sv2_lifecycle.js)
     check("rows report the delta, not the raw counter",
-          "sv2CntFor(ch).accepted" in SRC)
+          "const cnt = sv2CntFor(cid, ch);" in SRC and "accepted: cnt.accepted" in SRC)
     check("reset endpoint clears counters as well as best",
           "sv2ApplyReset(scope); sv2ApplyCountReset(scope);" in SRC)
     check("baselines survive restart", "SV2_CNT_BASE_FILE" in SRC
@@ -140,7 +141,7 @@ def test_reset_clears_counters():
 
 def test_block_resets_best_fleet_wide():
     """Chris #2: a block is a fleet event -- both protocols' best must clear."""
-    m = re.search(r"if \(out\.blockList\.length !== sv2State\.lastBlockCount\) \{"
+    m = re.search(r"if \(allBlocks\.length !== sv2State\.lastBlockCount\) \{"
                   r"(.*?)\n      \}", SRC, re.S)
     check("block-found hook found", bool(m))
     if not m:
@@ -396,58 +397,65 @@ def test_sv2_reset_survives_translator_merge():
     check("the *0 always-true guard is gone", "sv2ResetTs(ch.name) * 0" not in SRC)
     check("api baseline state exists", "sv2ApiBase" in SRC and "SV2_API_BASE_FILE" in SRC)
     check("merge records the api high-water mark", "sv2ApiLast[ch.name] = Math.max" in SRC)
+    # 1.5.11: the baseline is each channel's own (a new channel's API best,
+    # after a pool restart, is new -- it was held under the old one's record)
     check("merge imports only above the baseline",
-          "api.best > (Number(sv2ApiBase[ch.name]) || 0) && api.best > ch.best" in SRC)
+          "api.best > sv2ApiFloor(cid, ch) && api.best > ch.best" in SRC)
     check("reset freezes the baseline for the scope",
-          "sv2ApiBase[n] = Math.max(Number(sv2ApiBase[n]) || 0, Number(sv2ApiLast[n]) || 0)" in SRC)
+          "sv2ApiBase[cid] = { b, api: api ? api.accepted : null, at: now };" in SRC)
 
     import shutil, subprocess, tempfile, json as _json
     if not shutil.which("node"):
         print("SKIP  reset/merge functional run (node unavailable)"); return
     js = """
-const path={join:()=>'/dev/null'}; const fs={writeFileSync:()=>{},readFileSync:()=>{throw 0}};
+const path={join:()=>'/dev/null'}; const fs={writeFileSync:()=>{},renameSync:()=>{},readFileSync:()=>{throw 0}};
 let sv2Resets={}, sv2BestP={};
-const sv2State={channels:{c1:{name:'miner3',best:196.45e9,accepted:0,rejected:0,last:1e12}}};
+const sv2Api={channels:{}};
+const sv2State={channels:{'1:2':{name:'miner3',best:196.45e9,accepted:500,rejected:0,last:1e12,openMs:1}}};
 function sv2SaveResets(){} function sv2SaveBest(){}
 const SV2_DIR='';
 %s
 %s
-// translator has been reporting a big cumulative best
-const ch=sv2State.channels.c1; let api={best:196.45e9};
-sv2ApiLast[ch.name]=api.best;
+%s
+const merge=(cid)=>{ const ch=sv2State.channels[cid], api=sv2Api.channels[cid];
+  if (api.best > 0) {
+    sv2ApiLast[ch.name] = Math.max(Number(sv2ApiLast[ch.name]) || 0, api.best);
+    if (api.best > sv2ApiFloor(cid, ch) && api.best > ch.best) ch.best = api.best;
+  } };
+// the pool's API has been reporting a big cumulative best
+const ch=sv2State.channels['1:2']; sv2Api.channels['1:2']={best:196.45e9,accepted:500};
+sv2ApiLast[ch.name]=196.45e9;
 // user hits RESET BEST (scope all)
 sv2ApplyReset('all');
 const afterReset=ch.best;
 // next poll: the merge sees the SAME cumulative api.best again
-if (api.best > 0) {
-  sv2ApiLast[ch.name] = Math.max(Number(sv2ApiLast[ch.name]) || 0, api.best);
-  if (api.best > (Number(sv2ApiBase[ch.name]) || 0) && api.best > ch.best) ch.best = api.best;
-}
+merge('1:2');
 const afterMerge=ch.best;
 // later: a genuinely NEW record beats the old one
-api={best:250e9};
-if (api.best > 0) {
-  sv2ApiLast[ch.name] = Math.max(Number(sv2ApiLast[ch.name]) || 0, api.best);
-  if (api.best > (Number(sv2ApiBase[ch.name]) || 0) && api.best > ch.best) ch.best = api.best;
-}
+sv2Api.channels['1:2']={best:250e9,accepted:520}; merge('1:2');
 const afterNewRecord=ch.best;
-console.log(JSON.stringify({afterReset,afterMerge,afterNewRecord}));
+// the pool restarts: a new channel on the same id, its API best from 0 again
+sv2State.channels['1:2']={name:'miner3',best:0,accepted:3,rejected:0,last:1e12,openMs:Date.now()+1000};
+sv2Api.channels['1:2']={best:5e6,accepted:3}; merge('1:2');
+const newChannel=sv2State.channels['1:2'].best;
+console.log(JSON.stringify({afterReset,afterMerge,afterNewRecord,newChannel}));
 """
     import re as _re
-    # one-line functions: extract to end of line, not to first brace.
-    # The stubs (path.join -> /dev/null, fs.readFileSync throws) make the real
-    # persistence code safe to run as-is -- no fragile string surgery needed.
-    base_block = _re.search(r"// Chris \(2026-07-18\):.*?function sv2SaveApiBase\(\)[^\n]*", SRC, _re.S).group(0)
+    # the baseline block runs as-is on the stubs (path.join -> /dev/null,
+    # fs.readFileSync throws): no fragile string surgery needed
+    base_block = _re.search(r"// Chris \(2026-07-18\):.*?\nfunction sv2DropBases\(cid\) \{.*?\n\}", SRC, _re.S).group(0)
     reset_fn = _extract_fn(SRC, "function sv2ApplyReset(")
+    floor_fn = _extract_fn(SRC, "function sv2ApiFloor(")
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-        f.write(js % (base_block, reset_fn)); pth = f.name
+        f.write(js % (base_block, floor_fn, reset_fn)); pth = f.name
     r = subprocess.run(["node", pth], capture_output=True, text=True)
     try: d = _json.loads(r.stdout.strip().split("\n")[-1])
     except Exception:
-        check("reset/merge functional run", False, (r.stdout + r.stderr)[:200]); return
+        check("reset/merge functional run", False, (r.stdout + r.stderr)[:400]); return
     check("reset zeroes the SV2 worker best", d["afterReset"] == 0)
     check("the translator's old cumulative best does NOT come back", d["afterMerge"] == 0)
     check("a genuinely new record IS imported", d["afterNewRecord"] == 250e9)
+    check("a new channel's best after a pool restart is new, under the old record (1.5.11)", d["newChannel"] == 5e6, d)
 
 
 def test_block_round_effort():
@@ -667,7 +675,7 @@ def test_effort_machinery_runs_for_sv1_only():
     snapshot, and (via the pendingEffortShares gate) the heal all lived
     inside the SV2-only branch. A found block is a pool event."""
     i_close = SRC.index("out.hashrate = { val: th.val, unit: th.unit };\n    }")
-    i_detect = SRC.index("if (out.blockList.length !== sv2State.lastBlockCount)")
+    i_detect = SRC.index("if (allBlocks.length !== sv2State.lastBlockCount)")
     i_reopen = SRC.index("if (s2.enabled || s2.workers) {\n      // aggregate: rental/proxy")
     check("detection sits between gate close and gate reopen (unconditional)",
           i_close < i_detect < i_reopen)
@@ -695,7 +703,8 @@ def test_external_blocks_paid_not_found():
     check("log line distinguishes PAID from FOUND",
           "BLOCK ${ext ? 'PAID (external solve)' : 'FOUND'}" in SRC)
     check("external-only additions do not reset the local round",
-          "const localCount = out.blockList.filter((b) => !b.external).length;" in SRC)
+          "const localCount = allBlocks.filter((b) => !b.external).length;" in SRC
+          and "if (localCount <= (sv2State.lastLocalCount ?? localCount) && sv2State.lastBlockCount >= 0)" in SRC)
     check("effort stamp skips external", "if (!b.external && b.effort == null" in SRC)
     check("effort heal skips external", "if (!b.external && b.effortSrc !== 'pool'" in SRC)
     check("client: external never celebrates",

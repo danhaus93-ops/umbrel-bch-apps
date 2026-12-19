@@ -164,6 +164,13 @@ class Bridge:
         self.prev_prev = None
         self.last_tip = None         # RPC-form hex; shared by poll + ZMQ watchers
         self.zmq_ok = False
+        # 1.5.11: one push at a time. A mempool refresh whose getblocktemplate
+        # read the node just before a block, and answered after that block's
+        # push, used to go out second: as a "new tip" back to the block
+        # before, the miners' work moved back onto it, until the tip poll
+        # caught it up to 15 s later. In turn, each push's template is the
+        # node's newest when it is sent.
+        self._push_lock = None
 
     def map_template(self, gbt, future=False):
         # Salted with the template id: every template, refreshes on a quiet
@@ -186,6 +193,12 @@ class Bridge:
         racing a new-block push (or competing at the same height) can still
         be reconstructed and submitted. The old 120s TTL could prune a
         template a slow miner was still working — a lost block."""
+        if self._push_lock is None:
+            self._push_lock = asyncio.Lock()
+        async with self._push_lock:
+            return await self._push_template(reason)
+
+    async def _push_template(self, reason):
         gbt = await self.node.get_template()
         # A refresh can see the tip move before the ZMQ/poll watcher does. Sent
         # as a plain (future=False) template it would ride the pool's OLD
@@ -195,10 +208,18 @@ class Bridge:
         # SetNewPrevHash) and tell the watchers, so they do not push it twice.
         tip_moved = (self.last_prev is not None
                      and gbt["previousblockhash"] != self.last_prev)
-        with_prevhash = reason in ("constraints", "new-block") or tip_moved
+        # 1.5.11: a "new-block" push whose template is still on the tip the
+        # pool already has (the node's getblocktemplate not caught up with
+        # its own block notice) is only a refresh: a second SetNewPrevHash
+        # for the same tip would just make the miners throw their work away.
+        # A pool that has just connected ("constraints") always gets one.
+        with_prevhash = (reason == "constraints" or tip_moved
+                         or (reason == "new-block" and self.last_prev is None))
         if tip_moved and reason == "mempool-refresh":
             self.last_tip = gbt["previousblockhash"]
             reason = "mempool-refresh found a new tip"
+        elif reason == "new-block" and not with_prevhash:
+            reason = "new-block, but the node's template is still on the last tip"
         t = self.map_template(gbt, future=with_prevhash)
         tid = t["template_id"]
         self.templates[tid] = (time.time(), t, gbt)
@@ -519,15 +540,27 @@ class Bridge:
             await asyncio.sleep(POLL_SECS_ZMQ_OK if self.zmq_ok else POLL_SECS)
 
     async def on_hashblock(self, raw):
-        """A ZMQ hashblock message: push the new tip, unless it is the one we have."""
+        """A ZMQ hashblock message: push the new tip, unless it is the one we have.
+
+        1.5.11: if the template the node gives back is still on the block
+        before (its getblocktemplate not caught up with the notice yet), ask
+        again shortly. Through 1.5.9 the poll's second push of every block
+        covered that by accident; after 1.5.10's fix nothing did."""
         h = zmq_block_hash(raw)
         if h != self.last_tip:
             self.last_tip = h
             self.log(f"[bridge] new tip {h[:16]}… (zmq)")
-            try:
-                await self.push_template("new-block")
-            except Exception as e:
-                self.log(f"[bridge] zmq-triggered push error: {e}")
+            for attempt in range(4):
+                try:
+                    await self.push_template("new-block")
+                except Exception as e:
+                    self.log(f"[bridge] zmq-triggered push error: {e}")
+                if self.last_prev == h or self.last_tip != h:
+                    break                       # on it -- or a newer tip took over
+                await asyncio.sleep(0.5)
+            else:
+                self.log(f"[bridge] the node's template is not on {h[:16]}… yet; the tip poll takes it from here")
+                self.last_tip = self.last_prev    # so the poll sees the tip move and pushes it
 
     async def zmq_watcher(self):
         addr = os.environ.get("ZMQ_ADDR", "")
