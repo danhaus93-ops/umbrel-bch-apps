@@ -72,6 +72,25 @@ async def zmtp_sub_connect(host, port, topic: bytes):
     await writer.drain()
     return reader, writer, read_frame
 
+def zmq_block_hash(raw: bytes) -> str:
+    """The block hash in a ZMQ hashblock message, in RPC (display) order.
+
+    bitcoind -- and BCHN after it -- publishes hashblock already reversed into
+    display order, the order getbestblockhash returns. Through 1.5.9 the bridge
+    reversed it once more, so the ZMQ tip never matched the poll's: every block
+    looked like a second new tip to the poll and went to the pool twice (two
+    SetNewPrevHash, the miners' work restarted twice). Gavin's log showed it as
+    "new tip 89d9e0d5... (zmq)" then "new tip 0000000000000000... (poll)" for
+    each block. A block hash in display order starts with zeros: take whichever
+    way round does, so a publisher in internal order would read right too."""
+    h = raw.hex()
+    if not h.startswith("00000000"):
+        r = raw[::-1].hex()
+        if r.startswith("00000000"):
+            return r
+    return h
+
+
 def target_le32_from_nbits(nbits: int) -> bytes:
     return core.target_from_nbits(nbits).to_bytes(32, "little")
 
@@ -499,6 +518,17 @@ class Bridge:
                 self._tip_errs = 0
             await asyncio.sleep(POLL_SECS_ZMQ_OK if self.zmq_ok else POLL_SECS)
 
+    async def on_hashblock(self, raw):
+        """A ZMQ hashblock message: push the new tip, unless it is the one we have."""
+        h = zmq_block_hash(raw)
+        if h != self.last_tip:
+            self.last_tip = h
+            self.log(f"[bridge] new tip {h[:16]}… (zmq)")
+            try:
+                await self.push_template("new-block")
+            except Exception as e:
+                self.log(f"[bridge] zmq-triggered push error: {e}")
+
     async def zmq_watcher(self):
         addr = os.environ.get("ZMQ_ADDR", "")
         if not addr:
@@ -523,15 +553,7 @@ class Bridge:
                     if flags & 0x01:
                         continue                       # MORE parts coming
                     if parts and parts[0] == b"hashblock" and len(parts) >= 2:
-                        # bitcoind publishes internal byte order; RPC hex is reversed
-                        h = parts[1][::-1].hex()
-                        if h != self.last_tip:
-                            self.last_tip = h
-                            self.log(f"[bridge] new tip {h[:16]}… (zmq)")
-                            try:
-                                await self.push_template("new-block")
-                            except Exception as e:
-                                self.log(f"[bridge] zmq-triggered push error: {e}")
+                        await self.on_hashblock(parts[1])
                     parts = []
             except Exception as e:
                 if self.zmq_ok:
