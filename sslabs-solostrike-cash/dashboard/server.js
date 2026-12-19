@@ -1449,15 +1449,33 @@ function solveDiffFromBlocks(height) {
   }
   return 0;
 }
+// 1.5.11: asicseer-pool writes its log to <logdir>/asicseer-pool.log (its
+// name, after the logdir: src/asicseer-pool.c). The readers below looked only
+// in pool.log, pool/pool.log and the pool folder, where asicseer writes none:
+// the pool's own "Block solved after N shares at X% effort" -- the true effort
+// of an SV1 block -- was never read, and a block's effort fell back to the
+// engine's own estimate. Read from the end, at most SV1_LOG_TAIL: the log is
+// rotated at 64 MB (pool/entrypoint.sh), and a whole one read at once had no
+// bound at all.
+const SV1_LOG_TAIL = 4 * 1024 * 1024;
+function sv1LogTail(f, bytes = SV1_LOG_TAIL) {
+  const st = fs.statSync(f);
+  const sz = Math.min(st.size, bytes);
+  const buf = Buffer.alloc(sz);
+  const fd = fs.openSync(f, 'r');
+  try { fs.readSync(fd, buf, 0, sz, st.size - sz); } finally { fs.closeSync(fd); }
+  return buf.toString('utf8');
+}
 function solveDiffFromLog(height) {
   const files = [
+    path.join(POOL_LOGDIR, 'asicseer-pool.log'),
     path.join(POOL_LOGDIR, 'pool.log'),
     path.join(POOL_LOGDIR, 'pool', 'pool.log'),
     path.join(POOL_DIR, 'pool.log'),
   ];
   for (const f of files) {
     let lines;
-    try { lines = fs.readFileSync(f, 'utf8').split('\n'); } catch (_) { continue; }
+    try { lines = sv1LogTail(f).split('\n'); } catch (_) { continue; }
     for (let i = 0; i < lines.length; i++) {
       if (lines[i].indexOf('Solved block ' + height) === -1) continue;
       for (let j = Math.max(0, i - 5); j <= Math.min(lines.length - 1, i + 3); j++) {
@@ -1565,10 +1583,10 @@ function solveWorkerFromBlocks(height) {
   return null;
 }
 function solveWorkerFromLog(height) {
-  const files = [path.join(POOL_LOGDIR, 'pool.log'), path.join(POOL_LOGDIR, 'pool', 'pool.log'), path.join(POOL_DIR, 'pool.log')];
+  const files = [path.join(POOL_LOGDIR, 'asicseer-pool.log'), path.join(POOL_LOGDIR, 'pool.log'), path.join(POOL_LOGDIR, 'pool', 'pool.log'), path.join(POOL_DIR, 'pool.log')];
   const re = new RegExp('Solved block ' + height + ' by (\\S+)');
   for (const f of files) {
-    let lines; try { lines = fs.readFileSync(f, 'utf8').split('\n'); } catch (_) { continue; }
+    let lines; try { lines = sv1LogTail(f).split('\n'); } catch (_) { continue; }
     for (let i = lines.length - 1; i >= 0; i--) { const m = lines[i].match(re); if (m) return shortName(m[1]); }
   }
   return null;
@@ -1748,7 +1766,8 @@ const PROC_START = Date.now();
 const SV1_DECL_FILE = path.join(SV2_DIR, 'solve_declarations.json');
 let sv1Decls = (() => { try { return JSON.parse(fs.readFileSync(SV1_DECL_FILE, 'utf8')) || []; } catch (_) { return []; } })();
 function sv1DeclScan() {
-  for (const f of [path.join(POOL_LOGDIR, 'pool', 'pool.log'),
+  for (const f of [path.join(POOL_LOGDIR, 'asicseer-pool.log'),
+                   path.join(POOL_LOGDIR, 'pool', 'pool.log'),
                    path.join(POOL_LOGDIR, 'pool.log')]) {
     let txt;
     try {
@@ -1791,7 +1810,8 @@ function sv1SolveEffortFromLog(blockTime) {
     if (dt < sDt) { sDt = dt; sBest = d.pct; }
   }
   if (sBest != null && sDt < 900) return sBest;
-  for (const f of [path.join(POOL_LOGDIR, 'pool', 'pool.log'),
+  for (const f of [path.join(POOL_LOGDIR, 'asicseer-pool.log'),
+                   path.join(POOL_LOGDIR, 'pool', 'pool.log'),
                    path.join(POOL_LOGDIR, 'pool.log')]) {
     let txt;
     try {

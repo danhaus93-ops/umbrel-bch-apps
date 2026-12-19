@@ -99,7 +99,13 @@ do_reset() {
   echo "[LoneStrike Cash] reset best requested: ${scope}"
   stop_pool
   if [ "$scope" = "all" ]; then
-    find /pool/logs -type f 2>/dev/null | while read -r fp; do
+    # 1.5.11: only the files the pool reads its bests back from when it
+    # starts -- each user's file and pool.status. Every file under the logdir
+    # was rewritten through 1.5.10, the pool's ever-growing log and every
+    # share log included, with the pool stopped (and SV1 miners off it) the
+    # whole time: after each block, the more the longer.
+    { find /pool/logs/users /pool/logs/workers -maxdepth 1 -type f 2>/dev/null
+      [ -f /pool/logs/pool/pool.status ] && echo /pool/logs/pool/pool.status; } | while read -r fp; do
       sed -i -E 's/"best(share|ever)" *: *[0-9.eE+\-]+/"best\1": 0/g' "$fp" 2>/dev/null || true
     done
   else
@@ -118,9 +124,23 @@ do_reset() {
 CUR_ADDR="$(read_addr)"
 start_pool "$CUR_ADDR"
 
+# 1.5.11: asicseer-pool's own log (<logdir>/asicseer-pool.log) grew without
+# end -- a line a second, gigabytes over months. Past 64 MB it is moved to
+# asicseer-pool.log.1 (one kept); the pool opens its log afresh every minute,
+# so it carries on in a new file on its own (src/asicseer-pool.c, proclog).
+POOL_LOG=/pool/logs/asicseer-pool.log
+rotate_log() {
+  local sz
+  sz=$(stat -c %s "$POOL_LOG" 2>/dev/null || echo 0)
+  if [ "$sz" -gt 67108864 ] 2>/dev/null; then
+    mv -f "$POOL_LOG" "$POOL_LOG.1" && echo "[LoneStrike Cash] pool log over 64 MB: moved to $POOL_LOG.1"
+  fi
+}
+
 # Supervisor loop: apply address changes, and revive the pool if it dies.
 while true; do
   sleep 5
+  rotate_log
   if [ -f "$RESET_FILE" ]; then
     do_reset "$(tr -d '\r\n' < "$RESET_FILE")"
   fi

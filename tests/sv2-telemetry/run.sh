@@ -15,6 +15,9 @@ node test_sv2_pool_restart.js
 # for the next pass), the 2-minute sweep spares a channel opened seconds ago,
 # and reading the log again counts nothing twice nor the last session's lines
 node test_sv2_log_reading.js
+# 1.5.11: the SV1 pool's log is read where asicseer writes it (asicseer-pool.log):
+# its own effort for each SV1 block, at most the log's last 4 MB
+node test_sv1_pool_log.js
 # 18 shares a minute as the SV2 default, and the one-time move up from 6.
 node test_spm_default.js
 # The geo table is baked into the dashboard image at docker build. Build it
@@ -74,6 +77,9 @@ python3 test_pool_signature.py
 python3 test_extranonce2.py
 python3 test_addr_to_script.py
 python3 test_unified_workers.py
+# 1.5.11: the SV1 pool's supervisor rotates the pool's log, and its reset after
+# a block rewrites only the files the pool reads its bests back from
+python3 test_pool_entrypoint.py
 # 1.5.6: an SV2 miner's IP from the pool's log, for its telemetry
 python3 test_sv2_miner_ip.py
 python3 test_celebration.py
