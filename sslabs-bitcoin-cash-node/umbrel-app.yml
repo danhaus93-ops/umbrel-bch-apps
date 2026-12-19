@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.47"
+version: "29.1.48"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -22,7 +22,14 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  The node's memory cache now fits your machine: 2 GB on an Umbrel with 12 GB
+  Security: the node no longer accepts the old shared RPC login that every
+  LoneStrike app used before 29.1.38. Its password was published, and every
+  app on your Umbrel can reach the node's RPC port, so any of them could
+  have used it to control the node. Apps now use the node's own per-device
+  login. Update LoneStrike Cash to 1.5.8 too.
+
+
+  29.1.47: the node's memory cache now fits your machine: 2 GB on an Umbrel with 12 GB
   of memory or more, 1 GB from 7 GB, and 512 MB as before on smaller ones. A
   node downloading the chain gets through it about twice as fast with the
   bigger cache.

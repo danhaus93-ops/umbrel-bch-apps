@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.7"
+version: "1.5.8"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,19 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.8: the Closest Strike gauge is back, at the bottom of the Firepower card:
+  your best share since the last reset as a percent of a block, what the
+  network needs, and Reset best (on the desktop layout, in the Difficulty
+  Retarget panel's place: Bitcoin Cash sets its difficulty every block).
+  System Diagnostics counts Stratum V2 shares, so a pool with SV2 miners no
+  longer reads "No shares yet" and DEGRADED while it mines. Quieter logs: the
+  SV2 port light checks the port every 5 minutes once it answers, and Pulse
+  backs off relays that keep failing. The desktop pages lose the Bitcoin-only
+  bits they showed (ckpool, stunnel, a TLS port). Security: Cash no longer
+  falls back to the Bitcoin Cash Node app's old shared RPC login; update the
+  Bitcoin Cash Node app to 29.1.48, which stops accepting it.
+
+
   1.5.7: Strike Velocity and the Crew card count Stratum V2 miners. With only
   SV2 miners connected, Strike Velocity's bars lay flat and its headline showed
   a made-up rate, because the SV1 pool it read sees none of their shares. It

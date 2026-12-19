@@ -7,8 +7,8 @@ Always (any platform):
     the Dockerfile names
   - it starts the way the community app starts it (its entrypoint script and
     exact bitcoind flags, rendered from the compose file as umbrelOS would),
-    answers RPC with the per-device login and with the transition rpcauth
-    login, publishes ZMQ hashblock, mines and indexes regtest blocks, and
+    answers RPC with the per-device login and refuses the old shared login
+    (29.1.48), publishes ZMQ hashblock, mines and indexes regtest blocks, and
     shuts down cleanly
   - storage mode: full by default; "pruned <MiB>" in node-mode prunes to that
     size and drops the tx index; back to "full" deletes the pruned chain (not
@@ -58,7 +58,7 @@ PY_IMAGE = 'python:3.12-slim'
 NET = 'bchn-test'
 RPC_USER, RPC_PASS = 'lonestrike', 'a1' * 32
 TOR_PASS = 'b2' * 32
-LEGACY = ('bchn', 'bchn_local_rpc_pw_2f9c')   # the community compose's transition rpcauth entry
+LEGACY = ('bchn', 'bchn_local_rpc_pw_2f9c')   # the old shared login, refused since 29.1.48
 RPC_PORT = 18443                             # regtest
 
 ap = argparse.ArgumentParser()
@@ -268,7 +268,11 @@ try:
     ni = rpc(port, 'getnetworkinfo')
     check('starts with the app\'s exact flags, as uid 1000', True)
     check(f'subversion is BCHN {want_version}', f'Bitcoin Cash Node:{want_version}' in ni.get('subversion', ''), ni.get('subversion'))
-    check('the transition rpcauth login is accepted too', rpc(port, 'getblockcount', auth=LEGACY) == 0)
+    try:
+        rpc(port, 'getblockcount', auth=LEGACY)
+        check('the old shared login is refused (29.1.48)', False)
+    except Exception as e:
+        check('the old shared login is refused (29.1.48)', 'HTTP 401' in str(e), e)
     try:
         rpc(port, 'getblockcount', auth=('bchn', 'wrong'))
         check('a wrong password is refused', False)
