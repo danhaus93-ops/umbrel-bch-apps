@@ -714,8 +714,29 @@ function sv2MinerIp(ip) {
 function sv2Chan(cid) {
   return sv2State.channels[cid] || (sv2State.channels[cid] = {
     name: 'sv2-' + String(cid).replace(':', '.'), accepted: 0, rejected: 0, best: 0,
-    maxSeq: -1, last: 0, firstSeen: Math.floor(Date.now() / 1000),
+    maxSeq: -1, last: 0, lastMs: 0, openMs: 0, firstSeen: Math.floor(Date.now() / 1000),
   });
+}
+// 1.5.10: the channel an Open...Success line names, at the line's time. A
+// pool_sv2 restart (an app restart or update, or the pool's template link
+// dropping) numbers connections and channels from 1 again, so the first miner
+// back reopens the very downstream_id:channel_id it had before. A Success line
+// newer than anything its record has seen is that new channel: the old record
+// moves to a key of its own (no ':', so no IP is looked up for it; same name,
+// so the live channel retires it from the Crew) and the new one starts clean.
+// A line no newer than the record is the log tail being read again: null.
+function sv2Opened(cid, tsMs) {
+  let ch = sv2State.channels[cid];
+  if (!Number.isFinite(tsMs)) return sv2Chan(cid);
+  if (ch && Math.max(ch.openMs || 0, ch.lastMs || 0) >= tsMs) return null;
+  if (ch && (ch.openMs || ch.lastMs || ch.accepted || ch.rejected)) {
+    sv2State.channels['was-' + String(cid).replace(':', '.') + '-' + (ch.openMs || ch.lastMs)] = ch;
+    delete sv2State.channels[cid];
+  }
+  ch = sv2Chan(cid);
+  ch.openMs = tsMs;
+  ch.firstSeen = Math.floor(tsMs / 1000);
+  return ch;
 }
 function sv2Ingest() {
   let st; try { st = fs.statSync(SV2_LOG_FILE); } catch (_) { return; }
@@ -766,12 +787,20 @@ function sv2Ingest() {
     if (xg) { const n = parseInt(xg[1], 10); if (n >= 1 && n <= 32) sv2State.activeXn = n; }
     const oq2 = SV2_RE_OPEN_REQ.exec(line);
     if (oq2) { sv2PendingIdent.set(oq2[1], oq2[2]); if (sv2PendingIdent.size > 64) sv2PendingIdent.delete(sv2PendingIdent.keys().next().value); }
+    const lineTm = SV2_RE_TS.exec(line);
+    const lineMs = lineTm ? Date.parse(lineTm[1]) : NaN;
     const ok2 = SV2_RE_OPEN_OK2.exec(line);
-    if (ok2 && sv2PendingIdent.has(ok2[2])) {
-      const idn = sv2PendingIdent.get(ok2[2]); sv2PendingIdent.delete(ok2[2]);
-      if (/^[A-Za-z0-9:._\-]{4,64}$/.test(idn)) {
-        const dj = idn.lastIndexOf('.');
-        sv2Chan(ok2[1] + ':' + ok2[3]).name = (dj > 0 && dj < idn.length - 1) ? idn.slice(dj + 1) : idn;
+    // the channel this line opens (null: a line read before -- no renaming)
+    let opened;
+    if (ok2) {
+      opened = sv2Opened(ok2[1] + ':' + ok2[3], lineMs);
+      const idn = sv2PendingIdent.get(ok2[2]);
+      if (idn !== undefined) {
+        sv2PendingIdent.delete(ok2[2]);
+        if (opened && /^[A-Za-z0-9:._\-]{4,64}$/.test(idn)) {
+          const dj = idn.lastIndexOf('.');
+          opened.name = (dj > 0 && dj < idn.length - 1) ? idn.slice(dj + 1) : idn;
+        }
       }
     }
     if (/Open(?:Standard|Extended)MiningChannel\b/.test(line) && line.includes('user_identity')) {
@@ -802,7 +831,9 @@ function sv2Ingest() {
                 line.match(SV2_RE_OPENOK);
     if (okm && sv2State.pendingId && sv2State.pendingAge <= 3) {
       const key = okm[2] !== undefined ? okm[1] + ':' + okm[2] : okm[1];
-      sv2Chan(key).name = sv2State.pendingId; sv2State.pendingId = '';
+      const rec = ok2 ? opened : sv2Opened(key, lineMs);
+      if (rec) rec.name = sv2State.pendingId;
+      sv2State.pendingId = '';
     }
     sv2State.pendingAge++;
     if (/invalid share|SubmitSharesError/.test(line)) {
@@ -819,13 +850,23 @@ function sv2Ingest() {
     if (!m) continue;
     const cid = m[1] + ':' + m[2], seq = Number(m[3]);
     const ch = sv2Chan(cid);
-    if (seq <= ch.maxSeq) continue;                            // replay dedupe
+    // Replays (a rescan after rotating the log, the tail re-read at start-up)
+    // are told apart by time: a share no newer than the channel's last counted
+    // one. By sequence number alone (through 1.5.9), a channel whose numbers
+    // started over -- a reused id after a pool_sv2 restart -- had every share
+    // dropped as a "replay" of the higher old numbers: the miner mined, the
+    // Crew showed it offline with its last share frozen at the restart, until
+    // the new numbers climbed past the old ones, hours later. Lines without a
+    // time fall back to the numbers.
+    if (Number.isFinite(lineMs)) {
+      if (lineMs < (ch.lastMs || 0) || (lineMs === ch.lastMs && seq <= ch.maxSeq)) continue;
+    } else if (seq <= ch.maxSeq) continue;
     ch.maxSeq = seq;
+    if (Number.isFinite(lineMs)) ch.lastMs = lineMs;
     const work = parseFloat(m[5]) || 0;
     let diff = 0;
     try { diff = Number(SV2_D1 * 1000000n / BigInt('0x' + m[4])) / 1e6; } catch (_) {}
-    const tm = line.match(SV2_RE_TS);
-    const tsMs = tm ? Date.parse(tm[1]) : Date.now();
+    const tsMs = Number.isFinite(lineMs) ? lineMs : Date.now();
     ch.accepted++;
     if (tsMs / 1000 > sv2ResetTs(ch.name) && diff > ch.best) {
       ch.best = diff;
@@ -984,7 +1025,8 @@ function sv2Stats() {
     // leftovers: through 1.4.78 all but the freshest were dropped here, so the
     // pool total and the name's merged row showed a fraction of its hashrate.
     let fresher = false;
-    if (nowS - ch.last > 120 || sv2Closed.has(cid)) {
+    // (a record a restarted pool's reused id moved aside is a closed connection)
+    if (nowS - ch.last > 120 || sv2Closed.has(cid) || String(cid).startsWith('was-')) {
       for (const [ocid, och] of Object.entries(sv2State.channels)) {
         if (ocid !== cid && och.name === ch.name && (och.last > ch.last ||
             (och.last === ch.last && och.firstSeen > ch.firstSeen))) { fresher = true; break; }

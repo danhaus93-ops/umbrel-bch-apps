@@ -7,6 +7,10 @@ node run_tests.js
 # delivered work is known: one miner, a churning rental fleet, the API down,
 # a dashboard restart (1.4.79).
 node test_sv2_hashrate.js
+# 1.5.10: a miner back on a restarted pool (its connection and channel ids
+# reused, its share numbers starting over) is on the Crew, mining -- not shown
+# offline until its new numbers pass the old ones.
+node test_sv2_pool_restart.js
 # 18 shares a minute as the SV2 default, and the one-time move up from 6.
 node test_spm_default.js
 # The geo table is baked into the dashboard image at docker build. Build it
@@ -51,6 +55,8 @@ python3 test_frame_bounds.py
 python3 ../../sv2/bridge/bch_tp_core.py
 python3 test_bridge_submit.py
 python3 test_bridge_refresh_tip.py
+# 1.5.10: each new block reaches the pool once (ZMQ hashblock read in RPC order)
+python3 test_bridge_zmq_tip.py
 python3 test_rpc_login_fallback.py
 python3 test_pool_signature.py
 python3 test_extranonce2.py
