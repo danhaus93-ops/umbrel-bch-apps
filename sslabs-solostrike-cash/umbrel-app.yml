@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.8"
+version: "1.5.9"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,13 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.9: on a phone, the Firepower card fits its screen without scrolling.
+  When Closest Strike doesn't fit under the chart, everything on the card
+  shrinks together just enough to fit: the chart, the averages and the full
+  Closest Strike ring. It still fills the card's width, and tapping the chart
+  still shows the time under your finger. A tall phone shows it full size.
+
+
   1.5.8: the Closest Strike gauge is back, at the bottom of the Firepower card:
   your best share since the last reset as a percent of a block, what the
   network needs, and Reset best (on the desktop layout, in the Difficulty
