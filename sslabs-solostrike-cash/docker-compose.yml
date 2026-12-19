@@ -140,7 +140,7 @@ services:
       - pool
 
   sv2-bridge:
-    image: ghcr.io/danhaus93-ops/bchn-sv2-bridge:335aa756689912f1573cbe360476c21a5cc8ae8a@sha256:0d133e738abe48b77847a9a4583aba71f12ed46a34a18b24dbdd081b54f6186a
+    image: ghcr.io/danhaus93-ops/bchn-sv2-bridge:82ec2fcd533088b0086c986829d8e075332133c2@sha256:676905d7a5aef4eff09b6ab68893e7ad7ca336cac460f9c18b1e396494f42159
     restart: on-failure
     environment:
       BCHN_RPC_URL: http://sslabs-bitcoin-cash-node_bitcoind_1:8332
