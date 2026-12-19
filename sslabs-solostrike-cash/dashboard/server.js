@@ -368,6 +368,8 @@ async function sv2ApiPoll() {
   } catch (_) { /* API unavailable: log-parsed telemetry carries on alone */ }
 }
 setInterval(() => { sv2ApiPoll().catch(() => {}); }, 10000);
+// 1.5.11: the first one at once (the roster's names lean on it after a start)
+setTimeout(() => { sv2ApiPoll().catch(() => {}); }, 300);
 const SV2_BEST_FILE   = path.join(SV2_DIR, 'sv2_best.json');
 // ---- UNIFIED WORKER MODEL -------------------------------------------------
 // One schema for both protocols. Before this, an SV1 row's `trend` was
@@ -433,6 +435,7 @@ try { sv2BestP  = JSON.parse(fs.readFileSync(SV2_BEST_FILE,   'utf8')) || {}; } 
 // SV2 counters live in memory and were lost on every restart (the log tail
 // re-scan only reaches back ~4MB). Snapshot channels + rings so a dashboard
 // restart no longer zeroes a fleet's accepted/rejected/best.
+const sv2NameHints = { at: 0, names: {} };
 function workersSave() {
   try {
     const chans = {};
@@ -447,9 +450,15 @@ function workersSave() {
     for (const [k, r] of Object.entries(sv2Work)) {
       recs[k] = { w: r.w, start: r.start, name: r.name, mins: r.mins, retired: !!r.retired };
     }
+    // the names live channels go by (1.5.11): a standard channel's opening is
+    // never logged, so after a restart only the pool's API can name it again
+    const names = {};
+    for (const [cid, ch] of Object.entries(sv2State.channels)) {
+      if (/^\d+:\d+$/.test(cid) && !/^sv2-\d+\.\d+$/.test(ch.name)) names[cid] = ch.name;
+    }
     const tmp = WORKERS_STATE_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify({ v: 1, at: Date.now(),
-                                           channels: chans, mins: workerMins,
+                                           channels: chans, mins: workerMins, names,
                                            sv2work: { cov: sv2Cov, recs } }));
     fs.renameSync(tmp, WORKERS_STATE_FILE);
   } catch (_) {}
@@ -465,6 +474,13 @@ function workersLoad() {
     // the new sequence numbers climbed past the old ones.
     for (const [k, m] of Object.entries(j.mins || {})) workerMins[k] = m;
     ringPrune();
+    // 1.5.11: the live channels' names at the last save, for the channels the
+    // log cannot name (standard ones) until the pool's API is read again --
+    // dropped at any pool restart the log shows after that save (sv2Ingest)
+    sv2NameHints.at = Number(j.at) || 0;
+    for (const [cid, n] of Object.entries(j.names || {})) {
+      if (/^\d+:\d+$/.test(cid) && /^[A-Za-z0-9:._\-]{1,64}$/.test(String(n))) sv2NameHints.names[cid] = String(n);
+    }
     const x = j.sv2work || {};
     for (const [m, s] of Object.entries(x.cov || {})) if (Number(s) > 0) sv2Cov[m] = Number(s);
     for (const [k, r] of Object.entries(x.recs || {})) {
@@ -891,6 +907,7 @@ function sv2Ingest() {
     if (line.includes('[entrypoint] starting pool_sv2') || line.includes('[entrypoint] pool_sv2 stopped')) {
       if (sv2Ips.size) { sv2Ips.clear(); sv2SaveIps(); }
       sv2State.apiStale = true;      // judged at the next pool line, below
+      if (clock > sv2NameHints.at) sv2NameHints.names = {};   // names from before it are no one's now
       // ...and every connection it had is closed: its records are set aside
       // as closed ones. A STANDARD channel's opening is never logged (sv2-apps
       // v0.9.2 logs only the extended one's Success), so nothing else could
@@ -1022,6 +1039,11 @@ try { sv2MigrateSpmDefault(); } catch (_) {}
 try { workersLoad(); } catch (_) {}
 setInterval(() => { try { sv2Ingest(); } catch (_) {} }, 10000);
 setInterval(() => { try { workersSave(); } catch (_) {} }, 60000);
+// 1.5.11: and on the way out (docker stop sends SIGTERM): the last minute's
+// windows, and the names the next start reads before the pool's API
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => { try { workersSave(); } catch (_) {} process.exit(0); });
+}
 
 setInterval(() => {
   try {
@@ -1159,7 +1181,12 @@ function sv2Stats() {
   const apiS = Math.floor(((sv2Api.ok || 0) - SV2_API_LAG_MS) / 1000);
   for (const [cid, ch] of Object.entries(sv2State.channels)) {
     const api = sv2Api.channels[cid];
-    if (!api) continue;
+    if (!api) {
+      // not read from the pool yet since this engine started: the name it had
+      const hint = sv2NameHints.names[cid];
+      if (hint && /^sv2-\d+\.\d+$/.test(ch.name)) ch.name = hint;
+      continue;
+    }
     if (api.identity) {
       const dot = api.identity.lastIndexOf('.');
       ch.name = (dot > 0 && dot < api.identity.length - 1) ? api.identity.slice(dot + 1) : api.identity;

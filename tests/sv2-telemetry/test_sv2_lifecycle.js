@@ -384,14 +384,56 @@ S['standard channels: a pool restart with ids swapped, then the engine restarts'
   check(A, 'after the restart: each miner once, its own name, IP and count', okRows(st), sv2Rows(st));
   check(A, '...and no closed connection under a stand-in name', !sv2Rows(st).some((w) => /^sv2-/.test(w.name)), sv2Rows(st).map((w) => w.name));
   await e.stop();
+  mon.set(null);                 // the API not read yet after the start
   e = await boot();
+  st = await e.status();
+  check(A, 'the moment the engine is back, before it reads the pool\'s API: the names it had (not sv2-N.N)',
+    rowOf(st, 'white1') && rowOf(st, 'black2') && !sv2Rows(st).some((w) => /^sv2-/.test(w.name)), sv2Rows(st).map((w) => [w.name, w.ip]));
+  mon.set({ 1: [mon.chan(2, 'e2e.black2', b2.shares)], 2: [mon.chan(2, 'e2e.white1', w2.shares)] });
   await apiPoll();
   st = await e.status();
   check(A, 'after the engine restarts too: the same', okRows(st), sv2Rows(st));
   check(A, '...still no stand-in names (it read the old sessions back)', !sv2Rows(st).some((w) => /^sv2-/.test(w.name)), sv2Rows(st).map((w) => [w.name, w.ip, w.last]));
 };
 
-// 8. Blocks: a refused submission is not a found block; a lost one is orphaned
+// 8. The real-miner test's own sequence (tests/cash-app/test_cash_lifecycle.py),
+// a standard channel (white1) and an extended one (the translator's), through
+// a reconnect, two pool restarts with a share-count reset between, then the
+// engine restarting while they mine
+S['the real-miner sequence, then an engine restart'] = async ({ root, mon, boot }) => {
+  const A = 'the real-miner sequence, then an engine restart';
+  const ext = (o) => session(Object.assign({ ident: 'e2e-ext.translator-proxy', every: 1500 }, o));
+  const now = Date.now(); const T = (s) => now - s * 1000;
+  const s1w = stdSession({ ds: 1, ch: 2, ident: 'e2e.white1', ip: '172.18.0.10', from: T(900), to: T(800) });
+  const s1x = ext({ ds: 2, ch: 2, ip: '172.18.0.11', openAt: T(895), from: T(894), to: T(600) });
+  const s1r = stdSession({ ds: 3, ch: 2, ident: 'e2e.white1', ip: '172.18.0.10', from: T(790), to: T(600) });
+  append(root, [POOL.start(), ...[...s1w.lines, ...s1x.lines, ...s1r.lines].sort()]);
+  const s2x = ext({ ds: 1, ch: 2, ip: '172.18.0.10', openAt: T(580), from: T(579), to: T(400) });
+  const s2w = stdSession({ ds: 2, ch: 2, ident: 'e2e.white1', ip: '172.18.0.11', from: T(570), to: T(400) });
+  append(root, [POOL.stop(), POOL.start(), ...[...s2x.lines, ...s2w.lines].sort()]);
+  const t = Date.now();
+  const s3w = stdSession({ ds: 1, ch: 2, ident: 'e2e.white1', ip: '172.18.0.10', from: T(380), to: t - 1000 });
+  const s3x = ext({ ds: 2, ch: 2, ip: '172.18.0.11', openAt: T(375), from: T(374), to: t - 1000 });
+  append(root, [POOL.stop(), POOL.start(), ...[...s3w.lines, ...s3x.lines].sort()]);
+  mon.set({ 1: [mon.chan(2, 'e2e.white1', s3w.shares)], 2: [mon.chan(2, 'e2e-ext.translator-proxy', s3x.shares)] });
+  let e = await boot();
+  await apiPoll();
+  let st = await e.status();
+  const good = (x) => online(rowOf(x, 'white1')) && online(rowOf(x, 'translator-proxy'))
+    && rowOf(x, 'white1').ip === '172.18.0.10' && rowOf(x, 'translator-proxy').ip === '172.18.0.11'
+    && !sv2Rows(x).some((w) => /^sv2-/.test(w.name)) && sv2Rows(x).length === 2;
+  check(A, 'the engine reading it all: the two live miners, named, with their IPs, nothing else', good(st), sv2Rows(st).map((w) => [w.name, w.ip, w.accepted, w.last]));
+  await e.stop();
+  e = await boot();
+  await apiPoll();
+  st = await e.status();
+  check(A, 'after the engine restarts: the same', good(st), sv2Rows(st).map((w) => [w.name, w.ip, w.accepted, w.last]));
+  await sleep(6000);
+  st = await e.status();
+  check(A, '...and a poll later', good(st), sv2Rows(st).map((w) => [w.name, w.ip, w.accepted, w.last]));
+};
+
+// 9. Blocks: a refused submission is not a found block; a lost one is orphaned
 const H = (n) => n.toString(16).padStart(64, '0');
 const orphanHeaders = { [H(0xa1)]: -1, [H(0xa2)]: 12, [H(0xa3)]: 2 };
 const blocksScenario = async ({ root, mon, boot }) => {

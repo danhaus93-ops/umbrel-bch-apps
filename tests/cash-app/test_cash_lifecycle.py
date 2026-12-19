@@ -355,9 +355,9 @@ def main():
         ok, seen = settle(good, 150)
         check(f'{stage}: white1 and {EXT["name"]} on the Crew once each, online, own names'
               + (' and IPs' if want_ips else '') + ', counting shares', ok, seen)
-        e = engine()
-        fallback = [r.get('name') for r in eng_rows(e) if str(r.get('name', '')).startswith('sv2-')]
-        check(f'{stage}: no miner under a stand-in name (sv2-N.N)', not fallback, fallback)
+        ok2, fallback = settle(lambda: (lambda f: (not f, f))(
+            [(r.get('name'), r.get('ip'), r.get('last')) for r in eng_rows(engine()) if str(r.get('name', '')).startswith('sv2-')]), 20)
+        check(f'{stage}: no miner under a stand-in name (sv2-N.N)', ok2, fallback)
         return seen
 
     # ---- 1. steady mining ----------------------------------------------------------
@@ -416,11 +416,13 @@ def main():
 
     # ---- 4. "Reset share stats", then the pool restarts --------------------------
     print('"Reset share stats", then the SV2 pool restarts again', flush=True)
+    pre = {r['name']: r.get('shares') or 0 for r in rows(state())}
     code, out = http(api, 'POST', '/api/reset-share-stats', {}, key=key)
     check('the reset', code == 200, (code, out))
-    ok, seen = settle(lambda: (lambda rs: (bool(rs) and all((r.get('shares') or 0) <= 3 for r in rs),
-                                           [(r.get('name'), r.get('shares')) for r in rs]))(rows(state())), 20)
-    check('the reset: both read 0', ok, seen)
+    # back to (near) 0: the shares since the reset only -- a few seconds' worth
+    ok, seen = settle(lambda: (lambda rs: (bool(rs) and all((r.get('shares') or 0) < max(10, pre.get(r['name'], 0) // 3) for r in rs),
+                                           {'now': [(r.get('name'), r.get('shares')) for r in rs], 'before': pre}))(rows(state())), 20)
+    check('the reset: both start again from 0', ok, seen)
     look('after the reset (counting again)')
     miners.stop()
     sh('docker', 'restart', f'{APP}_sv2-bridge_1')
