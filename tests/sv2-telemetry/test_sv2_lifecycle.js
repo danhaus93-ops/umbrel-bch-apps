@@ -1,0 +1,396 @@
+#!/usr/bin/env node
+'use strict';
+/* test_sv2_lifecycle.js -- LoneStrike Cash's SV2 Crew through restarts,
+ * reconnects and resets, on the REAL engine (server.js).
+ *
+ * Every SV2 bug that reached a user so far happened on the way through a
+ * restart or a reconnect, where no test went: the Crew showing a mining miner
+ * offline after the app restarted (1.5.10), and after it (1.5.11's scan):
+ *   - after "Reset share stats", a miner that reconnected -- or every miner,
+ *     after a pool restart -- read 0 accepted for hours (and Strike Velocity's
+ *     SV2 bars lay flat): the reset's baseline was kept per worker NAME
+ *   - in the first seconds after a pool restart, the pool API's answer from
+ *     before it was put on whichever miner came back first on a reused id:
+ *     the old miner's name and share count
+ *   - a block the node refused was listed in Blocks Found (and celebrated)
+ *   - an SV2 block that lost its height stayed "confirmed" forever
+ *
+ * This boots server.js against a fake SV2 pool -- its log, written line for
+ * line in pool_sv2's own formats (sv2-apps v0.9.2), and its monitoring API --
+ * and a fake node, then walks each case the way it happens on an Umbrel, and
+ * reads /api/status as LoneStrike's dashboard does (every 5 s).
+ *
+ * CI only (needs node + the dashboard's express; run.sh installs it).
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { spawn } = require('child_process');
+
+const DASH = path.join(__dirname, '..', '..', 'sslabs-solostrike-cash', 'dashboard');
+const SERVER = process.env.CASH_ENGINE || path.join(DASH, 'server.js');
+const ADDR = 'bitcoincash:qr6m7j9njldwwzlg9v7v53unlr4jkmx6eylep8ekg2';
+const KEY = 'p'.repeat(64);
+const results = [];
+const check = (scn, name, cond, detail) => {
+  results.push({ scn, name, ok: !!cond, detail: cond ? undefined : detail });
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- the pool's log, in pool_sv2's own words --------------------------------
+const iso = (ms) => new Date(ms).toISOString().replace('Z', '000Z');
+const D1 = 0xffffn << 208n;
+let salt = 1;
+const hashFor = (d) => ((D1 / BigInt(Math.max(1, Math.round(d)))) - BigInt(salt++)).toString(16).padStart(64, '0');
+const POOL = {
+  start: () => '[entrypoint] starting pool_sv2',
+  stop: () => '[entrypoint] pool_sv2 stopped; starting it again in 5 s',
+  addr: (t, ds, ip) => `${iso(t)}  INFO pool_sv2::channel_manager: LoneStrike: downstream address downstream_id=${ds} ip=${ip}`,
+  openReq: (t, ident) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: Received OpenExtendedMiningChannel: OpenExtendedMiningChannel(request_id: 1, user_identity: ${ident}, nominal_hash_rate: 5450000000000.0, max_target: U256(ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff), min_extranonce_size: 4)`,
+  openOk: (t, ds, ch) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: Sending OpenExtendedMiningChannel.Success (downstream_id: ${ds}): OpenExtendedMiningChannelSuccess(request_id: 1, channel_id: ${ch}, target: U256(00000000005471473ea9ced93d5b55b5bc90015607b21b4dace0124d0e718e98), extranonce_size: 16, extranonce_prefix: B032(01000000), group_channel_id: 1)`,
+  share: (t, ds, ch, seq, diff = 9000) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: SubmitSharesExtended: valid share | downstream_id: ${ds}, channel_id: ${ch}, sequence_number: ${seq}, share_hash: ${hashFor(diff)}, share_work: 4377.0 ✅`,
+  ack: (t, ch, seq) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: SubmitSharesExtended: SubmitSharesSuccess(channel_id: ${ch}, last_sequence_number: ${seq}, new_submits_accepted_count: 10, new_shares_sum: 43770) ✅`,
+};
+// One miner's connection: its open lines, then shares every `every` ms.
+function session({ ds, ch, ident, ip, openAt, from, to, every = 4000, seq0 = 0, best }) {
+  const L = [POOL.addr(openAt - 300, ds, ip), POOL.openReq(openAt - 100, ident), POOL.openOk(openAt, ds, ch)];
+  let seq = seq0, n = 0;
+  for (let t = from; t <= to; t += every, seq++, n++) {
+    if (seq % 10 === 9) { L.push(POOL.ack(t, ch, seq)); continue; }   // every 10th: a batch ack, no share line
+    L.push(POOL.share(t, ds, ch, seq, best && n === 3 ? best : 9000));
+  }
+  return { lines: L, shares: seq - seq0, lastSeq: seq - 1 };
+}
+const sharesOnly = (o) => { const s = session(o); s.lines = s.lines.slice(3); return s; };
+
+// ---- the pool's monitoring API -----------------------------------------------
+function fakeMonitor() {
+  let clients = null;          // null: the API is down
+  const srv = http.createServer((req, res) => {
+    if (!clients) { req.socket.destroy(); return; }
+    const u = new URL(req.url, 'http://x');
+    res.setHeader('Content-Type', 'application/json');
+    if (u.pathname === '/api/v1/clients') {
+      return res.end(JSON.stringify({ items: Object.keys(clients).map((id) => ({ client_id: Number(id) })), total: Object.keys(clients).length }));
+    }
+    const m = u.pathname.match(/^\/api\/v1\/clients\/(\d+)\/channels$/);
+    if (m && clients[m[1]]) return res.end(JSON.stringify({ extended_channels: clients[m[1]], standard_channels: [] }));
+    res.statusCode = 404; res.end('{}');
+  });
+  const chan = (channel_id, user_identity, accepted, { rejected = 0, best = 0, work } = {}) => ({
+    channel_id, user_identity, nominal_hashrate: 5.45e12, shares_accepted: accepted, shares_rejected: rejected,
+    shares_rejected_by_reason: {}, best_diff: best, blocks_found: 0, target_hex: '00', expected_shares_per_minute: 18,
+    share_work_sum: work != null ? work : accepted * 4377,
+  });
+  return new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve({
+    port: srv.address().port, chan,
+    set: (c) => { clients = c; },
+    close: () => new Promise((r) => { srv.closeAllConnections && srv.closeAllConnections(); srv.close(r); }),
+  })));
+}
+
+// ---- the node ------------------------------------------------------------------
+function fakeNode({ tip = 942200, headers = {} } = {}) {
+  const calls = [];
+  const srv = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      let r = {}; try { r = JSON.parse(b); } catch (_) {}
+      const p = r.params || [];
+      calls.push(r.method);
+      let result = null, error = null;
+      switch (r.method) {
+        case 'getblockcount': result = tip; break;
+        case 'getblockchaininfo': result = { chain: 'main', blocks: tip, headers: tip, difficulty: 4.2e11, initialblockdownload: false, pruned: false }; break;
+        case 'validateaddress': result = { isvalid: true, address: p[0] }; break;
+        case 'getblockhash': result = p[0].toString(16).padStart(64, '0'); break;
+        case 'getblock': result = { hash: p[0], height: parseInt(p[0], 16), time: 1797700000, difficulty: 4.2e11, tx: ['cb'] }; break;
+        case 'getrawtransaction': result = { txid: p[0], vout: [{ n: 0, value: 3.125, scriptPubKey: { addresses: ['bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a'] } }] }; break;
+        case 'getblockheader': if (headers[p[0]] != null) result = { hash: p[0], confirmations: headers[p[0]] }; else error = { code: -5, message: 'Block not found' }; break;
+        default: error = { code: -32601, message: 'Method not found' };
+      }
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ result: error ? null : result, error, id: r.id }));
+    });
+  });
+  return new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve({ port: srv.address().port, calls, close: () => new Promise((r) => srv.close(r)) })));
+}
+
+// ---- the engine ----------------------------------------------------------------
+function freePort() {
+  return new Promise((res) => { const s = http.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+}
+function dataDir() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lsc-life-'));
+  fs.mkdirSync(path.join(root, 'pool', 'logs'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'pool', 'config'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'sv2'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'pool', 'config', 'bch_address'), ADDR);
+  fs.writeFileSync(path.join(root, 'sv2', 'payout_address'), ADDR);
+  fs.writeFileSync(path.join(root, 'sv2', 'pool-config.toml'), 'monitoring_cache_refresh_secs = 15\n');
+  fs.writeFileSync(path.join(root, 'sv2', 'pool_sv2.log'), '');
+  fs.writeFileSync(path.join(root, 'sv2', 'sv2_blocks.jsonl'), '');
+  return root;
+}
+async function boot(root, monPort, rpcPort) {
+  const port = await freePort();
+  const child = spawn(process.execPath, [SERVER], {
+    cwd: DASH,
+    env: Object.assign({}, process.env, {
+      PORT: String(port), POOL_LOGDIR: path.join(root, 'pool', 'logs'), SV2_DIR: path.join(root, 'sv2'),
+      RPC_HOST: '127.0.0.1', RPC_PORT: String(rpcPort), SV2_MON_URL: 'http://127.0.0.1:' + monPort, APP_PASSWORD: KEY,
+    }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  const req = (method, p, body) => new Promise((resolve) => {
+    const data = body ? JSON.stringify(body) : null;
+    const r = http.request({ host: '127.0.0.1', port, path: p, method, timeout: 8000,
+      headers: Object.assign({ 'content-type': 'application/json' }, method === 'POST' ? { 'x-api-key': KEY } : {}) }, (res) => {
+      let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => { try { resolve(JSON.parse(d)); } catch (_) { resolve(null); } });
+    });
+    r.on('error', () => resolve(null)); r.on('timeout', () => { r.destroy(); resolve(null); });
+    if (data) r.write(data); r.end();
+  });
+  for (let i = 0; i < 100 && !(await req('GET', '/health')); i++) await sleep(100);
+  return {
+    log: () => out, req,
+    status: () => req('GET', '/api/status'),
+    stop: () => new Promise((r) => { if (child.exitCode != null || child.signalCode != null) return r(); child.once('exit', r); child.kill(); }),
+  };
+}
+const append = (root, lines) => fs.appendFileSync(path.join(root, 'sv2', 'pool_sv2.log'), lines.join('\n') + '\n');
+const sv2Rows = (st) => ((st && st.workerList) || []).filter((w) => w.proto === 'SV2');
+const rowOf = (st, name) => sv2Rows(st).find((w) => w.name === name) || null;
+// what LoneStrike's dashboard makes of a row (api/src/cash/engine-bridge.js)
+const online = (w) => !!w && w.last > 0 && Date.now() - w.last * 1000 < 120000 && !w.idle;
+// the engine polls the pool's API every 10 s: wait for a poll after a change
+const apiPoll = () => sleep(12500);
+
+// =================================================================================
+async function scenario(name, fn) {
+  const mon = await fakeMonitor(), node = await fakeNode(fn.node || {}), root = dataDir();
+  const ctx = { root, mon, node, engines: [] };
+  ctx.boot = async () => { const e = await boot(root, mon.port, node.port); ctx.engines.push(e); return e; };
+  try { await fn(ctx); }
+  catch (e) { check(name, 'ran to the end', false, String(e && e.stack || e).slice(0, 600)); }
+  finally {
+    for (const e of ctx.engines) await e.stop();
+    await mon.close(); await node.close();
+    if (results.some((r) => r.scn === name && !r.ok)) {
+      const tail = ctx.engines.length ? ctx.engines[ctx.engines.length - 1].log().split('\n').slice(-15).join('\n   ') : '';
+      results.push({ scn: name, name: 'engine log (last lines)', ok: true, note: tail });
+    }
+  }
+}
+
+const S = {};
+
+// 1. Gavin's 2026-12-19: the app restarts; the same miner is back on the same id
+S['restart, the same miner back on the same id'] = async ({ root, mon, boot }) => {
+  const now = Date.now(), A = 'restart, the same miner back on the same id';
+  const a = session({ ds: 1, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: now - 900e3, from: now - 899e3, to: now - 60e3, seq0: 61000 });
+  append(root, [POOL.start(), ...a.lines]);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 3523, { rejected: 7, best: 8e6 })] });
+  const e = await boot();
+  await apiPoll();
+  let st = await e.status();
+  check(A, 'before: white1 on the Crew, online, at the pool API\'s count', online(rowOf(st, 'white1')) && rowOf(st, 'white1').accepted === 3523, rowOf(st, 'white1'));
+  // the pool restarts: its API down for a moment, then up with nobody yet
+  mon.set(null);
+  append(root, [POOL.stop(), POOL.start()]);
+  await sleep(6000);
+  mon.set({});
+  await apiPoll();
+  const t = Date.now();
+  const b = session({ ds: 1, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: t - 20e3, from: t - 19e3, to: t - 1e3, every: 3000 });
+  append(root, b.lines);
+  st = await e.status();
+  let w = rowOf(st, 'white1');
+  check(A, 'right after: white1 is online, counting the new channel\'s shares only', online(w) && w.accepted === b.shares - Math.floor(b.shares / 10), w);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', b.shares, { best: 2e6 })] });
+  await apiPoll();
+  st = await e.status();
+  w = rowOf(st, 'white1');
+  check(A, 'once the API lists it: still one white1 row, at the new channel\'s count', sv2Rows(st).filter((r) => r.name === 'white1').length === 1 && w && w.accepted === b.shares, sv2Rows(st));
+  check(A, 'with its IP', w && w.ip === '192.168.50.43', w && w.ip);
+};
+
+// 2. A different miner is first back on the reused id
+S['restart, a different miner first back on the reused id'] = async ({ root, mon, boot }) => {
+  const now = Date.now(), A = 'restart, a different miner first back on the reused id';
+  const a = session({ ds: 1, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: now - 900e3, from: now - 899e3, to: now - 60e3, seq0: 61000 });
+  append(root, [POOL.start(), ...a.lines]);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 3523, { best: 8e6 })] });
+  const e = await boot();
+  await apiPoll();
+  mon.set({});                                  // restarted: nobody yet
+  append(root, [POOL.stop(), POOL.start()]);
+  await apiPoll();
+  const t = Date.now();
+  const bk = session({ ds: 1, ch: 2, ident: 'qq.black2', ip: '192.168.50.44', openAt: t - 25e3, from: t - 24e3, to: t - 1e3, every: 3000 });
+  const wh = session({ ds: 2, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: t - 22e3, from: t - 21e3, to: t - 2e3, every: 3000 });
+  append(root, [...bk.lines, ...wh.lines].sort());
+  let st = await e.status();
+  const b = sv2Rows(st).find((r) => r.ip === '192.168.50.44');
+  check(A, 'before the API lists them: the miner on the reused id is black2, with its own count', b && b.name === 'black2' && b.accepted < 50, b);
+  mon.set({ 1: [mon.chan(2, 'qq.black2', bk.shares)], 2: [mon.chan(2, 'qq.white1', wh.shares)] });
+  await apiPoll();
+  st = await e.status();
+  const w = rowOf(st, 'white1'), k = rowOf(st, 'black2');
+  check(A, 'after: black2 at .44 and white1 at .43, both online, each at its own count',
+    online(w) && online(k) && w.ip === '192.168.50.43' && k.ip === '192.168.50.44' && w.accepted === wh.shares && k.accepted === bk.shares, sv2Rows(st));
+};
+
+// 3. "Reset share stats", then a reconnect, then a pool restart
+S['reset share counts, then a reconnect and a pool restart'] = async ({ root, mon, boot }) => {
+  const now = Date.now(), A = 'reset share counts, then a reconnect and a pool restart';
+  const a = session({ ds: 1, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: now - 900e3, from: now - 899e3, to: now - 90e3, seq0: 100 });
+  append(root, [POOL.start(), ...a.lines]);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 3523)] });
+  const e = await boot();
+  await apiPoll();
+  await e.status();
+  const r = await e.req('POST', '/api/reset', { scope: 'all', kind: 'counts' });
+  let st = await e.status();
+  check(A, 'the reset: white1 reads 0', r && r.ok && rowOf(st, 'white1') && rowOf(st, 'white1').accepted === 0, [r, rowOf(st, 'white1')]);
+  // the miner drops and reconnects: a new connection, the same pool
+  let t = Date.now();
+  const c = session({ ds: 3, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: t - 30e3, from: t - 29e3, to: t - 1e3, every: 2000 });
+  append(root, c.lines);
+  mon.set({ 3: [mon.chan(2, 'qq.white1', c.shares)] });
+  await apiPoll();
+  st = await e.status();
+  let w = rowOf(st, 'white1');
+  check(A, 'after a reconnect: the new connection\'s shares count (not held at 0 by the reset)', w && w.accepted === c.shares, w);
+  // the pool restarts (an app update)
+  mon.set({});
+  append(root, [POOL.stop(), POOL.start()]);
+  await apiPoll();
+  t = Date.now();
+  const d = session({ ds: 1, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: t - 30e3, from: t - 29e3, to: t - 1e3, every: 2000 });
+  append(root, d.lines);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', d.shares)] });
+  await apiPoll();
+  st = await e.status();
+  w = rowOf(st, 'white1');
+  check(A, 'after a pool restart: counting again from the restart', w && w.accepted === d.shares && online(w), w);
+};
+
+// 4. The engine alone restarts (an engine-only update): the reset still holds
+S['the engine restarts on its own: a count reset still holds'] = async ({ root, mon, boot }) => {
+  const now = Date.now(), A = 'the engine restarts on its own: a count reset still holds';
+  const a = session({ ds: 1, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: now - 900e3, from: now - 899e3, to: now - 60e3, seq0: 100 });
+  append(root, [POOL.start(), ...a.lines]);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 3523)] });
+  let e = await boot();
+  await apiPoll();
+  await e.status();
+  await e.req('POST', '/api/reset', { scope: 'all', kind: 'counts' });
+  const t = Date.now();
+  const more = sharesOnly({ ds: 1, ch: 2, ident: '', ip: '', openAt: 0, from: t - 50e3, to: t - 1e3, every: 2000, seq0: 2000 });
+  append(root, more.lines);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 3523 + more.shares)] });
+  await apiPoll();
+  let st = await e.status();
+  const before = rowOf(st, 'white1');
+  await e.stop();
+  e = await boot();
+  await apiPoll();
+  st = await e.status();
+  const w = rowOf(st, 'white1');
+  check(A, 'the same channel, after the engine restarts: the count since the reset, not since the channel opened',
+    before && w && w.accepted === more.shares && before.accepted === more.shares, { before, after: w });
+};
+
+// 5. "Reset best", then a pool restart: the new channel's bests are new
+S['reset best, then a pool restart'] = async ({ root, mon, boot }) => {
+  const now = Date.now(), A = 'reset best, then a pool restart';
+  const a = session({ ds: 1, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: now - 900e3, from: now - 899e3, to: now - 60e3, seq0: 100 });
+  append(root, [POOL.start(), ...a.lines]);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 3523, { best: 9e9 })] });
+  const e = await boot();
+  await apiPoll();
+  await e.status();
+  await e.req('POST', '/api/reset', { scope: 'all', kind: 'best' });
+  let st = await e.status();
+  check(A, 'the reset: white1\'s best is cleared', rowOf(st, 'white1') && !(rowOf(st, 'white1').best > 9001), rowOf(st, 'white1'));
+  mon.set({});
+  append(root, [POOL.stop(), POOL.start()]);
+  await apiPoll();
+  const t = Date.now();
+  const b = session({ ds: 1, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: t - 30e3, from: t - 29e3, to: t - 1e3, every: 2000 });
+  append(root, b.lines);
+  // its best share was one the log has no line for (the batch-acknowledged tenth): only the API knows it
+  mon.set({ 1: [mon.chan(2, 'qq.white1', b.shares, { best: 4.4e7 })] });
+  await apiPoll();
+  st = await e.status();
+  const w = rowOf(st, 'white1');
+  check(A, 'the new channel\'s best, from the API, counts (it is below the old record, and after the reset)', w && Math.round(w.best) === 4.4e7, w);
+};
+
+// 6. A miner whose shares the log does not show (regtest: every share a block)
+S['a miner the pool API sees mining, with no share lines'] = async ({ root, mon, boot }) => {
+  const A = 'a miner the pool API sees mining, with no share lines';
+  const t = Date.now();
+  append(root, [POOL.start(), POOL.addr(t - 5000, 1, '192.168.50.45'), POOL.openReq(t - 4000, 'qq.bitaxe3'), POOL.openOk(t - 3900, 1, 1)]);
+  mon.set({ 1: [mon.chan(1, 'qq.bitaxe3', 4)] });
+  const e = await boot();
+  await apiPoll();
+  mon.set({ 1: [mon.chan(1, 'qq.bitaxe3', 9)] });
+  await apiPoll();
+  const st = await e.status();
+  const w = rowOf(st, 'bitaxe3');
+  check(A, 'it is on the Crew, online, at the API\'s count', online(w) && w.accepted === 9 && w.ip === '192.168.50.45', sv2Rows(st));
+};
+
+// 7. Blocks: a refused submission is not a found block; a lost one is orphaned
+const H = (n) => n.toString(16).padStart(64, '0');
+const orphanHeaders = { [H(0xa1)]: -1, [H(0xa2)]: 12, [H(0xa3)]: 2 };
+const blocksScenario = async ({ root, mon, boot }) => {
+  const A = 'blocks: refused, lost, kept';
+  fs.writeFileSync(path.join(root, 'pool', 'config', 'blocks.json'), JSON.stringify({ lastScanned: 942199, blocks: [
+    { height: 942100, hash: H(0xa1), time: 1797600000, worker: 'SV2', state: 'confirmed', source: 'sv2-bridge', best: 1, solveDiff: 1 },
+    { height: 942101, hash: H(0xa2), time: 1797600600, worker: 'SV2', state: 'inconclusive', source: 'sv2-bridge', best: 1, solveDiff: 1 },
+    { height: 942198, hash: H(0xa3), time: 1797660000, worker: 'SV2', state: 'confirmed', source: 'sv2-bridge', best: 1, solveDiff: 1 },
+    { height: 942050, hash: H(0xb1), time: 1797500000, worker: 'SV2', state: 'high-hash', source: 'sv2-bridge', best: 1, solveDiff: 1 },
+  ] }));
+  fs.writeFileSync(path.join(root, 'sv2', 'sv2_blocks.jsonl'), [
+    { height: 942150, hash: H(0xc1), time: 1797630000, result: 'bad-prevblk' },
+    { height: 942160, hash: H(0xc2), time: 1797636000, result: 'accepted' },
+  ].map((r) => JSON.stringify(r)).join('\n') + '\n');
+  mon.set({});
+  const e = await boot();
+  await sleep(11000);                      // the first block scan runs 8 s after start
+  const st = await e.status();
+  const by = (h) => (st && st.blockList || []).find((b) => b.height === h);
+  check(A, 'a submission the node refused (bad-prevblk) is not listed', !by(942150), by(942150));
+  check(A, 'one an earlier version listed (high-hash) is taken off', !by(942050), by(942050));
+  check(A, 'the accepted one is', by(942160) && by(942160).state === 'confirmed', by(942160));
+  check(A, 'a block off the main chain, six deep, is orphaned', by(942100) && by(942100).state === 'orphaned', by(942100));
+  check(A, 'an inconclusive one the chain kept is confirmed', by(942101) && by(942101).state === 'confirmed', by(942101));
+  check(A, 'one only two deep is not judged yet', by(942198) && by(942198).state === 'confirmed', by(942198));
+};
+blocksScenario.node = { tip: 942200, headers: orphanHeaders };
+S['blocks: refused, lost, kept'] = blocksScenario;
+
+(async () => {
+  const only = process.argv[2];
+  const names = Object.keys(S).filter((n) => !only || n.includes(only));
+  await Promise.all(names.map((n) => scenario(n, S[n])));
+  let failed = 0;
+  for (const n of names) {
+    console.log(n);
+    for (const r of results.filter((x) => x.scn === n)) {
+      if (r.note !== undefined) { console.log('   ' + r.note); continue; }
+      console.log((r.ok ? '  ok   ' : '  FAIL ') + r.name + (r.ok ? '' : '  -> ' + JSON.stringify(r.detail).slice(0, 500)));
+      if (!r.ok) failed++;
+    }
+  }
+  console.log(failed ? `\n${failed} FAILED` : '\nall SV2 lifecycle checks passed');
+  process.exit(failed ? 1 : 0);
+})();

@@ -343,7 +343,19 @@ async function sv2ApiPoll() {
         }
       } catch (_) {}
     }
-    if (Object.keys(next).length) sv2Api.channels = next;
+    // 1.5.11: the pool's answer replaces the last one, an empty one too: a
+    // pool that has just restarted lists nobody yet, and through 1.5.10 the
+    // answer from before the restart stayed in place, so the first miner back
+    // on a reused id was shown with the old one's name and share count. A
+    // client whose channels could not be read keeps its last ones until the
+    // next poll (a failed read proves nothing).
+    const keepFailed = {};
+    for (const [k, v] of Object.entries(sv2Api.channels)) {
+      const cid = k.split(':')[0];
+      if (listed.has(cid) && !fetched.has(cid) && !(k in next)) keepFailed[k] = v;
+    }
+    sv2Api.channels = Object.assign(next, keepFailed);
+    sv2Api.ok = Date.now();
     // gone since the last poll: its client left the list, or the client was
     // read in full and the channel was not on it (a failed read proves nothing)
     const closed = new Set();
@@ -470,10 +482,61 @@ function sv2SaveResets() { try { fs.writeFileSync(SV2_RESETS_FILE, JSON.stringif
 // Baseline the API value at reset; only a value EXCEEDING the baseline is a
 // genuinely new record. (Post-reset bests below the old record come from the
 // share-level log ingest, which honors reset markers precisely.)
+//
+// 1.5.11: one baseline per CHANNEL, not per worker name. The pool's counters
+// and best belong to a channel and start over with the next one -- a
+// reconnect, or every channel after a pool restart, which an app update is.
+// Kept per name (through 1.5.10), the baseline of the channel open at the
+// reset held the next channel of that name down: its share count read 0, and
+// Strike Velocity's SV2 bars lay flat, until it climbed past the old count.
+// A baseline holds only while its channel does: one opened after the reset,
+// or whose own API counter went below what it was at the reset (the pool
+// reused its id), owes the reset nothing. Shape, both files:
+//   { v: 2, chans: { "downstream:channel": { a, r, b, api, at } } }
+//   a, r: accepted/rejected at the reset (counts)  b: the API's best (best)
+//   api: the API's accepted at the reset (null: no API then)  at: reset time (s)
+// An older file (keyed by name) is dropped: every channel it was taken on
+// has been replaced -- the update that brings this restarts the pool.
+const SV2_PROC_START = Date.now();
+function sv2LoadBases(file) {
+  try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); if (j && j.v === 2 && j.chans && typeof j.chans === 'object') return j.chans; } catch (_) {}
+  return {};
+}
+function sv2SaveBases(file, chans) {
+  try { fs.writeFileSync(file + '.tmp', JSON.stringify({ v: 2, chans })); fs.renameSync(file + '.tmp', file); } catch (_) {}
+}
 const SV2_API_BASE_FILE = path.join(SV2_DIR, 'sv2_api_base.json');
-let sv2ApiBase = (() => { try { return JSON.parse(fs.readFileSync(SV2_API_BASE_FILE, 'utf8')) || {}; } catch (_) { return {}; } })();
+let sv2ApiBase = sv2LoadBases(SV2_API_BASE_FILE);
 let sv2ApiLast = {};   // name -> highest api.best seen this process
-function sv2SaveApiBase() { try { fs.writeFileSync(SV2_API_BASE_FILE, JSON.stringify(sv2ApiBase)); } catch (_) {} }
+function sv2SaveApiBase() { sv2SaveBases(SV2_API_BASE_FILE, sv2ApiBase); }
+// (Chris #1, below: the share counts' own; initialised at declaration --
+// loaded later, it once hit the TDZ and crashed the dashboard at boot)
+const SV2_CNT_BASE_FILE = path.join(SV2_DIR, 'sv2_count_base.json');
+let sv2CntBase = sv2LoadBases(SV2_CNT_BASE_FILE);
+function sv2SaveCntBase() { sv2SaveBases(SV2_CNT_BASE_FILE, sv2CntBase); }
+// The baseline a reset left on this channel, or null: none, or one that
+// belonged to an earlier channel on the same id (dropped here).
+function sv2BaseFor(map, cid, ch) {
+  const b = map[cid];
+  if (!b) return null;
+  const api = sv2Api.channels[cid];
+  const newer = (ch.openMs || 0) > (Number(b.at) || 0) * 1000;
+  const restarted = api && b.api != null && api.accepted < Number(b.api);
+  if (newer || restarted) {
+    delete map[cid];
+    if (map === sv2CntBase) sv2SaveCntBase(); else sv2SaveApiBase();
+    return null;
+  }
+  return b;
+}
+function sv2MoveBases(from, to) {
+  if (sv2CntBase[from]) { sv2CntBase[to] = sv2CntBase[from]; delete sv2CntBase[from]; sv2SaveCntBase(); }
+  if (sv2ApiBase[from]) { sv2ApiBase[to] = sv2ApiBase[from]; delete sv2ApiBase[from]; sv2SaveApiBase(); }
+}
+function sv2DropBases(cid) {
+  if (sv2CntBase[cid]) { delete sv2CntBase[cid]; sv2SaveCntBase(); }
+  if (sv2ApiBase[cid]) { delete sv2ApiBase[cid]; sv2SaveApiBase(); }
+}
 // Chris (2026-07-28): round effort "reset and came back" -- 101% shown 100
 // minutes after a block his ~2 PH/s could only have re-earned ~3G of. The
 // ingest replays the log tail on every dashboard restart (offset starts at
@@ -525,17 +588,14 @@ function sv2SaveBest()   { try { fs.writeFileSync(SV2_BEST_FILE,   JSON.stringif
 function sv2ResetTs(name) { return Math.max(Number(sv2Resets[name]) || 0, Number(sv2Resets.__all__) || 0); }
 // Chris #1: an individual reset must also clear that worker's displayed
 // accepted/rejected. Counters are cumulative since the channel opened, so a
-// reset stores a baseline and rows report the delta.
-const SV2_CNT_BASE_FILE = path.join(SV2_DIR, 'sv2_count_base.json');
-let sv2CntBase = (() => {            // initialise AT declaration: loading
-  try { return JSON.parse(fs.readFileSync(SV2_CNT_BASE_FILE, 'utf8')) || {}; }  // it earlier hit the TDZ
-  catch (_) { return {}; }           // and crashed the dashboard at boot
-})();
-function sv2SaveCntBase() { try { fs.writeFileSync(SV2_CNT_BASE_FILE, JSON.stringify(sv2CntBase)); } catch (_) {} }
+// reset stores a baseline and rows report the delta -- per channel since
+// 1.5.11 (see sv2BaseFor above).
 function sv2ApplyCountReset(scope) {
-  for (const ch of Object.values(sv2State.channels)) {
+  const now = Math.floor(Date.now() / 1000);
+  for (const [cid, ch] of Object.entries(sv2State.channels)) {
     if (scope === 'all' || ch.name === scope) {
-      sv2CntBase[ch.name] = { accepted: ch.accepted || 0, rejected: ch.rejected || 0 };
+      const api = sv2Api.channels[cid];
+      sv2CntBase[cid] = { a: ch.accepted || 0, r: ch.rejected || 0, api: api ? api.accepted : null, at: now };
     }
   }
   if (scope === 'all') {
@@ -544,10 +604,16 @@ function sv2ApplyCountReset(scope) {
   sv2SaveCntBase();
   try { workersSave(); } catch (_) {}
 }
-function sv2CntFor(ch) {
-  const b = sv2CntBase[ch.name] || { accepted: 0, rejected: 0 };
-  return { accepted: Math.max(0, (ch.accepted || 0) - (b.accepted || 0)),
-           rejected: Math.max(0, (ch.rejected || 0) - (b.rejected || 0)) };
+function sv2CntFor(cid, ch) {
+  const b = sv2BaseFor(sv2CntBase, cid, ch);
+  return { accepted: Math.max(0, (ch.accepted || 0) - (b ? Number(b.a) || 0 : 0)),
+           rejected: Math.max(0, (ch.rejected || 0) - (b ? Number(b.r) || 0 : 0)) };
+}
+// The best the pool's API may show for a channel without it being a record
+// from before a reset: what it was at the reset, while that channel lasts.
+function sv2ApiFloor(cid, ch) {
+  const b = sv2BaseFor(sv2ApiBase, cid, ch);
+  return b ? Number(b.b) || 0 : 0;
 }
 function sv2ApplyReset(scope) {
   const now = Math.floor(Date.now() / 1000);
@@ -558,13 +624,15 @@ function sv2ApplyReset(scope) {
   for (const n of Object.keys(sv2BestP)) {
     if (scope === 'all' || n === scope) delete sv2BestP[n];
   }
-  // freeze the translator's cumulative best as the new floor for this scope
-  const names = new Set(Object.values(sv2State.channels).map((c) => c.name));
-  for (const n of Object.keys(sv2ApiLast)) names.add(n);
-  for (const n of names) {
-    if (scope === 'all' || n === scope) {
-      sv2ApiBase[n] = Math.max(Number(sv2ApiBase[n]) || 0, Number(sv2ApiLast[n]) || 0);
-    }
+  // freeze each channel's cumulative API best as its new floor: the API's
+  // own value when it has one for the channel, else the highest it has shown
+  // for that name (with neither, nothing it shows later is known to be new)
+  for (const [cid, ch] of Object.entries(sv2State.channels)) {
+    if (scope !== 'all' && ch.name !== scope) continue;
+    const api = sv2Api.channels[cid];
+    const b = api ? Math.max(Number(api.best) || 0, Number((sv2ApiBase[cid] || {}).b) || 0)
+                  : (Number(sv2ApiLast[ch.name]) || Number.MAX_VALUE);
+    sv2ApiBase[cid] = { b, api: api ? api.accepted : null, at: now };
   }
   sv2SaveApiBase();
   sv2SaveResets(); sv2SaveBest();
@@ -730,8 +798,11 @@ function sv2Opened(cid, tsMs) {
   if (!Number.isFinite(tsMs)) return sv2Chan(cid);
   if (ch && Math.max(ch.openMs || 0, ch.lastMs || 0) >= tsMs) return null;
   if (ch && (ch.openMs || ch.lastMs || ch.accepted || ch.rejected)) {
-    sv2State.channels['was-' + String(cid).replace(':', '.') + '-' + (ch.openMs || ch.lastMs)] = ch;
+    const was = 'was-' + String(cid).replace(':', '.') + '-' + (ch.openMs || ch.lastMs);
+    sv2State.channels[was] = ch;
     delete sv2State.channels[cid];
+    // its reset baselines go with it (1.5.11): they are that channel's
+    sv2MoveBases(cid, was);
   }
   ch = sv2Chan(cid);
   ch.openMs = tsMs;
@@ -760,21 +831,33 @@ function sv2Ingest() {
   if (st.size < sv2State.offset) sv2State.offset = 0;          // rotated
   if (st.size === sv2State.offset) return;
   let start = sv2State.offset;
-  if (st.size - start > 4 * 1024 * 1024) start = st.size - 4 * 1024 * 1024;
+  const behind = st.size - start > 4 * 1024 * 1024;
+  if (behind) start = st.size - 4 * 1024 * 1024;
   let fd, chunk;
   try {
     fd = fs.openSync(SV2_LOG_FILE, 'r');
     const buf = Buffer.alloc(st.size - start);
-    fs.readSync(fd, buf, 0, buf.length, start);
-    chunk = buf.toString('utf8');
+    const got = fs.readSync(fd, buf, 0, buf.length, start);
+    // 1.5.11: whole lines only. The pool may be part-way through writing its
+    // last line; through 1.5.10 that line was read in two halves, one pass
+    // each, and a share, a channel's name or a miner's IP cut in two was
+    // lost. Read up to the last newline and leave the rest for the next pass.
+    // A read that starts mid-file (over 4 MB behind) starts at a whole line.
+    if (!(got > 0)) return;
+    const last = buf.lastIndexOf(10, got - 1);
+    if (last < 0) return;                            // no whole line yet
+    const first = behind ? buf.indexOf(10) + 1 : 0;
+    chunk = first <= last ? buf.toString('utf8', first, last + 1) : '';
+    sv2State.offset = start + last + 1;
   } catch (_) { return; } finally { try { if (fd !== undefined) fs.closeSync(fd); } catch (_) {} }
-  sv2State.offset = st.size;
   const nowS = Math.floor(Date.now() / 1000);
   for (const line of chunk.split('\n')) {
     // a new pool_sv2 numbers its connections from 1 again: the last one's IPs
-    // would land on whichever miners get those numbers now
+    // would land on whichever miners get those numbers now, and its API's
+    // last answer on whichever channels do (1.5.11)
     if (line.includes('[entrypoint] starting pool_sv2') || line.includes('[entrypoint] pool_sv2 stopped')) {
       if (sv2Ips.size) { sv2Ips.clear(); sv2SaveIps(); }
+      sv2Api.channels = {};
     }
     const am = SV2_RE_ADDR.exec(line);
     if (am) {
@@ -841,9 +924,16 @@ function sv2Ingest() {
       const cm = line.match(/channel_id[=:\s]+(\d+)/);
       if (dm && cm) {
         const ch2 = sv2Chan(dm[1] + ':' + cm[1]);
-        ch2.rejected++;
-        const rm = line.match(/error_code[=:\s]+([a-zA-Z-]+)/);
-        ch2.lastReject = (rm ? rm[1] : 'invalid') + ' @ ' + line.slice(0, 19);
+        // 1.5.11: a reject read again (the log rescanned after its in-place
+        // rotation) is not a new one, and one from before the channel opened
+        // was the last session's: by time, as shares are. Through 1.5.10 each
+        // rescan counted every reject in the kept part of the log again.
+        if (!(Number.isFinite(lineMs) && lineMs <= Math.max(ch2.lastRejMs || 0, (ch2.openMs || 0) - 1))) {
+          ch2.rejected++;
+          if (Number.isFinite(lineMs)) ch2.lastRejMs = lineMs;
+          const rm = line.match(/error_code[=:\s]+([a-zA-Z-]+)/);
+          ch2.lastReject = (rm ? rm[1] : 'invalid') + ' @ ' + line.slice(0, 19);
+        }
       }
     }
     const m = line.match(SV2_RE_SHARE);
@@ -858,8 +948,11 @@ function sv2Ingest() {
     // Crew showed it offline with its last share frozen at the restart, until
     // the new numbers climbed past the old ones, hours later. Lines without a
     // time fall back to the numbers.
+    // (1.5.11: and a share from before the channel opened -- the last
+    // session's, read again before this one has a share of its own -- is not
+    // this channel's)
     if (Number.isFinite(lineMs)) {
-      if (lineMs < (ch.lastMs || 0) || (lineMs === ch.lastMs && seq <= ch.maxSeq)) continue;
+      if (lineMs < Math.max(ch.lastMs || 0, ch.openMs || 0) || (lineMs === ch.lastMs && seq <= ch.maxSeq)) continue;
     } else if (seq <= ch.maxSeq) continue;
     ch.maxSeq = seq;
     if (Number.isFinite(lineMs)) ch.lastMs = lineMs;
@@ -907,12 +1000,28 @@ setInterval(() => {
       // contributors keep the full TTL.
       const ghost = !(ch.accepted > 0) && !(ch.best > 0);
       const ttl = ghost ? 180 : (fb ? Math.min(TTL, 300) : TTL);
-      if (!ch.last || nowS - ch.last > (ghost ? ttl : ttl + 600)) {
+      // 1.5.11: last contact is the last share, or for a channel that has
+      // none yet the moment it opened. Through 1.5.10 a channel without a
+      // share was swept at once ("!ch.last"): a miner that connected seconds
+      // before a sweep lost the record that carried its name and came back
+      // with its first share as "sv2-3.2".
+      const seen = ch.last || Math.floor((ch.openMs || 0) / 1000) || ch.firstSeen || 0;
+      if (nowS - seen > (ghost ? ttl : ttl + 600)) {
         delete sv2State.channels[cid];
+        sv2DropBases(cid);
         if (fb && sv2BestP[ch.name]) { delete sv2BestP[ch.name]; dirty = true; }
       }
     }
     if (dirty) sv2SaveBest();
+    // a reset's baselines for channels gone for good (once the log tail has
+    // been read: a channel still mining has its record back by then)
+    if (Date.now() - SV2_PROC_START > 600000) {
+      let gone = false;
+      for (const map of [sv2CntBase, sv2ApiBase]) {
+        for (const k of Object.keys(map)) if (!sv2State.channels[k]) { delete map[k]; gone = true; }
+      }
+      if (gone) { sv2SaveCntBase(); sv2SaveApiBase(); }
+    }
   } catch (_) {}
 }, 120000);
 
@@ -1004,6 +1113,38 @@ function sv2Stats() {
     if (ts < cutoff || !(diff > 0)) continue;
     (winDiffs[c] || (winDiffs[c] = [])).push(diff);
   }
+  // The pool's API first, for every record, before the roster below decides
+  // who is on it (1.5.11; it was merged only into rows already listed). Its
+  // counters are the channel's own since it opened, and growth in them is a
+  // share as surely as a log line is: a miner whose share lines the log does
+  // not show (lost to a rotation, or on regtest, where every share is a
+  // block and no "valid share" line is written) still reads as mining.
+  const apiS = Math.floor(((sv2Api.ok || 0) - SV2_API_LAG_MS) / 1000);
+  for (const [cid, ch] of Object.entries(sv2State.channels)) {
+    const api = sv2Api.channels[cid];
+    if (!api) continue;
+    if (api.identity) {
+      const dot = api.identity.lastIndexOf('.');
+      ch.name = (dot > 0 && dot < api.identity.length - 1) ? api.identity.slice(dot + 1) : api.identity;
+    }
+    if (Number.isFinite(ch.apiAcc) && api.accepted < ch.apiAcc) {
+      // the pool's counter went back: a new channel on a reused id whose open
+      // line the log has not shown -- from here its counts are its own
+      ch.accepted = api.accepted; ch.rejected = api.rejected;
+    }
+    const grew = Number.isFinite(ch.apiAcc) ? api.accepted > ch.apiAcc
+      : api.accepted > 0 && ch.openMs > 0 && apiS * 1000 >= ch.openMs - 1000 && apiS * 1000 - ch.openMs < 180000;
+    if (grew && apiS > 0) ch.last = Math.max(ch.last || 0, Math.min(apiS, nowS));
+    ch.apiAcc = api.accepted;
+    if (api.accepted > ch.accepted) ch.accepted = api.accepted;
+    if (api.rejected > ch.rejected) ch.rejected = api.rejected;
+    if (api.best > 0) {
+      sv2ApiLast[ch.name] = Math.max(Number(sv2ApiLast[ch.name]) || 0, api.best);
+      // import only a value that BEATS the reset-time baseline: the old
+      // '* 0' guard was always-true and resurrected pre-reset bests.
+      if (api.best > sv2ApiFloor(cid, ch) && api.best > ch.best) ch.best = api.best;
+    }
+  }
   const workerList = [];
   let best = 0, accepted = 0, rejected = 0, totHs = 0;
   for (const [cid, ch] of Object.entries(sv2State.channels)) {
@@ -1036,20 +1177,6 @@ function sv2Stats() {
     accepted += ch.accepted; rejected += ch.rejected;
     const buckets = chanBuckets(cid);
     const api = sv2Api.channels[cid];
-    if (api) {
-      if (api.identity) {
-        const dot = api.identity.lastIndexOf('.');
-        ch.name = (dot > 0 && dot < api.identity.length - 1) ? api.identity.slice(dot + 1) : api.identity;
-      }
-      if (api.accepted > ch.accepted) ch.accepted = api.accepted;
-      if (api.rejected > ch.rejected) ch.rejected = api.rejected;
-      if (api.best > 0) {
-        sv2ApiLast[ch.name] = Math.max(Number(sv2ApiLast[ch.name]) || 0, api.best);
-        // import only a value that BEATS the reset-time baseline: the old
-        // '* 0' guard was always-true and resurrected pre-reset bests.
-        if (api.best > (Number(sv2ApiBase[ch.name]) || 0) && api.best > ch.best) ch.best = api.best;
-      }
-    }
     // Feed the unified rings from the existing per-minute estimator. buckets
     // are [t-5min .. t-1min]; index 4 is the current partial minute, so only
     // 0..3 are complete. Writing them keyed by minute-epoch is idempotent
@@ -1081,6 +1208,7 @@ function sv2Stats() {
       }
     }
     const hr = fmtHs(cHs);
+    const cnt = sv2CntFor(cid, ch);
     // UNIFIED SCHEMA -- identical field set to the SV1 rows in readWorkers().
     workerList.push({
       name: ch.name, proto: 'SV2',
@@ -1088,8 +1216,8 @@ function sv2Stats() {
       ip: String(cid).includes(':') ? (sv2Ips.get(String(cid).split(':')[0]) || null) : null,
       conns: 1,
       declared: api ? api.nominal : null,
-      accepted: sv2CntFor(ch).accepted,
-      rejected: sv2CntFor(ch).rejected,
+      accepted: cnt.accepted,
+      rejected: cnt.rejected,
       rejectReasons: api ? api.reasons : null,
       hashrate: hr.val + ' ' + hr.unit,       // display string (unchanged)
       hs: ex ? ex.win : unifiedHashrate(rk),  // {1m,5m,1h,1d} in H/s
@@ -1549,10 +1677,34 @@ function healFromBlockFiles() {
 // already found, so if the scan missed (address-form mismatch, node hiccup,
 // anything), the block silently never appeared: Chris's 959807 sat in the
 // jsonl while Blocks Found stayed at 2. Upsert, never just decorate.
+// 1.5.11: a block the node REFUSED is not one we found. The bridge records
+// every answer the node gives (accepted, duplicate, inconclusive -- a valid
+// block that is not, or not yet, on the main chain -- or a reason it was
+// refused: high-hash, bad-prevblk, bad-txnmrklroot...). Through 1.5.10 a
+// refused one was listed in Blocks Found under its reason as the state, set
+// off the celebration and the webhook, and reset the round. It is logged
+// once and left out; one an earlier version listed is taken back off.
 function mergeSv2FoundBlocks() {
+  const FOUND = new Set(['accepted', 'duplicate', 'inconclusive', 'duplicate-inconclusive']);
+  const logged = mergeSv2FoundBlocks.refused || (mergeSv2FoundBlocks.refused = new Set());
   let added = 0;
+  const before = blockState.blocks.length;
+  blockState.blocks = blockState.blocks.filter((b) => !(b.source === 'sv2-bridge' &&
+    !['confirmed', 'inconclusive', 'duplicate-inconclusive', 'orphaned'].includes(String(b.state))));
+  if (blockState.blocks.length !== before) {
+    console.log(`[LoneStrike Cash] ${before - blockState.blocks.length} refused block submission(s) taken off Blocks Found`);
+    added++;   // saves the record below
+  }
   for (const rec of sv2Blocks()) {
     if (!(rec.height > 0)) continue;
+    if (!FOUND.has(String(rec.result == null ? 'accepted' : rec.result))) {
+      const k = rec.height + ':' + rec.hash;
+      if (!logged.has(k)) {
+        logged.add(k);
+        console.log(`[LoneStrike Cash] SV2 block submission at height ${rec.height} was refused by the node (${rec.result}): not a found block`);
+      }
+      continue;
+    }
     const b = blockState.blocks.find((x) =>
       (rec.hash && x.hash === rec.hash) || x.height === rec.height);
     if (b) {
@@ -1734,6 +1886,30 @@ async function scanBlocks() {
       const w = solveWorkerFromBlocks(b.height) || solveWorkerFromLog(b.height);
       if (w) b.worker = w;
     }
+    // 1.5.11: an SV2 block the node took but the chain did not keep (another
+    // block won its height) is orphaned, not found. asicseer marks its own
+    // (its block files); the SV2 ones were "confirmed" forever. Judged only
+    // six blocks deep on a node that is not catching up, so a node still
+    // rebuilding its chain never makes one look lost.
+    if (!nodeSyncing) {
+      let asked = 0;
+      for (const b of blockState.blocks) {
+        if (asked >= 10) break;
+        if (!b.hash || b.state === 'orphaned' || !(b.worker === 'SV2' || b.source === 'sv2-bridge')) continue;
+        if (b.checkedDeep || !(tip - b.height >= 6) || tip - b.height > 2000) continue;
+        asked++;
+        try {
+          const hd = await rpc('getblockheader', [b.hash, true]);
+          if (hd && hd.confirmations === -1) {
+            b.state = 'orphaned';
+            console.log(`[LoneStrike Cash] block ${b.height} (${b.hash}) is not on the main chain: orphaned`);
+          } else if (hd && hd.confirmations >= 6) {
+            if (b.state === 'inconclusive' || b.state === 'duplicate-inconclusive') b.state = 'confirmed';
+            b.checkedDeep = true;
+          }
+        } catch (_) { /* unknown to the node, or the node is busy: next pass */ }
+      }
+    }
     mergeSv2FoundBlocks();
     healFromBlockFiles();
     saveBlocks();
@@ -1824,13 +2000,18 @@ app.get('/api/status', async (_req, res) => {
     // ANY of it: two blocks landed with no effort, and the heal (gated
     // downstream on pendingEffortShares) could never fill old dashes
     // either. A found block is a pool event, not an SV2 event.
-    if (out.blockList.length !== sv2State.lastBlockCount) {
+    // (1.5.11: counted over every block recorded, not the 200 newest the
+    // page is sent -- past 200 a new block changed nothing here -- and only
+    // a count that went UP is a new block: one that went down is a refused
+    // submission an earlier version had listed, taken off)
+    const allBlocks = blockState.blocks;
+    if (allBlocks.length !== sv2State.lastBlockCount) {
         // an EXTERNAL block (paid our address, solved elsewhere) must not
         // reset the local round: our miners' shares are still climbing
         // toward OUR block
-        const localCount = out.blockList.filter((b) => !b.external).length;
-        if (localCount === (sv2State.lastLocalCount ?? localCount) && sv2State.lastBlockCount >= 0) {
-          sv2State.lastBlockCount = out.blockList.length;
+        const localCount = allBlocks.filter((b) => !b.external).length;
+        if (localCount <= (sv2State.lastLocalCount ?? localCount) && sv2State.lastBlockCount >= 0) {
+          sv2State.lastBlockCount = allBlocks.length;
           sv2State.lastLocalCount = localCount;
         } else if (sv2State.lastBlockCount >= 0) {
           console.log('[LoneStrike Cash] local block detected: round + bests reset (' + (sv2State.lastLocalCount ?? '?') + ' -> ' + localCount + ' local blocks)');
@@ -1856,11 +2037,11 @@ app.get('/api/status', async (_req, res) => {
             fs.writeFileSync(path.join(POOL_DIR, 'config', 'reset_request'), 'all');
           } catch (_) {}
         }
-        sv2State.lastBlockCount = out.blockList.length;
-        sv2State.lastLocalCount = out.blockList.filter((b) => !b.external).length;
+        sv2State.lastBlockCount = allBlocks.length;
+        sv2State.lastLocalCount = allBlocks.filter((b) => !b.external).length;
       } else {
-        sv2State.lastBlockCount = out.blockList.length;
-        sv2State.lastLocalCount = out.blockList.filter((b) => !b.external).length;
+        sv2State.lastBlockCount = allBlocks.length;
+        sv2State.lastLocalCount = allBlocks.filter((b) => !b.external).length;
       }
     out.roundShares = (out.roundShares || 0) + Math.max(sv2State.roundWork, sv2State.roundDiff);
     sv2State.prevRoundTotal = out.roundShares;

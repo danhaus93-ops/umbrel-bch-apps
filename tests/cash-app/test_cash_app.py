@@ -39,6 +39,10 @@ ap.add_argument('--new-compose', default=os.path.join(REPO, APP, 'docker-compose
 ap.add_argument('--keep', action='store_true', help='leave the containers running at the end')
 ap.add_argument('--pool-image', help="run this app's pool from this local image (a build of the branch's "
                 'pool source) instead of its pinned one, for a change to the pool itself')
+ap.add_argument('--dashboard-image', help="this app's engine from this local image (a build of the branch's "
+                'sslabs-solostrike-cash/dashboard), for a change to the engine')
+ap.add_argument('--bridge-image', help="this app's SV2 bridge from this local image (a build of the branch's "
+                'sv2/bridge), for a change to the bridge')
 args = ap.parse_args()
 
 failures = []
@@ -150,7 +154,7 @@ def env_for(data_dir):
     return e
 
 
-def override(tmp, services, pool_image=None):
+def override(tmp, services, pool_image=None, dashboard_image=None, bridge_image=None):
     """umbrelOS's part, for the test: an app proxy stand-in, the shared network,
     and host ports to reach the dashboards from here; and, when the pool itself
     changed, the branch's build of it"""
@@ -160,6 +164,13 @@ def override(tmp, services, pool_image=None):
         lines += [f'  {svc}:', '    ports:', f'      - "127.0.0.1:{PORTS[svc]}:{ {"dashboard": 3000, "api": 3001, "ui": 8080}[svc] }"']
     if pool_image:
         lines += ['  pool:', f'    image: {pool_image}']
+    if dashboard_image:
+        if '  dashboard:' in lines:
+            lines.insert(lines.index('  dashboard:') + 1, f'    image: {dashboard_image}')
+        else:
+            lines += ['  dashboard:', f'    image: {dashboard_image}']
+    if bridge_image:
+        lines += ['  sv2-bridge:', f'    image: {bridge_image}']
     lines += ['networks:', '  default:', '    external: true', f'    name: {NET}']
     with open(path, 'w') as f:
         f.write('\n'.join(lines) + '\n')
@@ -268,7 +279,8 @@ def main():
     # ---- 2. updated to this app ---------------------------------------------------
     print(f'this app ({args.new_compose}), updated from it', flush=True)
     names = services_of(args.new_compose)
-    over = override(tmp, [s for s in ('dashboard', 'api', 'ui') if s in names], args.pool_image)
+    over = override(tmp, [s for s in ('dashboard', 'api', 'ui') if s in names], args.pool_image,
+                    args.dashboard_image, args.bridge_image)
     compose(args.new_compose, over, data, 'up', '-d')
     init = sh('docker', 'inspect', '-f', '{{.State.ExitCode}}', f'{APP}_init-permissions_1', check=False).stdout.strip()
     check('the settings folders are handed to the api', init == '0', logs(f'{APP}_init-permissions_1'))

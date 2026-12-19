@@ -11,6 +11,10 @@ node test_sv2_hashrate.js
 # reused, its share numbers starting over) is on the Crew, mining -- not shown
 # offline until its new numbers pass the old ones.
 node test_sv2_pool_restart.js
+# 1.5.11: whole lines only (a line the pool is part-way through writing waits
+# for the next pass), the 2-minute sweep spares a channel opened seconds ago,
+# and reading the log again counts nothing twice nor the last session's lines
+node test_sv2_log_reading.js
 # 18 shares a minute as the SV2 default, and the one-time move up from 6.
 node test_spm_default.js
 # The geo table is baked into the dashboard image at docker build. Build it
@@ -36,6 +40,12 @@ if [ ! -d ../../sslabs-solostrike-cash/dashboard/node_modules/express ]; then
     && npm install --no-save --no-audit --no-fund --silent)
 fi
 node test_write_auth.js
+# 1.5.11: the SV2 Crew through restarts, reconnects and resets, on the real
+# engine against a fake pool (its log and API) and node: a count reset holds
+# only its own channels, the pool API's answer from before a restart is never
+# put on the next miner, a refused block is not a found one, a lost one is
+# orphaned. Runs its cases side by side (~1 minute).
+node test_sv2_lifecycle.js
 # The found-block scanner on a pruned node (29.1.42's Pruned mode) and on a
 # node still syncing: never stuck on a deleted block, never starting years back.
 node test_cash_pruned_scan.js
@@ -57,6 +67,8 @@ python3 test_bridge_submit.py
 python3 test_bridge_refresh_tip.py
 # 1.5.10: each new block reaches the pool once (ZMQ hashblock read in RPC order)
 python3 test_bridge_zmq_tip.py
+# 1.5.11: one push at a time, and never back onto the block before
+python3 test_bridge_push_order.py
 python3 test_rpc_login_fallback.py
 python3 test_pool_signature.py
 python3 test_extranonce2.py
