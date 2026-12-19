@@ -50,6 +50,8 @@ const POOL = {
   openReq: (t, ident) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: Received OpenExtendedMiningChannel: OpenExtendedMiningChannel(request_id: 1, user_identity: ${ident}, nominal_hash_rate: 5450000000000.0, max_target: U256(ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff), min_extranonce_size: 4)`,
   openOk: (t, ds, ch) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: Sending OpenExtendedMiningChannel.Success (downstream_id: ${ds}): OpenExtendedMiningChannelSuccess(request_id: 1, channel_id: ${ch}, target: U256(00000000005471473ea9ced93d5b55b5bc90015607b21b4dace0124d0e718e98), extranonce_size: 16, extranonce_prefix: B032(01000000), group_channel_id: 1)`,
   share: (t, ds, ch, seq, diff = 9000) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: SubmitSharesExtended: valid share | downstream_id: ${ds}, channel_id: ${ch}, sequence_number: ${seq}, share_hash: ${hashFor(diff)}, share_work: 4377.0 ✅`,
+  openStdReq: (t, ident) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: Received OpenStandardMiningChannel: OpenStandardMiningChannel(request_id: 10, user_identity: ${ident}, nominal_hash_rate: 8383508, max_target: U256(ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff))`,
+  shareStd: (t, ds, ch, seq) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: SubmitSharesStandard: valid share | downstream_id: ${ds}, channel_id: ${ch}, sequence_number: ${seq}, share_hash: ${hashFor(9000)}, share_work: 0.0019 ✅`,
   ack: (t, ch, seq) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: SubmitSharesExtended: SubmitSharesSuccess(channel_id: ${ch}, last_sequence_number: ${seq}, new_submits_accepted_count: 10, new_shares_sum: 43770) ✅`,
 };
 // One miner's connection: its open lines, then shares every `every` ms.
@@ -348,7 +350,48 @@ S['a miner the pool API sees mining, with no share lines'] = async ({ root, mon,
   check(A, 'it is on the Crew, online, at the API\'s count', online(w) && w.accepted === 9 && w.ip === '192.168.50.45', sv2Rows(st));
 };
 
-// 7. Blocks: a refused submission is not a found block; a lost one is orphaned
+// 7. STANDARD channels: their opening is never logged, so only the pool's API
+// names them. A pool restart with the miners back on each other's ids, then
+// the engine restarting (it reads the whole log back): each miner once, under
+// its own name and IP, and no closed connection left as "sv2-1.2" (the real
+// SV2 miners of tests/cash-app/test_cash_lifecycle.py found that one).
+function stdSession({ ds, ch, ident, ip, from, to, every = 3000 }) {
+  const L = [POOL.addr(from - 400, ds, ip), POOL.openStdReq(from - 300, ident)];
+  let seq = 1;
+  for (let t = from; t <= to; t += every) L.push(POOL.shareStd(t, ds, ch, seq++));
+  return { lines: L, shares: seq - 1 };
+}
+S['standard channels: a pool restart with ids swapped, then the engine restarts'] = async ({ root, mon, boot }) => {
+  const A = 'standard channels: a pool restart with ids swapped, then the engine restarts';
+  const now = Date.now();
+  const w1 = stdSession({ ds: 1, ch: 2, ident: 'e2e.white1', ip: '172.18.0.10', from: now - 600e3, to: now - 200e3 });
+  const b1 = stdSession({ ds: 2, ch: 2, ident: 'e2e.black2', ip: '172.18.0.11', from: now - 590e3, to: now - 200e3 });
+  append(root, [POOL.start(), ...[...w1.lines, ...b1.lines].sort()]);
+  mon.set({ 1: [mon.chan(2, 'e2e.white1', w1.shares)], 2: [mon.chan(2, 'e2e.black2', b1.shares)] });
+  let e = await boot();
+  await apiPoll();
+  // the pool restarts: black2 first back, on white1's old ids
+  const t = Date.now();
+  const b2 = stdSession({ ds: 1, ch: 2, ident: 'e2e.black2', ip: '172.18.0.12', from: t - 160e3, to: t - 1e3 });
+  const w2 = stdSession({ ds: 2, ch: 2, ident: 'e2e.white1', ip: '172.18.0.13', from: t - 150e3, to: t - 1e3 });
+  append(root, [POOL.stop(), POOL.start(), ...[...b2.lines, ...w2.lines].sort()]);
+  mon.set({ 1: [mon.chan(2, 'e2e.black2', b2.shares)], 2: [mon.chan(2, 'e2e.white1', w2.shares)] });
+  await apiPoll();
+  let st = await e.status();
+  const okRows = (x) => rowOf(x, 'white1') && rowOf(x, 'black2') && rowOf(x, 'white1').ip === '172.18.0.13'
+    && rowOf(x, 'black2').ip === '172.18.0.12' && online(rowOf(x, 'white1')) && online(rowOf(x, 'black2'))
+    && rowOf(x, 'white1').accepted === w2.shares && rowOf(x, 'black2').accepted === b2.shares;
+  check(A, 'after the restart: each miner once, its own name, IP and count', okRows(st), sv2Rows(st));
+  check(A, '...and no closed connection under a stand-in name', !sv2Rows(st).some((w) => /^sv2-/.test(w.name)), sv2Rows(st).map((w) => w.name));
+  await e.stop();
+  e = await boot();
+  await apiPoll();
+  st = await e.status();
+  check(A, 'after the engine restarts too: the same', okRows(st), sv2Rows(st));
+  check(A, '...still no stand-in names (it read the old sessions back)', !sv2Rows(st).some((w) => /^sv2-/.test(w.name)), sv2Rows(st).map((w) => [w.name, w.ip, w.last]));
+};
+
+// 8. Blocks: a refused submission is not a found block; a lost one is orphaned
 const H = (n) => n.toString(16).padStart(64, '0');
 const orphanHeaders = { [H(0xa1)]: -1, [H(0xa2)]: 12, [H(0xa3)]: 2 };
 const blocksScenario = async ({ root, mon, boot }) => {

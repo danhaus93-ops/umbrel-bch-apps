@@ -375,9 +375,10 @@ def main():
     plog = logs(POOL, 3000)
     check('the pool logs shares as on mainnet ("valid share" lines, no "Block Found")',
           'valid share |' in plog and 'Block Found' not in plog, [l for l in plog.splitlines() if 'share' in l][-3:])
-    e = engine()
-    check('the engine reads each miner\'s hashrate from the pool\'s own counters',
-          eng_rows(e) and all(r.get('hsSource') == 'pool' for r in eng_rows(e)), eng_rows(e))
+    # (the pool's own work counters, once the engine has watched them about a minute)
+    ok, seen = settle(lambda: (lambda rs: (bool(rs) and all(r.get('hsSource') == 'pool' and (r.get('hs') or {}).get('1m', 0) > 0
+                                                           for r in rs), rs))(eng_rows(engine())), 150)
+    check('the engine reads each miner\'s hashrate from the pool\'s own counters', ok, seen)
 
     # ---- 2. a miner reconnects ---------------------------------------------------
     print('white1 drops and reconnects (a new connection, the same pool)', flush=True)
@@ -388,15 +389,30 @@ def main():
     # ---- 3. the SV2 pool restarts; the miners come back in the other order -------
     print('the bridge restarts, so the SV2 pool does; the miners back in the other order', flush=True)
     before = {r['name']: r.get('shares') or 0 for r in rows(state())}
+    t_restart = time.time()
     miners.stop()
     sh('docker', 'restart', f'{APP}_sv2-bridge_1')
     wait(lambda: logs(POOL, 4000).count('pool_sv2 stopped; starting it again') >= 1, 240, 'the pool to restart itself')
     miners.start(2, ext_first=True)
     ips.update({'white1': ip_of('miner-std'), 'ext': ip_of('tproxy')})
-    # new channels count from 0: below what the last ones had reached (the
-    # pool API's answer from before the restart is not theirs)
-    look('after a pool restart (ids swapped)',
-         more=lambda st, e, w, x: all((r.get('shares') or 0) < before.get(r['name'], 10 ** 9) for r in w + x))
+    # new channels count from 0: the first time each is back on the Crew it
+    # is below what the last ones had reached (the pool API's answer from
+    # before the restart is not theirs)
+    first = {}
+
+    def back():
+        for r in rows(state()):
+            if r.get('status') == 'online' and (r.get('shares') or 0) > 0 and r['name'] not in first \
+                    and (r.get('lastSeen') or 0) / 1000 > t_restart:
+                first[r['name']] = r.get('shares')
+        return len(first) >= 2
+    try:
+        wait(back, 150, 'both miners back on the Crew', every=2)
+    except RuntimeError:
+        pass
+    check('after a pool restart: each miner back at its new channel\'s count, not the last one\'s',
+          len(first) == 2 and all(v < before.get(k, 10 ** 9) for k, v in first.items()), {'first': first, 'before': before})
+    look('after a pool restart (ids swapped)')
 
     # ---- 4. "Reset share stats", then the pool restarts --------------------------
     print('"Reset share stats", then the SV2 pool restarts again', flush=True)

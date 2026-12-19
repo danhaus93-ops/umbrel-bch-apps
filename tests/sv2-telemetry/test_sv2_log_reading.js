@@ -108,5 +108,23 @@ let bad = 0; const report = (name, ok, detail) => { console.log((ok ? 'PASS  ' :
   const ch = E.sv2State.channels['1:2'];
   report('...nor puts the last session\'s shares or rejects on the new channel', ch && ch.accepted === 0 && ch.rejected === 0, ch && { accepted: ch.accepted, rejected: ch.rejected });
 }
+// a rescan (the in-place rotation) past an old pool restart: the live session's records stay
+{
+  const { E, clock, log } = engine(); let t = clock.now - 900e3;
+  log(open(t, 1, 2, 'qq.white1', '192.168.50.43'));
+  for (let s = 1; s <= 20; s++) log(share(t += 5000, 1, 2, s));
+  log('[entrypoint] pool_sv2 stopped; starting it again in 5 s\n[entrypoint] starting pool_sv2\n');
+  t += 20000; log(open(t, 1, 2, 'qq.white1', '192.168.50.43'));
+  for (let s = 0; s < 30; s++) log(share(t += 5000, 1, 2, s));
+  clock.now = t + 1000; E.sv2Ingest();
+  const ch = E.sv2State.channels['1:2'];
+  const before = { accepted: ch.accepted, round: E.sv2State.roundWork, shares: E.sv2State.shares.length };
+  E.sv2State.offset = 0; E.sv2Ingest();
+  const ch2 = E.sv2State.channels['1:2'];
+  const after = { accepted: ch2 && ch2.accepted, round: E.sv2State.roundWork, shares: E.sv2State.shares.length, same: ch2 === ch };
+  report('a rescan past an old pool restart keeps the live record and counts nothing twice',
+    after.same && after.accepted === 30 && after.round === before.round && after.shares === before.shares, { before, after });
+  report('...the old session is a closed record, set aside', Object.keys(E.sv2State.channels).some((k) => k.startsWith('was-')), Object.keys(E.sv2State.channels));
+}
 console.log(bad ? `\n${bad} FAILED` : '\nall SV2 log-reading checks passed');
 process.exit(bad ? 1 : 0);

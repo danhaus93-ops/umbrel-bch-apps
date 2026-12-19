@@ -809,6 +809,26 @@ function sv2Opened(cid, tsMs) {
   ch.firstSeen = Math.floor(tsMs / 1000);
   return ch;
 }
+// Every live record set aside as a closed connection (a pool_sv2 restart
+// ends them all), with its reset baselines; the next session's lines make
+// fresh ones.
+// Only records with nothing newer than `clock` (the newest log time read
+// before the restart's lines): a rescan of the log reads past restarts long
+// gone, and must not retire the live session's records, then count their
+// shares a second time into fresh ones.
+function sv2RetireAll(clock) {
+  let n = 0;
+  for (const cid of Object.keys(sv2State.channels)) {
+    if (cid.startsWith('was-')) continue;
+    const ch = sv2State.channels[cid];
+    if (Math.max(ch.openMs || 0, ch.lastMs || 0, ch.lastRejMs || 0) > clock) continue;
+    let was = 'was-' + cid.replace(':', '.') + '-' + (ch.openMs || ch.lastMs || 0);
+    while (sv2State.channels[was]) was += '-' + (++n);
+    sv2State.channels[was] = ch;
+    delete sv2State.channels[cid];
+    sv2MoveBases(cid, was);
+  }
+}
 function sv2Ingest() {
   let st; try { st = fs.statSync(SV2_LOG_FILE); } catch (_) { return; }
   // Rotate in place BEFORE the pool container's own 16MB rotator would fire:
@@ -851,13 +871,31 @@ function sv2Ingest() {
     sv2State.offset = start + last + 1;
   } catch (_) { return; } finally { try { if (fd !== undefined) fs.closeSync(fd); } catch (_) {} }
   const nowS = Math.floor(Date.now() / 1000);
+  // the newest pool time read so far in this pass (a pass from the top of the
+  // file starts from nothing: see sv2RetireAll)
+  let clock = start === 0 ? 0 : (sv2State.lineMs || 0);
   for (const line of chunk.split('\n')) {
+    const lineTm = SV2_RE_TS.exec(line);
+    const lineMs = lineTm ? Date.parse(lineTm[1]) : NaN;
+    if (lineMs > clock) clock = lineMs;
+    // The new pool's first line after a restart (the restart lines carry no
+    // time): the API's last answer is the old pool's -- and dropped -- unless
+    // it was fetched a whole refresh after this line, from the new pool
+    if (sv2State.apiStale && Number.isFinite(lineMs)) {
+      if (!((sv2Api.ok || 0) - 2 * SV2_API_LAG_MS > lineMs)) sv2Api.channels = {};
+      sv2State.apiStale = false;
+    }
     // a new pool_sv2 numbers its connections from 1 again: the last one's IPs
     // would land on whichever miners get those numbers now, and its API's
     // last answer on whichever channels do (1.5.11)
     if (line.includes('[entrypoint] starting pool_sv2') || line.includes('[entrypoint] pool_sv2 stopped')) {
       if (sv2Ips.size) { sv2Ips.clear(); sv2SaveIps(); }
-      sv2Api.channels = {};
+      sv2State.apiStale = true;      // judged at the next pool line, below
+      // ...and every connection it had is closed: its records are set aside
+      // as closed ones. A STANDARD channel's opening is never logged (sv2-apps
+      // v0.9.2 logs only the extended one's Success), so nothing else could
+      // tell its next session from it on the same ids.
+      sv2RetireAll(clock);
     }
     const am = SV2_RE_ADDR.exec(line);
     if (am) {
@@ -870,8 +908,6 @@ function sv2Ingest() {
     if (xg) { const n = parseInt(xg[1], 10); if (n >= 1 && n <= 32) sv2State.activeXn = n; }
     const oq2 = SV2_RE_OPEN_REQ.exec(line);
     if (oq2) { sv2PendingIdent.set(oq2[1], oq2[2]); if (sv2PendingIdent.size > 64) sv2PendingIdent.delete(sv2PendingIdent.keys().next().value); }
-    const lineTm = SV2_RE_TS.exec(line);
-    const lineMs = lineTm ? Date.parse(lineTm[1]) : NaN;
     const ok2 = SV2_RE_OPEN_OK2.exec(line);
     // the channel this line opens (null: a line read before -- no renaming)
     let opened;
@@ -973,6 +1009,7 @@ function sv2Ingest() {
     }
     sv2State.shares.push([tsMs, work, cid, diff, seq]);
   }
+  sv2State.lineMs = clock;
   const cut = Date.now() - 600 * 1000;
   while (sv2State.shares.length && sv2State.shares[0][0] < cut) sv2State.shares.shift();
   void nowS;
@@ -1160,6 +1197,10 @@ function sv2Stats() {
     if (!ch.last || nowS - ch.last > ttlEff) continue;
     const ht = Number(hidden[ch.name]) || 0;
     if (ht && ch.last <= ht) continue;
+    // a closed connection that never got a name (a standard channel the
+    // pool's API no longer lists, read back from the log after a restart)
+    // is nothing to show: its miner is on the Crew under its live channel
+    if (String(cid).startsWith('was-') && isFallbackName) continue;
     // a reconnected miner opens a new channel: retire the stale twin -- but
     // only one that has gone quiet or that the pool's API saw close. Connections that share a worker name and
     // are all submitting (a rental fleet, a proxy) are parts of one miner, not
