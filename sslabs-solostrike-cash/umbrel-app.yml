@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.11"
+version: "1.5.12"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,16 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.12: the dashboard keeps its history through restarts and updates. Until
+  now every restart emptied Near Strikes, block effort, the best-share trend
+  and the daily history, the hashrate charts started over, and the Pulse Best
+  Diff record was never saved: they are all kept now. Saved files are written
+  whole, so a full disk can no longer break them and lose what they held.
+  When the pool isn't running, the dashboard shows 0 hashrate instead of its
+  last numbers. Reset share stats followed by a restart no longer counts the
+  shares from before the reset again.
+
+
   1.5.11: a deep check of Cash for problems after restarts, reconnects and
   resets, now tested with real Stratum V2 miners on every change. Fixed:
   after "Reset share stats", a miner that reconnected (or every miner after
