@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.9"
+version: "1.5.10"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,16 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.10: a Stratum V2 miner shows on the Crew again after the app restarts.
+  When LoneStrike Cash restarted or updated, a miner on the SV2 port was back
+  within seconds and kept mining, and its own page said it was connected, but
+  the Crew card showed it offline, its last share stuck at the restart. The
+  restarted pool numbers its miners from 1 again, and the dashboard took the
+  new shares for old ones it had already counted. It counts them now, and a
+  different miner that gets the old number starts with a clean slate. Each
+  new block also reaches your miners once instead of twice.
+
+
   1.5.9: on a phone, the Firepower card fits its screen without scrolling.
   When Closest Strike doesn't fit under the chart, everything on the card
   shrinks together just enough to fit: the chart, the averages and the full
