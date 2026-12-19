@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.10"
+version: "1.5.11"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,23 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.11: a deep check of Cash for problems after restarts, reconnects and
+  resets, now tested with real Stratum V2 miners on every change. Fixed:
+  after "Reset share stats", a miner that reconnected (or every miner after
+  a restart or update) showed 0 shares for hours, and Strike Velocity's SV2
+  bars lay flat. Right after the SV2 pool restarted, the first miner back
+  could show another miner's name and share count. A miner could show up as
+  "sv2-1.2" instead of its name. A line the pool was still writing could be
+  lost (a share, a miner's name or IP), and rejected shares were counted
+  again each time the SV2 log was trimmed. A block the node refused is no
+  longer shown or celebrated as found, and an SV2 block that loses its height
+  to another is marked orphaned. Miners are no longer briefly sent back to
+  work on the previous block. Solo (SV1) blocks show the pool's own effort
+  (the dashboard read the wrong log file); the SV1 pool's log no longer grows
+  without limit, and the reset after a block no longer rewrites every log
+  file while the pool waits.
+
+
   1.5.10: a Stratum V2 miner shows on the Crew again after the app restarts.
   When LoneStrike Cash restarted or updated, a miner on the SV2 port was back
   within seconds and kept mining, and its own page said it was connected, but
