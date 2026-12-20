@@ -1,7 +1,8 @@
 # Re-authored for PUBLIC base images.
 # Original base (builder+runtime): registry.melroy.org/melroy/docker-images/rust:1.95-node-24.15.0 (dead registry)
 # That base = Node 24 + pnpm + Rust 1.95. We reconstruct it from node:24 + rustup.
-FROM node:24-trixie AS builder
+# Node.js 24.24.0: the December 9 2026 security release, pinned by digest
+FROM node:24.24.0-trixie@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5 AS builder
 
 ARG commitHash
 ENV MEMPOOL_COMMIT_HASH=${commitHash}
@@ -31,7 +32,7 @@ RUN rm -rf node_modules/.pnpm-workspace-state-v1.json
 RUN pnpm install --prod
 RUN pnpm package
 
-FROM node:24-trixie AS runtime
+FROM node:24.24.0-trixie@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5 AS runtime
 
 ENV NODE_OPTIONS=--max-old-space-size=16384
 ENV NODE_ENV=production

@@ -1,6 +1,7 @@
 # Re-authored for PUBLIC base images.
 # Original builder base: registry.melroy.org/melroy/docker-images/debian-pnpm:24.15.0-trixie (dead registry)
-FROM node:24-trixie AS builder
+# Node.js 24.24.0: the December 9 2026 security release, pinned by digest
+FROM node:24.24.0-trixie@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5 AS builder
 
 ARG commitHash
 ENV DOCKER_COMMIT_HASH=${commitHash}
