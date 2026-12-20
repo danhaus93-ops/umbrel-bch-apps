@@ -5,11 +5,11 @@ This repository is a community app store for [umbrelOS](https://umbrel.com). It 
 | App | Folder | What it is |
 | --- | --- | --- |
 | Bitcoin Cash Node | `sslabs-bitcoin-cash-node/` | BCHN full node with a status dashboard (`dashboard/`) and an optional Tor sidecar |
-| LoneStrike Cash | `sslabs-solostrike-cash/` | Zero-fee solo mining pool: asicseer-pool for Stratum V1, plus a Stratum V2 pool fed by a BCHN template provider (`sv2/`) |
+| LoneStrike Cash Dev | `sslabs-solostrike-cash/` | LoneStrike Cash's dev and test channel: the zero-fee solo mining pool, asicseer-pool for Stratum V1 plus a Stratum V2 pool fed by a BCHN template provider (`sv2/`) |
 | Fulcrum (BCH) | `sslabs-fulcrum/` | Electrum server for wallets, with a small status page (`sslabs-fulcrum/web/`) |
 | Bitcoin Cash Explorer | `sslabs-bch-explorer/` | Block explorer (`bch-explorer/`, a fork of mempool) |
 
-Bitcoin Cash Node, Fulcrum (as `fulcrum-bch`) and the Explorer (as `bch-explorer`) are also in the official Umbrel App Store. LoneStrike Cash is under review there.
+Bitcoin Cash Node, LoneStrike Cash (as `lonestrike-cash`), Fulcrum (as `fulcrum-bch`) and the Explorer (as `bch-explorer`) are also in the official Umbrel App Store. New versions of LoneStrike Cash arrive here first, as LoneStrike Cash Dev. It installs next to the App Store's LoneStrike Cash, on its own ports (web 3028, Stratum V1 3335, Stratum V2 33335), and runs on either Bitcoin Cash Node: the App Store's, or this store's, which stands in for it.
 
 To add this store in umbrelOS, go to **App Store → ⋯ → Community App Stores** and paste `https://github.com/danhaus93-ops/umbrel-bch-apps`.
 

@@ -93,3 +93,7 @@ python3 test_image_pins.py
 python3 test_app_secrets.py
 # Containers are reached by names no other app can own (not bare service aliases).
 python3 test_unique_hosts.py
+# 1.5.15: LoneStrike Cash Dev on either Bitcoin Cash Node (the App Store's, or
+# LoneStrike Labs' 29.1.49+ standing in for it), its exports sourced the way
+# umbrelOS sources them, and ports that leave room for the App Store's Cash.
+python3 test_either_node.py
