@@ -36,3 +36,17 @@ smoke() {
 
 smoke "$(pinned ghcr.io/danhaus93-ops/bchn-dashboard sslabs-bitcoin-cash-node/docker-compose.yml)" /healthz
 smoke "$(pinned ghcr.io/danhaus93-ops/solostrike-cash-dashboard sslabs-solostrike-cash/docker-compose.yml)" /
+
+# The other images users run that run Node (no page of their own to answer):
+# the Node they run, never older than MIN_NODE
+nodecheck() {
+  local img="$1" v
+  v=$(docker run --rm --entrypoint node "$img" --version)
+  if [ "$(printf '%s\n%s\n' "v$MIN_NODE" "$v" | sort -V | head -1)" != "v$MIN_NODE" ]; then
+    echo "FAIL $img runs node $v, older than $MIN_NODE"
+    return 1
+  fi
+  echo "ok   $img runs node $v"
+}
+# LoneStrike's dashboard API, which LoneStrike Cash runs in Cash mode
+nodecheck "$(pinned ghcr.io/danhaus93-ops/solostrike-api sslabs-solostrike-cash/docker-compose.yml)"

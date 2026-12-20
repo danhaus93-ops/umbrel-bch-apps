@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.13"
+version: "1.5.14"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,11 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.14: a Node.js security update. The dashboard and the pool engine run
+  Node.js 24.24.0, the December 9 security release, which fixes 17
+  vulnerabilities in Node.js, four of them rated high. Nothing else changes.
+
+
   1.5.13: a News pop-up. When an update brings news, the dashboard shows it
   once when it opens, and it stays closed after you tap GOT IT. The news is
   written into each update, so nothing is fetched from outside. The first one:
