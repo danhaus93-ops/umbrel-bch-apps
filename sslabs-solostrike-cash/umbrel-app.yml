@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash
-version: "1.5.12"
+version: "1.5.13"
 tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -78,6 +78,13 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.13: a News pop-up. When an update brings news, the dashboard shows it
+  once when it opens, and it stays closed after you tap GOT IT. The news is
+  written into each update, so nothing is fetched from outside. The first one:
+  LoneStrike Cash is in the Umbrel App Store too, and this store is now its
+  test channel, with how to move over if you prefer the reviewed version.
+
+
   1.5.12: the dashboard keeps its history through restarts and updates. Until
   now every restart emptied Near Strikes, block effort, the best-share trend
   and the daily history, the hashrate charts started over, and the Pulse Best
