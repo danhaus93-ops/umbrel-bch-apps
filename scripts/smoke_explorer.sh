@@ -20,9 +20,10 @@ NET="explorer-smoke-$$"
 API="exp-api-$$"
 WEB="exp-web-$$"
 DB="exp-db-$$"
+POOLS="exp-pools-$$"
 
 cleanup() {
-  docker rm -f "$API" "$WEB" "$DB" > /dev/null 2>&1 || true
+  docker rm -f "$API" "$WEB" "$DB" "$POOLS" > /dev/null 2>&1 || true
   docker network rm "$NET" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -49,13 +50,27 @@ docker run -d --name "$DB" --network "$NET" \
   -e MYSQL_DATABASE=explorer -e MYSQL_USER=explorer -e MYSQL_PASSWORD=smoke -e MYSQL_ROOT_PASSWORD=smokeroot \
   "$DB_IMAGE" > /dev/null
 
+# The backend reads the mining-pool list at start-up (the compose file points
+# it at this repo on GitHub, whose API rate-limits shared CI machines): a
+# stand-in serves this checkout's pools-v2.json and a GitHub-style tree for it.
+sha=$(git hash-object pools-v2.json 2>/dev/null || sha1sum pools-v2.json | cut -d' ' -f1)
+docker run -d --name "$POOLS" --network "$NET" --user 1000:1000 \
+  -v "$PWD/pools-v2.json:/srv/pools-v2.json:ro" -e SHA="$sha" --entrypoint node "$BACKEND" -e '
+    const http = require("http"), fs = require("fs");
+    http.createServer((q, r) => {
+      r.setHeader("content-type", "application/json");
+      if (q.url.startsWith("/tree")) r.end(JSON.stringify({ tree: [{ path: "pools-v2.json", sha: process.env.SHA }] }));
+      else if (q.url.startsWith("/pools-v2.json")) r.end(fs.readFileSync("/srv/pools-v2.json"));
+      else { r.statusCode = 404; r.end("{}"); }
+    }).listen(8080);' > /dev/null
+
 # The settings the compose file gives the backend, with the node and Fulcrum
 # pointed at names that don't exist: it must come up without them.
 docker run -d --name "$API" --network "$NET" --user 1000:1000 \
   -e EXPLORER_BACKEND=electrum -e EXPLORER_NETWORK=mainnet -e EXPLORER_OFFICIAL=false \
   -e EXPLORER_POOLS_SOURCE=github \
-  -e EXPLORER_POOLS_JSON_URL=https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/pools-v2.json \
-  -e EXPLORER_POOLS_JSON_TREE_URL=https://api.github.com/repos/danhaus93-ops/umbrel-bch-apps/git/trees/master \
+  -e EXPLORER_POOLS_JSON_URL="http://$POOLS:8080/pools-v2.json" \
+  -e EXPLORER_POOLS_JSON_TREE_URL="http://$POOLS:8080/tree" \
   -e EXPLORER_INDEXING_BLOCKS_AMOUNT=11000 -e EXPLORER_USE_SECOND_NODE_FOR_MINFEE=false \
   -e CORE_RPC_HOST=no-node-here -e CORE_RPC_PORT=8332 -e CORE_RPC_USERNAME=smoke -e CORE_RPC_PASSWORD=smoke \
   -e ELECTRUM_HOST=no-fulcrum-here -e ELECTRUM_PORT=50021 -e ELECTRUM_TLS_ENABLED=false \
