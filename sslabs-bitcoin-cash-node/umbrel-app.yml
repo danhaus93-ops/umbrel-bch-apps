@@ -1,8 +1,12 @@
 manifestVersion: 1
 id: sslabs-bitcoin-cash-node
+# 29.1.49: stands in for the App Store's Bitcoin Cash Node, so LoneStrike Cash
+# Dev can run on either one (exports.sh exports its settings under those names)
+implements:
+  - bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.48"
+version: "29.1.49"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -12,7 +16,8 @@ description: >-
 
 
   This is the node only. For wallet connectivity install Fulcrum (BCH); to
-  solo-mine install LoneStrike Cash. Both are in this store and depend on this node.
+  solo-mine install LoneStrike Cash Dev. Both are in this store, and LoneStrike
+  Cash Dev also runs on the Bitcoin Cash Node from the Umbrel App Store.
 
 
   First sync downloads the full chain (over 250 GB), so use an SSD (NVMe
@@ -22,7 +27,13 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  Security: the node no longer accepts the old shared RPC login that every
+  29.1.49: LoneStrike Cash Dev can run on this node. The node now stands in
+  for the Bitcoin Cash Node from the Umbrel App Store, so LoneStrike Cash Dev
+  1.5.15, which runs on either one, can use it. Nothing about the node itself
+  changes: same chain, same settings.
+
+
+  29.1.48: Security: the node no longer accepts the old shared RPC login that every
   LoneStrike app used before 29.1.38. Its password was published, and every
   app on your Umbrel can reach the node's RPC port, so any of them could
   have used it to control the node. Apps now use the node's own per-device

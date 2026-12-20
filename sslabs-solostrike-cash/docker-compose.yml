@@ -35,7 +35,7 @@ services:
         echo "[init-permissions] pool/config, sv2 and lonestrike are writable by the api"
 
   api:
-    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.26@sha256:e4c7de58521fcb4ec9f21cf0361f3bf7af9674c49077b217ce7c1530780a3e57
+    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.27@sha256:44d0b8f9744291b5dab47ef7887b476e235193b7e02fedb4bdd0cd872317fd95
     restart: on-failure
     security_opt:
       - no-new-privileges:true
@@ -65,35 +65,40 @@ services:
     environment:
       NODE_ENV: production
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.14"
+      LS_APP_VERSION: "1.5.15"
       APP_PASSWORD: ${APP_PASSWORD}
       CONFIG_DIR: /app/config
       # asicseer-pool's logs, laid out like ckpool's
       CKPOOL_LOG_DIR: /pool/logs
       # the engine, by container name (not a shared alias)
       CASH_ENGINE_URL: http://sslabs-solostrike-cash_dashboard_1:3000
-      BITCOIN_RPC_HOST: sslabs-bitcoin-cash-node_bitcoind_1
-      BITCOIN_RPC_PORT: "8332"
-      BITCOIN_RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
-      BITCOIN_RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
+      # 1.5.15: the chosen Bitcoin Cash Node, the App Store's or LoneStrike
+      # Labs' (exports.sh says how the app finds it)
+      BITCOIN_RPC_HOST: ${APP_BITCOIN_CASH_NODE_NODE_IP}
+      BITCOIN_RPC_PORT: "${APP_BITCOIN_CASH_NODE_RPC_PORT}"
+      BITCOIN_RPC_USER: ${APP_BITCOIN_CASH_NODE_RPC_USER}
+      BITCOIN_RPC_PASS: ${APP_BITCOIN_CASH_NODE_RPC_PASS}
       STRATUM_PORT: "3335"
-      STRATUM_PORT_SV2: "33333"
+      # 1.5.15: the SV2 port miners use, 33335 on the Umbrel, so the App
+      # Store's LoneStrike Cash can keep 33333 (the SV2 pool still listens on
+      # 33333 in its container, where the port light checks it)
+      STRATUM_PORT_SV2: "33335"
       # 1.5.13: installed from the LoneStrike Labs store: the dashboard shows
       # this store's news (the App Store's installs don't set it)
       LS_STORE: community
       # The header's ZMQ light: the node's block broadcasts, the same ones
       # the pool listens to (BCHN publishes them for LoneStrike Cash)
-      BITCOIN_ZMQ_HASHBLOCK: tcp://sslabs-bitcoin-cash-node_bitcoind_1:28332
+      BITCOIN_ZMQ_HASHBLOCK: tcp://${APP_BITCOIN_CASH_NODE_NODE_IP}:${APP_BITCOIN_CASH_NODE_ZMQ_HASHBLOCK_PORT}
 
   ui:
-    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.26@sha256:1a889bcbe10c558a3bdaf3f01ba7b0a98cb00a25e3451ea7fbd8a0f533f31c7b
+    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.27@sha256:0231461a8edb4fe230cad31ae82da6a1c75e40ff8ac74ad07343087c8bf3f342
     restart: on-failure
     security_opt:
       - no-new-privileges:true
     environment:
       API_HOST: sslabs-solostrike-cash_api_1
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.14"
+      LS_APP_VERSION: "1.5.15"
     depends_on:
       - api
 
@@ -102,16 +107,16 @@ services:
     restart: on-failure
     stop_grace_period: 30s
     environment:
-      RPC_HOST: sslabs-bitcoin-cash-node_bitcoind_1
-      RPC_PORT: "8332"
+      RPC_HOST: ${APP_BITCOIN_CASH_NODE_NODE_IP}
+      RPC_PORT: "${APP_BITCOIN_CASH_NODE_RPC_PORT}"
       # The node's per-device login, and only that (1.5.8). The old shared
       # login (published in this repo) is gone from every part of Cash: the
       # api never had it, and the Bitcoin Cash Node app stops accepting it.
-      RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
-      RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
+      RPC_USER: ${APP_BITCOIN_CASH_NODE_RPC_USER}
+      RPC_PASS: ${APP_BITCOIN_CASH_NODE_RPC_PASS}
       # Lowest-latency block notifications via BCHN's ZMQ hashblock publisher.
       # Requires BCHN to run with: -zmqpubhashblock=tcp://0.0.0.0:28332
-      ZMQ_ENDPOINT: tcp://sslabs-bitcoin-cash-node_bitcoind_1:28332
+      ZMQ_ENDPOINT: tcp://${APP_BITCOIN_CASH_NODE_NODE_IP}:${APP_BITCOIN_CASH_NODE_ZMQ_HASHBLOCK_PORT}
       # Optional seed only — you can set the address in the dashboard UI instead.
       BCH_ADDRESS: ""
     volumes:
@@ -126,11 +131,11 @@ services:
       POOL_LOGDIR: /pool/logs
       STRATUM_HOST: ${DEVICE_DOMAIN_NAME:-umbrel.local}
       STRATUM_PORT: "3335"
-      RPC_HOST: sslabs-bitcoin-cash-node_bitcoind_1
-      RPC_PORT: "8332"
-      RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
-      RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
-      APP_VERSION: v1.5.14
+      RPC_HOST: ${APP_BITCOIN_CASH_NODE_NODE_IP}
+      RPC_PORT: "${APP_BITCOIN_CASH_NODE_RPC_PORT}"
+      RPC_USER: ${APP_BITCOIN_CASH_NODE_RPC_USER}
+      RPC_PASS: ${APP_BITCOIN_CASH_NODE_RPC_PASS}
+      APP_VERSION: v1.5.15
       # SV2 pool monitoring API, by container name (not a shared alias)
       SV2_MON_URL: http://sslabs-solostrike-cash_sv2-pool_1:9090
       # Settings password (GHSA-m3p8-h8vg-ffp2). umbrelOS shows it to the owner
@@ -146,12 +151,12 @@ services:
     image: ghcr.io/danhaus93-ops/bchn-sv2-bridge:82ec2fcd533088b0086c986829d8e075332133c2@sha256:676905d7a5aef4eff09b6ab68893e7ad7ca336cac460f9c18b1e396494f42159
     restart: on-failure
     environment:
-      BCHN_RPC_URL: http://sslabs-bitcoin-cash-node_bitcoind_1:8332
-      BCHN_RPC_USER: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER}
-      BCHN_RPC_PASS: ${APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS}
+      BCHN_RPC_URL: http://${APP_BITCOIN_CASH_NODE_NODE_IP}:${APP_BITCOIN_CASH_NODE_RPC_PORT}
+      BCHN_RPC_USER: ${APP_BITCOIN_CASH_NODE_RPC_USER}
+      BCHN_RPC_PASS: ${APP_BITCOIN_CASH_NODE_RPC_PASS}
       TP_PORT: "8443"
       SV2_DATA: /data
-      ZMQ_ADDR: tcp://sslabs-bitcoin-cash-node_bitcoind_1:28332
+      ZMQ_ADDR: tcp://${APP_BITCOIN_CASH_NODE_NODE_IP}:${APP_BITCOIN_CASH_NODE_ZMQ_HASHBLOCK_PORT}
       PYTHONUNBUFFERED: "1"
     volumes:
       - ${APP_DATA_DIR}/data/sv2:/data
@@ -173,7 +178,7 @@ services:
     volumes:
       - ${APP_DATA_DIR}/data/sv2:/data
     ports:
-      - "33333:33333"
+      - "33335:33333"   # 1.5.15: host 33335 (the App Store's LoneStrike Cash has 33333)
     logging:
       driver: json-file
       options:

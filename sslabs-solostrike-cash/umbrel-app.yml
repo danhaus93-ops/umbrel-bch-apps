@@ -1,11 +1,18 @@
 manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
-name: LoneStrike Cash
-version: "1.5.14"
-tagline: Zero-fee BCH solo pool with the first self-hosted Stratum V2 endpoint for Bitcoin Cash
+name: LoneStrike Cash Dev
+version: "1.5.15"
+tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
+  This is the LoneStrike Cash dev and test channel: new versions arrive here
+  first, for testing, before they reach the Umbrel App Store. For the stable
+  app, install LoneStrike Cash from the Umbrel App Store instead (it runs
+  alongside this one on its own ports). Here, Stratum V1 miners connect on
+  port 3335 and Stratum V2 miners on 33335.
+
+
   LoneStrike Cash is a self-hosted solo mining pool for Bitcoin Cash with dual
   protocol support: classic Stratum V1 (asicseer-pool, a BCH-native ckpool fork)
   and the first self-hosted Stratum V2 endpoint on Bitcoin Cash — a complete,
@@ -20,7 +27,9 @@ description: >-
   protocols. Proven in production with multi-petahash mixed-vendor fleets.
 
 
-  Requires the Bitcoin Cash Node app to be installed and synced.
+  Runs on either Bitcoin Cash Node: the one from the Umbrel App Store, or
+  LoneStrike Labs' (29.1.49 or newer) from this store. It must be installed
+  and synced. To switch, open Settings on this app's icon, then Connections.
 
 
   Displays:
@@ -38,18 +47,21 @@ description: >-
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 developer: LoneStrike Labs
 website: https://github.com/danhaus93-ops/umbrel-bch-apps
+# 1.5.15: the App Store's node, or LoneStrike Labs' node, which stands in for it
+# (implements: bitcoin-cash-node); exports.sh covers an update with none chosen
 dependencies:
-  - sslabs-bitcoin-cash-node
+  - bitcoin-cash-node
 repo: https://github.com/danhaus93-ops/umbrel-bch-apps
 support: https://github.com/danhaus93-ops/umbrel-bch-apps/issues
-port: 3000
+# 1.5.15: 3028, so the App Store's LoneStrike Cash and ThunderHub (3000) fit too
+port: 3028
 defaultUsername: ""
 deterministicPassword: true
 gallery: []
 widgets:
   - id: "stats"
     type: "four-stats"
-    name: "LoneStrike Cash Stats"
+    name: "LoneStrike Cash Dev Stats"
     refresh: "10s"
     endpoint: "dashboard:3000/api/widget/stats"
     items:
@@ -78,6 +90,24 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.15: LoneStrike Cash Dev. This store is now LoneStrike Cash's dev and
+  test channel, so the app is called LoneStrike Cash Dev, and it installs
+  next to LoneStrike Cash from the Umbrel App Store. Two ports move to make
+  room. Stratum V2 miners: connect to port 33335 now, not 33333 (the Stratum
+  card shows it). The dashboard moves to port 3028: its icon opens it as
+  before, but a bookmark to port 3000 needs updating. Stratum V1 miners stay
+  on 3335. It also runs on either Bitcoin Cash Node: the App Store's, or
+  LoneStrike Labs' 29.1.49 or newer. After the update it keeps mining on the
+  node it had. To choose one, open Settings on this app's icon, then
+  Connections.
+
+
+  Strike Velocity is easier to read (LoneStrike 3.9.27): a minute's burst of
+  easy shares when miners reconnect no longer flattens the other bars. It is
+  drawn capped at the top, and tapping it shows its real rate. Anomaly bars
+  are gold now, not the same green as normal ones.
+
+
   1.5.14: a Node.js security update. The dashboard and the pool engine run
   Node.js 24.24.0, the December 9 security release, which fixes 17
   vulnerabilities in Node.js, four of them rated high. Nothing else changes.

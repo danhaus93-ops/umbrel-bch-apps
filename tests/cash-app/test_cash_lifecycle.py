@@ -31,11 +31,17 @@ import argparse, base64, hashlib, json, os, shutil, socket, subprocess, sys, tem
 import urllib.error, urllib.request
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import umbrel_env  # noqa: E402
+
 APP = 'sslabs-solostrike-cash'
 NODE = 'sslabs-bitcoin-cash-node_bitcoind_1'
 POOL = f'{APP}_sv2-pool_1'
 NET = 'cashlife-e2e'
-RPC_USER, RPC_PASS = 'e2e', 'e2e-pass-0123456789'
+# LoneStrike Labs' node, chosen, with its per-device login: what umbrelOS hands
+# the compose file is that node's exports.sh, then the app's (umbrel_env)
+APP_ENV = umbrel_env.sourced(umbrel_env.LS_NODE, umbrel_env.CASH)
+RPC_USER, RPC_PASS = APP_ENV['APP_BITCOIN_CASH_NODE_RPC_USER'], APP_ENV['APP_BITCOIN_CASH_NODE_RPC_PASS']
 APP_PASSWORD = 'e2e-app-password-0123456789abcdef'
 PORTS = {'dashboard': 13000, 'api': 13001}
 
@@ -152,8 +158,8 @@ def rpc(method, params=None):
 
 def env_for(data_dir):
     e = dict(os.environ)
-    e.update({'APP_DATA_DIR': data_dir, 'APP_PASSWORD': APP_PASSWORD, 'DEVICE_DOMAIN_NAME': 'umbrel.local',
-              'APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER': RPC_USER, 'APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS': RPC_PASS})
+    e.update(APP_ENV)
+    e.update({'APP_DATA_DIR': data_dir, 'APP_PASSWORD': APP_PASSWORD, 'DEVICE_DOMAIN_NAME': 'umbrel.local'})
     return e
 
 

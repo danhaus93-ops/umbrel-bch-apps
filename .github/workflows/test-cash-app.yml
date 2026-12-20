@@ -3,7 +3,10 @@ name: Test LoneStrike Cash app
 #   - e2e: on both architectures, the released app (the compose file of its
 #     last release) is set up and finds blocks, then this one starts on its
 #     data, as an update does, and must carry everything over and keep working;
-#     then a fresh install of this one. tests/cash-app/test_cash_app.py.
+#     then fresh installs of this one on either Bitcoin Cash Node (1.5.15): the
+#     App Store's, and LoneStrike Labs' with the App Store's LoneStrike Cash
+#     running next to it. The settings umbrelOS hands each compose file are
+#     sourced from the apps' exports.sh files. tests/cash-app/test_cash_app.py.
 #   - lifecycle (1.5.11): real Stratum V2 miners through the restarts and
 #     reconnects an Umbrel goes through -- a miner reconnecting, the SV2 pool
 #     restarting, "Reset share stats", the engine alone, the whole app -- read
@@ -15,6 +18,8 @@ on:
   pull_request:
     paths:
       - 'sslabs-solostrike-cash/**'
+      - 'sslabs-bitcoin-cash-node/exports.sh'
+      - 'sslabs-bitcoin-cash-node/umbrel-app.yml'
       - 'sv2/**'
       - 'tests/cash-app/**'
       - 'tests/sv2-pool/sv1_miner.py'
@@ -28,7 +33,7 @@ jobs:
   e2e:
     name: update from the released app (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +54,23 @@ jobs:
           rel=$(git log -1 --format=%H -G'^version:' origin/master -- sslabs-solostrike-cash/umbrel-app.yml)
           echo "the last release: $(git log -1 --format='%h %s' "$rel")"
           git show "$rel":sslabs-solostrike-cash/docker-compose.yml > "$RUNNER_TEMP/released-compose.yml"
+          git show "$rel":sslabs-solostrike-cash/exports.sh > "$RUNNER_TEMP/released-exports.sh"
+      # 1.5.15: the App Store's LoneStrike Cash, as published, runs next to this
+      # one; and the copy of the App Store node's exports.sh the tests run the
+      # app on (tests/cash-app/fixtures) must still match the published file
+      - name: The App Store's LoneStrike Cash and Bitcoin Cash Node
+        run: |
+          store=https://raw.githubusercontent.com/getumbrel/umbrel-apps/master
+          curl -fsSL --retry 5 --retry-all-errors "$store/lonestrike-cash/docker-compose.yml" -o "$RUNNER_TEMP/store-compose.yml"
+          if curl -fsSL --retry 3 "$store/lonestrike-cash/exports.sh" -o "$RUNNER_TEMP/store-exports.sh"; then
+            echo "STORE_EXPORTS=$RUNNER_TEMP/store-exports.sh" >> "$GITHUB_ENV"
+          fi
+          curl -fsSL --retry 5 --retry-all-errors "$store/bitcoin-cash-node/exports.sh" -o "$RUNNER_TEMP/store-node-exports.sh"
+          if ! tail -n +5 tests/cash-app/fixtures/bitcoin-cash-node-exports.sh | cmp -s - "$RUNNER_TEMP/store-node-exports.sh"; then
+            echo "::error::the App Store's bitcoin-cash-node/exports.sh changed: update tests/cash-app/fixtures/bitcoin-cash-node-exports.sh"
+            diff <(tail -n +5 tests/cash-app/fixtures/bitcoin-cash-node-exports.sh) "$RUNNER_TEMP/store-node-exports.sh" || true
+            exit 1
+          fi
       - name: This branch's pool, engine and bridge, where their source changed
         run: |
           build() {   # build <dir> <tag> <env var>
@@ -66,7 +88,10 @@ jobs:
         run: |
           python3 tests/cash-app/test_cash_app.py \
             --old-compose "$RUNNER_TEMP/released-compose.yml" \
+            --old-exports "$RUNNER_TEMP/released-exports.sh" \
             --new-compose sslabs-solostrike-cash/docker-compose.yml \
+            --store-compose "$RUNNER_TEMP/store-compose.yml" \
+            ${STORE_EXPORTS:+--store-exports "$STORE_EXPORTS"} \
             ${POOL_IMAGE:+--pool-image "$POOL_IMAGE"} \
             ${ENGINE_IMAGE:+--dashboard-image "$ENGINE_IMAGE"} \
             ${BRIDGE_IMAGE:+--bridge-image "$BRIDGE_IMAGE"}

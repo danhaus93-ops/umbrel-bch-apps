@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """LoneStrike Cash, updated from the released app to this one, on a regtest BCH
 chain, run the way umbrelOS runs it (project sslabs-solostrike-cash, container
-names with underscores, the app's data in one folder, the node by its Umbrel
-container name).
+names with underscores, the app's data in one folder, each node by its Umbrel
+container name or address, and the settings umbrelOS hands the compose file
+sourced from the apps' own exports.sh files, as umbrelOS sources them).
 
   1. The released app (--old-compose, 1.4.x): its dashboard takes a payout
      address, a difficulty range and SV2 settings, and records two blocks found
@@ -16,8 +17,19 @@ container name).
      pool's files as uid 1000. The ui serves Cash mode and passes /api through.
      An SV2 miner's shares, as the SV2 pool logs them, reach Strike Velocity
      and the miner's Crew row (1.5.7).
-  3. A fresh install of this app: no address yet; setting one through the
-     dashboard reaches the pool.
+  3. (1.5.15) Updated from 1.5.14, the app depends on the App Store's
+     Bitcoin Cash Node and none is chosen, so umbrelOS sources no node's
+     exports.sh: the app's own must lead it back to LoneStrike Labs' node,
+     which step 2 runs on.
+  4. A fresh install on the App Store's Bitcoin Cash Node (its exports.sh,
+     fixtures/, at its fixed address, with its own login): no address yet;
+     setting one reaches the pool; the api, the engine, the pool and the SV2
+     bridge all work from that node: its height, a block found, the ZMQ light,
+     a miner let in, templates for the SV2 pool, both port lights.
+  5. A fresh install on LoneStrike Labs' node, chosen (29.1.49 stands in for
+     the App Store's), with the same checks; then, with --store-compose, the
+     App Store's LoneStrike Cash on the same node next to it: both run, each on
+     its own ports (3335 + 33335 here, 3383 + 33333 there), each lets miners in.
 
 Prints "ok"/"FAIL" per check and exits non-zero if any failed.
 """
@@ -26,16 +38,33 @@ import urllib.error, urllib.request
 from html.parser import HTMLParser
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import umbrel_env  # noqa: E402
+
 APP = 'sslabs-solostrike-cash'
+STORE_APP = 'lonestrike-cash'                     # the App Store's LoneStrike Cash
+NET, SUBNET = 'cashapp-e2e', '10.21.0.0/16'       # the subnet of umbrel_main_network
+# LoneStrike Labs' node, by its container name, with its own per-device login
 NODE = 'sslabs-bitcoin-cash-node_bitcoind_1'
-NET = 'cashapp-e2e'
-RPC_USER, RPC_PASS = 'e2e', 'e2e-pass-0123456789'
+LS_ENV = umbrel_env.sourced(umbrel_env.LS_NODE)
+RPC_USER, RPC_PASS = LS_ENV['APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER'], LS_ENV['APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS']
+# the App Store's node, at its fixed address, with its login
+STORE_NODE = 'bitcoin-cash-node_bitcoind_1'
+STORE_ENV = umbrel_env.sourced(umbrel_env.STORE_NODE)
+STORE_IP = STORE_ENV['APP_BITCOIN_CASH_NODE_NODE_IP']
+STORE_AUTH = (STORE_ENV['APP_BITCOIN_CASH_NODE_RPC_USER'], STORE_ENV['APP_BITCOIN_CASH_NODE_RPC_PASS'])
 APP_PASSWORD = 'e2e-app-password-0123456789abcdef'     # umbrelOS's are long; the engine wants 16+
+STORE_APP_PASSWORD = 'e2e-store-app-password-0123456789ab'
 PORTS = {'dashboard': 13000, 'api': 13001, 'ui': 18080}
+STORE_API = 23001
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--old-compose', required=True, help='the released app\'s docker-compose.yml')
+ap.add_argument('--old-exports', help="the released app's exports.sh, if it had one")
 ap.add_argument('--new-compose', default=os.path.join(REPO, APP, 'docker-compose.yml'))
+ap.add_argument('--store-exports', help="the App Store's LoneStrike Cash exports.sh, if it has one")
+ap.add_argument('--store-compose', help="the App Store's LoneStrike Cash docker-compose.yml, to run it next to "
+                'this app on one node (step 5)')
 ap.add_argument('--keep', action='store_true', help='leave the containers running at the end')
 ap.add_argument('--pool-image', help="run this app's pool from this local image (a build of the branch's "
                 'pool source) instead of its pinned one, for a change to the pool itself')
@@ -133,11 +162,12 @@ def http(port, method, path, body=None, key=None, raw=False, timeout=20):
             return e.code, text
 
 
-def rpc(method, params=None):
+def rpc(method, params=None, port=18332, auth=None):
+    user, pw = auth or (RPC_USER, RPC_PASS)
     req = urllib.request.Request(
-        'http://127.0.0.1:18332/', data=json.dumps({'jsonrpc': '1.0', 'id': 1, 'method': method,
-                                                    'params': params or []}).encode(),
-        headers={'Authorization': 'Basic ' + base64.b64encode(f'{RPC_USER}:{RPC_PASS}'.encode()).decode(),
+        f'http://127.0.0.1:{port}/', data=json.dumps({'jsonrpc': '1.0', 'id': 1, 'method': method,
+                                                     'params': params or []}).encode(),
+        headers={'Authorization': 'Basic ' + base64.b64encode(f'{user}:{pw}'.encode()).decode(),
                  'content-type': 'text/plain'})
     with urllib.request.urlopen(req, timeout=60) as r:
         out = json.loads(r.read())
@@ -147,10 +177,12 @@ def rpc(method, params=None):
 
 
 # ---- the app, as umbrelOS runs it -----------------------------------------------
-def env_for(data_dir):
+def env_for(data_dir, exports, password=APP_PASSWORD):
+    """what umbrelOS hands the compose file: the sourced exports (umbrel_env),
+    the app's folder, its password and the device's name"""
     e = dict(os.environ)
-    e.update({'APP_DATA_DIR': data_dir, 'APP_PASSWORD': APP_PASSWORD, 'DEVICE_DOMAIN_NAME': 'umbrel.local',
-              'APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER': RPC_USER, 'APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS': RPC_PASS})
+    e.update(exports)
+    e.update({'APP_DATA_DIR': data_dir, 'APP_PASSWORD': password, 'DEVICE_DOMAIN_NAME': 'umbrel.local'})
     return e
 
 
@@ -177,9 +209,25 @@ def override(tmp, services, pool_image=None, dashboard_image=None, bridge_image=
     return path
 
 
-def compose(compose_file, over, data_dir, *a, check=True):
-    return sh('docker', 'compose', '--compatibility', '-p', APP, '-f', compose_file, '-f', over, *a,
-              env=env_for(data_dir), check=check, timeout=1200)
+def compose(compose_file, over, data_dir, *a, exports, check=True, project=APP, password=APP_PASSWORD):
+    return sh('docker', 'compose', '--compatibility', '-p', project, '-f', compose_file, '-f', over, *a,
+              env=env_for(data_dir, exports, password), check=check, timeout=1200)
+
+
+def tcp_open(port, host='127.0.0.1'):
+    try:
+        with socket.create_connection((host, port), timeout=5):
+            return True
+    except OSError:
+        return False
+
+
+def settle(pred, timeout, what):
+    """pred's value once it holds, or None after the timeout (for a check)"""
+    try:
+        return wait(pred, timeout, what)
+    except RuntimeError:
+        return None
 
 
 def stratum_miner(user, port=3335, timeout=20):
@@ -230,8 +278,9 @@ def services_of(compose_file):
 
 
 def cleanup():
-    sh('docker', 'compose', '--compatibility', '-p', APP, 'down', '--remove-orphans', check=False, timeout=300)
-    sh('docker', 'rm', '-f', NODE, check=False, timeout=120)
+    for project in (APP, STORE_APP):
+        sh('docker', 'compose', '--compatibility', '-p', project, 'down', '--remove-orphans', check=False, timeout=300)
+    sh('docker', 'rm', '-f', NODE, STORE_NODE, check=False, timeout=120)
     sh('docker', 'network', 'rm', NET, check=False, timeout=60)
 
 
@@ -239,27 +288,36 @@ def main():
     tmp = tempfile.mkdtemp(prefix='cash-app-')
     os.chmod(tmp, 0o755)
     cleanup()
-    sh('docker', 'network', 'create', NET)
+    sh('docker', 'network', 'create', '--subnet', SUBNET, NET)
 
-    # ---- the node: regtest, by its Umbrel name, on the app's RPC port -----------
+    # ---- the nodes: regtest, by their Umbrel names, on the app's RPC port ---------
     node_image = compose_image('sslabs-bitcoin-cash-node', 'ghcr.io/danhaus93-ops/bitcoin-cash-node')
-    nodedir = os.path.join(tmp, 'node')
-    os.makedirs(nodedir)
-    os.chmod(nodedir, 0o777)
-    sh('docker', 'run', '-d', '--name', NODE, '--network', NET, '--user', '1000:1000',
-       '-p', '127.0.0.1:18332:8332', '-v', f'{nodedir}:/data', '--entrypoint', 'bitcoind', node_image,
-       '-regtest', '-datadir=/data', '-printtoconsole', '-server', '-rpcbind=0.0.0.0', '-rpcallowip=0.0.0.0/0',
-       '-rpcport=8332', f'-rpcuser={RPC_USER}', f'-rpcpassword={RPC_PASS}',
-       '-zmqpubhashblock=tcp://0.0.0.0:28332', '-allowunconnectedmining=1')
-    wait(lambda: rpc('getblockcount') is not None, 300, 'the node RPC')
-    rpc('generatetoaddress', [101, ELSEWHERE])          # out of initial block download
+
+    def start_node(name, host_port, auth, ip=None):
+        nodedir = os.path.join(tmp, name)
+        os.makedirs(nodedir)
+        os.chmod(nodedir, 0o777)
+        sh('docker', 'run', '-d', '--name', name, '--network', NET, *(['--ip', ip] if ip else []), '--user', '1000:1000',
+           '-p', f'127.0.0.1:{host_port}:8332', '-v', f'{nodedir}:/data', '--entrypoint', 'bitcoind', node_image,
+           '-regtest', '-datadir=/data', '-printtoconsole', '-server', '-rpcbind=0.0.0.0', '-rpcallowip=0.0.0.0/0',
+           '-rpcport=8332', f'-rpcuser={auth[0]}', f'-rpcpassword={auth[1]}',
+           '-zmqpubhashblock=tcp://0.0.0.0:28332', '-allowunconnectedmining=1')
+        node_rpc = lambda m, p=None: rpc(m, p, host_port, auth)
+        wait(lambda: node_rpc('getblockcount') is not None, 300, f'the node RPC ({name})')
+        node_rpc('generatetoaddress', [101, ELSEWHERE])     # out of initial block download
+        return node_rpc
+
+    # LoneStrike Labs' node with its per-device login, as its exports.sh derives it
+    start_node(NODE, 18332, (RPC_USER, RPC_PASS))
 
     # ---- 1. the released app ---------------------------------------------------
     data = os.path.join(tmp, 'app-data')
     os.makedirs(data)
     print(f'released app ({args.old_compose}) on {data}', flush=True)
     over = override(tmp, ['dashboard'])
-    compose(args.old_compose, over, data, 'up', '-d')
+    # it depends on LoneStrike Labs' node: that node's exports.sh, then its own
+    old_env = umbrel_env.sourced(umbrel_env.LS_NODE, *([args.old_exports] if args.old_exports else []))
+    compose(args.old_compose, over, data, 'up', '-d', exports=old_env)
     wait(lambda: http(PORTS['dashboard'], 'GET', '/api/status')[0] == 200, 300, 'the 1.4.x dashboard')
     k = APP_PASSWORD
     check('1.4.x: takes the payout address', http(PORTS['dashboard'], 'POST', '/api/address', {'address': PAYOUT}, key=k)[0] == 200)
@@ -274,14 +332,24 @@ def main():
     check('1.4.x: records the two blocks found to the address', len(blocks_a) >= 2, blocks_a)
     pub = wait(lambda: open(os.path.join(data, 'data', 'sv2', 'keys', 'authority.pub')).read().strip(), 240,
                'the SV2 pool key')
-    compose(args.old_compose, over, data, 'down')
+    compose(args.old_compose, over, data, 'down', exports=old_env)
 
     # ---- 2. updated to this app ---------------------------------------------------
     print(f'this app ({args.new_compose}), updated from it', flush=True)
     names = services_of(args.new_compose)
     over = override(tmp, [s for s in ('dashboard', 'api', 'ui') if s in names], args.pool_image,
                     args.dashboard_image, args.bridge_image)
-    compose(args.new_compose, over, data, 'up', '-d')
+    # 1.5.15: it depends on the App Store's node now, and the update chose none,
+    # so umbrelOS sources that node's exports.sh, from its folder: not installed,
+    # there is none. Only the app's own is sourced, and has to find the node it had.
+    upd_env = umbrel_env.sourced(os.path.join(tmp, 'app-data-bitcoin-cash-node', 'exports.sh'), umbrel_env.CASH)
+    check("updated with no node chosen: its exports.sh finds the node it had, LoneStrike Labs'",
+          upd_env.get('APP_BITCOIN_CASH_NODE_NODE_IP') == NODE and upd_env.get('APP_BITCOIN_CASH_NODE_RPC_PORT') == '8332'
+          and upd_env.get('APP_BITCOIN_CASH_NODE_ZMQ_HASHBLOCK_PORT') == '28332',
+          {k: v for k, v in upd_env.items() if k.startswith('APP_BITCOIN_CASH_NODE_') and 'PASS' not in k})
+    check('and logs in to it with its per-device login', (upd_env.get('APP_BITCOIN_CASH_NODE_RPC_USER'),
+          upd_env.get('APP_BITCOIN_CASH_NODE_RPC_PASS')) == (RPC_USER, RPC_PASS), upd_env.get('APP_BITCOIN_CASH_NODE_RPC_USER'))
+    compose(args.new_compose, over, data, 'up', '-d', exports=upd_env)
     init = sh('docker', 'inspect', '-f', '{{.State.ExitCode}}', f'{APP}_init-permissions_1', check=False).stdout.strip()
     check('the settings folders are handed to the api', init == '0', logs(f'{APP}_init-permissions_1'))
     api, ui = PORTS['api'], PORTS['ui']
@@ -301,8 +369,11 @@ def main():
     sv2s = json.dumps(sv2)
     check('keeps the SV2 settings', code == 200 and PAYOUT in sv2s and '12' in sv2s, sv2)
     code, ports = http(api, 'GET', '/api/ports', key=key)
+    # 1.5.15: SV2 on 33335, so the App Store's LoneStrike Cash can have 33333
     check('gives miners the Cash ports and the SV2 key', code == 200 and ports.get('main') == '3335'
-          and ports.get('sv2') == '33333' and ports.get('coin') == 'bch' and ports.get('sv2Pubkey') == pub, ports)
+          and ports.get('sv2') == '33335' and ports.get('coin') == 'bch' and ports.get('sv2Pubkey') == pub, ports)
+    check("SV2 miners reach it on the Umbrel's port 33335", tcp_open(33335))
+    check("and port 33333 is left for the App Store's LoneStrike Cash", not tcp_open(33333))
 
     def state():
         return http(api, 'GET', '/api/state', key=key)[1] or {}
@@ -327,12 +398,12 @@ def main():
     # the port lights: the pool's V1 port answers a subscribe, the SV2 port a connect
     def ports_ok():
         h = (http(api, 'GET', '/api/stratum-health', key=key)[1] or {}).get('ports') or {}
-        return h if all((h.get(p) or {}).get('status') == 'healthy' for p in ('3335', '33333')) else None
+        return h if all((h.get(p) or {}).get('status') == 'healthy' for p in ('3335', '33335')) else None
     try:
         health = wait(ports_ok, 120, 'the port lights')
     except RuntimeError:
         health = None
-    check('both port lights are green: 3335 and 33333', bool(health),
+    check('both port lights are green: 3335 and 33335', bool(health),
           (http(api, 'GET', '/api/stratum-health', key=key)[1] or {}).get('ports'))
     # the pool keeps running: on regtest an x86 pool used to stop with SIGFPE a
     # second after each start (pool/patches/regtest-difficulty.patch), and the
@@ -515,23 +586,123 @@ def main():
     check('the login whitelist is those files, /metrics and /api/device, nothing more',
           sorted(rules) == sorted({a.split('?')[0] for a in addresses} | {'/metrics', '/api/device'}), rules)
     check('and passes /api through to the api', http(ui, 'GET', '/api/auth/mode')[1] == mode)
-    compose(args.new_compose, over, data, 'down')
+    compose(args.new_compose, over, data, 'down', exports=upd_env)
 
-    # ---- 3. a fresh install of this app ------------------------------------------
-    fresh = os.path.join(tmp, 'fresh-data')
-    os.makedirs(fresh)
-    print(f'a fresh install of this app on {fresh}', flush=True)
-    compose(args.new_compose, over, fresh, 'up', '-d')
-    wait(lambda: http(api, 'GET', '/api/health')[0] == 200, 300, 'the api')
-    key = http(api, 'POST', '/api/auth/login', {'password': APP_PASSWORD})[1].get('key')
-    check('fresh: pairs with the app password', bool(key))
-    check('fresh: asks for a payout address', not (http(api, 'GET', '/api/config', key=key)[1] or {}).get('payoutAddress'))
-    code, out = http(api, 'POST', '/api/setup', {'payoutAddress': PAYOUT}, key=key)
-    addr_file = os.path.join(fresh, 'data', 'pool', 'config', 'bch_address')
-    got = wait(lambda: os.path.exists(addr_file) and open(addr_file).read().strip() == PAYOUT or None, 30, 'the address file')
-    check('fresh: the address reaches the pool', code == 200 and got, (code, out))
+    # ---- 4. + 5. fresh installs, on either node --------------------------------------
+    def runs_on(tag, data_dir, exports, node_rpc):
+        """a fresh install of this app on the node `exports` names: everything
+        that talks to the node gets what it needs from it. Left running."""
+        os.makedirs(data_dir)
+        print(f'a fresh install of this app on {data_dir}, on {tag}', flush=True)
+        compose(args.new_compose, over, data_dir, 'up', '-d', exports=exports)
+        wait(lambda: http(api, 'GET', '/api/health')[0] == 200, 300, 'the api')
+        key = (http(api, 'POST', '/api/auth/login', {'password': APP_PASSWORD})[1] or {}).get('key')
+        check(f'{tag}: pairs with the app password', bool(key))
+        check(f'{tag}: asks for a payout address', not (http(api, 'GET', '/api/config', key=key)[1] or {}).get('payoutAddress'))
+        code, out = http(api, 'POST', '/api/setup', {'payoutAddress': PAYOUT}, key=key)
+        addr_file = os.path.join(data_dir, 'data', 'pool', 'config', 'bch_address')
+        got = settle(lambda: os.path.exists(addr_file) and open(addr_file).read().strip() == PAYOUT or None, 30, 'the address file')
+        check(f'{tag}: the address reaches the pool', code == 200 and got, (code, out))
+        code, out = http(api, 'POST', '/api/cash/sv2', {'address': PAYOUT}, key=key)
+        check(f'{tag}: turns Stratum V2 on', code == 200, (code, out))
+
+        def st():
+            return http(api, 'GET', '/api/state', key=key)[1] or {}
+        tip = node_rpc('getblockcount')
+        got = settle(lambda: (lambda x: x if (x.get('network') or {}).get('height') == tip else None)(st()), 120, 'the height')
+        check(f'{tag}: the api reads the node: its height', bool(got), st().get('network'))
+        time.sleep(5)                                   # the block scanner has seen the chain tip
+        node_rpc('generatetoaddress', [1, PAYOUT])
+        got = settle(lambda: (lambda x: x if blocks_of(x) else None)(st()), 240, 'the block, through the engine')
+        check(f'{tag}: the engine records the block found to the address', bool(got), st().get('blocks'))
+        got = settle(lambda: (lambda x: x if (x.get('zmq') or {}).get('status') == 'live' else None)(st()), 60, 'the ZMQ light')
+        check(f'{tag}: the ZMQ light is on: it heard the block', bool(got), st().get('zmq'))
+        sub, auth = stratum_login(f'{PAYOUT}.e2e_rig')
+        check(f'{tag}: the pool lets a miner in on 3335', bool(sub and sub.get('result')) and bool(auth and auth.get('result') is True),
+              (sub, auth))
+        plog = logs(f'{APP}_pool_1', 2000)
+        check(f'{tag}: the pool gets its block templates: no 401 Unauthorized from the node', '401 Unauthorized' not in plog,
+              [l for l in plog.splitlines() if '401' in l][-3:])
+        got = settle(lambda: '[bridge] template' in logs(f'{APP}_sv2-bridge_1', 400) and ' pushed (' in logs(f'{APP}_sv2-bridge_1', 400),
+                     180, "the bridge's templates")
+        check(f"{tag}: the SV2 bridge gets block templates from the node for the SV2 pool", bool(got),
+              logs(f'{APP}_sv2-bridge_1', 15)[-600:])
+        def lights():
+            h = (http(api, 'GET', '/api/stratum-health', key=key)[1] or {}).get('ports') or {}
+            return h if all((h.get(p) or {}).get('status') == 'healthy' for p in ('3335', '33335')) else None
+        got = settle(lights, 120, 'the port lights')
+        check(f'{tag}: both port lights are green: 3335 and 33335', bool(got),
+              (http(api, 'GET', '/api/stratum-health', key=key)[1] or {}).get('ports'))
+        check(f"{tag}: SV2 miners reach it on the Umbrel's port 33335", tcp_open(33335))
+        return key
+
+    # 4. the App Store's node: its exports.sh, then this app's
+    store_node_rpc = start_node(STORE_NODE, 18342, STORE_AUTH, STORE_IP)
+    store_env = umbrel_env.sourced(umbrel_env.STORE_NODE, umbrel_env.CASH)
+    check("the App Store's node chosen: the app uses its settings, not LoneStrike Labs' node's",
+          store_env.get('APP_BITCOIN_CASH_NODE_NODE_IP') == STORE_IP
+          and (store_env.get('APP_BITCOIN_CASH_NODE_RPC_USER'), store_env.get('APP_BITCOIN_CASH_NODE_RPC_PASS')) == STORE_AUTH,
+          store_env.get('APP_BITCOIN_CASH_NODE_NODE_IP'))
+    fresh = os.path.join(tmp, 'fresh-on-store-node')
+    runs_on("the App Store's node", fresh, store_env, store_node_rpc)
+    compose(args.new_compose, over, fresh, 'down', exports=store_env)
+
+    # 5. LoneStrike Labs' node, chosen: its exports.sh (29.1.49 stands in for the
+    # App Store's), then this app's
+    ls_env = umbrel_env.sourced(umbrel_env.LS_NODE, umbrel_env.CASH)
+    check("LoneStrike Labs' node chosen: the app uses its settings",
+          ls_env.get('APP_BITCOIN_CASH_NODE_NODE_IP') == NODE
+          and (ls_env.get('APP_BITCOIN_CASH_NODE_RPC_USER'), ls_env.get('APP_BITCOIN_CASH_NODE_RPC_PASS')) == (RPC_USER, RPC_PASS),
+          ls_env.get('APP_BITCOIN_CASH_NODE_NODE_IP'))
+    fresh = os.path.join(tmp, 'fresh-on-ls-node')
+    runs_on("LoneStrike Labs' node", fresh, ls_env, rpc)
+
+    if args.store_compose:
+        # the App Store's LoneStrike Cash next to it, on the same node: it chose
+        # LoneStrike Labs' node too, so umbrelOS sources that node's exports.sh
+        # (and the app's own, if it ever has one)
+        sdata = os.path.join(tmp, 'store-app-data')
+        os.makedirs(sdata)
+        sover = os.path.join(tmp, 'store-override.yml')
+        with open(sover, 'w') as f:
+            f.write('\n'.join(['services:', '  app_proxy:', '    image: busybox:1.36', '    command: ["sleep", "infinity"]',
+                               '  api:', '    ports:', f'      - "127.0.0.1:{STORE_API}:3001"',
+                               'networks:', '  default:', '    external: true', f'    name: {NET}']) + '\n')
+        s_env = umbrel_env.sourced(umbrel_env.LS_NODE, *([args.store_exports] if args.store_exports else []))
+        print(f"the App Store's LoneStrike Cash ({args.store_compose}) next to it, on LoneStrike Labs' node", flush=True)
+        compose(args.store_compose, sover, sdata, 'up', '-d', exports=s_env, project=STORE_APP, password=STORE_APP_PASSWORD)
+        up = settle(lambda: http(STORE_API, 'GET', '/api/health')[0] == 200, 300, "the App Store app's api")
+        check("App Store's LoneStrike Cash: starts next to this app, on the same node", bool(up),
+              logs(f'{STORE_APP}_api_1', 30)[-800:])
+        skey = (http(STORE_API, 'POST', '/api/auth/login', {'password': STORE_APP_PASSWORD})[1] or {}).get('key')
+        check("App Store's LoneStrike Cash: pairs with its own app password", bool(skey))
+        code, out = http(STORE_API, 'POST', '/api/setup', {'payoutAddress': PAYOUT2}, key=skey)
+        check("App Store's LoneStrike Cash: takes its payout address", code == 200, (code, out))
+        code, sports = http(STORE_API, 'GET', '/api/ports', key=skey)
+        check("App Store's LoneStrike Cash: gives miners its own ports, 3383 and 33333",
+              code == 200 and (sports or {}).get('main') == '3383' and (sports or {}).get('sv2') == '33333', sports)
+        tip = rpc('getblockcount')
+        got = settle(lambda: (lambda x: x if (x.get('network') or {}).get('height') == tip else None)(
+            http(STORE_API, 'GET', '/api/state', key=skey)[1] or {}), 120, "the App Store app's height")
+        check("App Store's LoneStrike Cash: reads the same node", bool(got),
+              (http(STORE_API, 'GET', '/api/state', key=skey)[1] or {}).get('network'))
+        sub, auth = (None, None)
+        got = settle(lambda: (lambda r: r if r[1] and r[1].get('result') is True else None)(stratum_login(f'{PAYOUT2}.e2e_rig', 3383)),
+                     120, "the App Store app's pool")
+        if got:
+            sub, auth = got
+        check("App Store's LoneStrike Cash: its pool lets a miner in on 3383", bool(auth and auth.get('result') is True),
+              logs(f'{STORE_APP}_pool_1', 20)[-600:])
+        check("App Store's LoneStrike Cash: its SV2 port 33333 answers", tcp_open(33333))
+        sub, auth = stratum_login(f'{PAYOUT}.e2e_rig')
+        check('and this app keeps working next to it: a miner is let in on 3335, SV2 still on 33335',
+              bool(auth and auth.get('result') is True) and tcp_open(33335) and http(api, 'GET', '/api/health')[0] == 200, auth)
+        if not args.keep:
+            compose(args.store_compose, sover, sdata, 'down', exports=s_env, project=STORE_APP, password=STORE_APP_PASSWORD)
+    else:
+        print("  (no --store-compose: the App Store's LoneStrike Cash is not run next to it)", flush=True)
     if not args.keep:
-        compose(args.new_compose, over, fresh, 'down')
+        compose(args.new_compose, over, fresh, 'down', exports=ls_env)
     return tmp
 
 
@@ -544,7 +715,10 @@ if __name__ == '__main__':
         print(f'  FAIL stopped: {e}', flush=True)
         for n in ('init-permissions', 'api', 'ui', 'dashboard', 'pool', 'sv2-bridge', 'sv2-pool'):
             print(f'---- {APP}_{n}_1 ----\n{logs(f"{APP}_{n}_1", 60)}', flush=True)
-        print(f'---- {NODE} ----\n{logs(NODE, 40)}', flush=True)
+        for n in ('api', 'pool', 'sv2-bridge', 'sv2-pool'):
+            print(f'---- {STORE_APP}_{n}_1 ----\n{logs(f"{STORE_APP}_{n}_1", 30)}', flush=True)
+        for n in (NODE, STORE_NODE):
+            print(f'---- {n} ----\n{logs(n, 40)}', flush=True)
     finally:
         if not args.keep:
             cleanup()
