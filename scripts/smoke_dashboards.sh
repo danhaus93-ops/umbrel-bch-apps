@@ -50,3 +50,9 @@ nodecheck() {
 }
 # LoneStrike's dashboard API, which LoneStrike Cash runs in Cash mode
 nodecheck "$(pinned ghcr.io/danhaus93-ops/solostrike-api sslabs-solostrike-cash/docker-compose.yml)"
+
+# The Explorer: its pinned backend and front end started together against a
+# throwaway database (scripts/smoke_explorer.sh), the backend on MIN_NODE or newer
+bash scripts/smoke_explorer.sh \
+  "$(pinned ghcr.io/danhaus93-ops/bch-explorer-backend sslabs-bch-explorer/docker-compose.yml)" \
+  "$(pinned ghcr.io/danhaus93-ops/bch-explorer-frontend sslabs-bch-explorer/docker-compose.yml)" "$MIN_NODE"
