@@ -55,8 +55,9 @@ services:
     stop_grace_period: 1m
     volumes:
       - ${APP_DATA_DIR}/data/bitcoind:/data
-    # The memory cache for the chain state (-dbcache) is set here too (29.1.47),
-    # from the machine's memory, so it is not among the flags below.
+    # The memory cache for the chain state (-dbcache) is set here too (29.1.47,
+    # 29.1.50), from the machine's memory and whether the node is at the tip,
+    # so it is not among the flags below.
     #
     # Storage mode (29.1.42), full or pruned. The dashboard keeps it in
     # data/bitcoind/node-mode: "full" (the default, also when the file is
@@ -87,10 +88,11 @@ services:
       - -c
       - |
         set -eu
-        d=/data
+        d=$${NODE_DATA_DIR:-/data}
         # 29.1.47: the chain-state cache, sized to the machine; a sync's speed
-        # depends on it. 2 GiB with 12 GiB of memory or more, 1 GiB from
-        # 7 GiB, 512 MiB below that or when the memory can't be read.
+        # depends on it. 29.1.50: 2 GiB from 30 GiB of memory (it was 12),
+        # 1 GiB from 7 GiB, 512 MiB below that or when the memory can't be
+        # read; and only for catching up (below).
         mem=0
         f=$${NODE_MEMINFO:-/proc/meminfo}
         if [ -r "$$f" ]; then
@@ -101,10 +103,9 @@ services:
             fi
           done < "$$f"
         fi
-        cache=512
-        if [ "$$mem" -ge 7000 ]; then cache=1024; fi
-        if [ "$$mem" -ge 12000 ]; then cache=2048; fi
-        echo "node-start: memory cache $$cache MiB ($$mem MiB of memory)" >&2
+        sync=512
+        if [ "$$mem" -ge 7000 ]; then sync=1024; fi
+        if [ "$$mem" -ge 30000 ]; then sync=2048; fi
         net=
         for a in "$$@"; do
           case "$$a" in
@@ -116,6 +117,19 @@ services:
           esac
         done
         chain=$$d$${net:+/$$net}
+        # 29.1.50: a node that was at the tip when it last ran starts with
+        # 512 MiB, as before 29.1.47. A cache filled during a sync stays filled
+        # until the node restarts (2.8 GB for the node on a 16 GB Umbrel that
+        # runs a Bitcoin node too), and a node at the tip needs no more. Its
+        # own log says: the last new tip in debug.log, at progress 1.000000,
+        # or 0.9999 and up (a few days of BCH's transactions short of it). A
+        # chain about to be downloaded again (pruned -> full) gets the sync's.
+        tip=$$( (tail -n 4000 "$$chain/debug.log" 2>/dev/null || true) | grep -F 'UpdateTip: new best=' | tail -n 1 || true)
+        cache=$$sync
+        why="$$mem MiB of memory"
+        case "$$tip" in
+          *' progress=1.000000 '*|*' progress=0.9999'*) cache=512; why="at the tip when it last ran" ;;
+        esac
         mode=$$( (head -n 1 "$$d/node-mode" 2>/dev/null || true) | tr -d '\r')
         case "$$mode" in
           pruned*)
@@ -127,6 +141,7 @@ services:
             rm -rf "$$chain/indexes/txindex"
             touch "$$d/.pruned"
             echo "node-start: pruned mode, keeping the newest $$mib MiB of blocks" >&2
+            echo "node-start: memory cache $$cache MiB ($$why)" >&2
             exec bitcoind "$$@" -txindex=0 "-prune=$$mib" "-dbcache=$$cache"
             ;;
           *)
@@ -134,7 +149,10 @@ services:
               echo "node-start: pruned -> full: deleting the pruned chain to download it again in full" >&2
               rm -rf "$$chain/blocks" "$$chain/chainstate" "$$chain/indexes" "$$chain/mempool.dat"
               rm -f "$$d/.pruned"
+              cache=$$sync
+              why="$$mem MiB of memory, the whole chain to download"
             fi
+            echo "node-start: memory cache $$cache MiB ($$why)" >&2
             exec bitcoind "$$@" -txindex=1 "-dbcache=$$cache"
             ;;
         esac

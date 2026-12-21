@@ -6,7 +6,7 @@ implements:
   - bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.49"
+version: "29.1.50"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -27,6 +27,15 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
+  29.1.50: The node gives memory back. 29.1.47 gave it a 2 GB memory cache
+  on an Umbrel with 12 GB or more, to download the chain faster, but a cache
+  filled during a sync stays full until the node restarts, so the node kept
+  using 2.5 GB or more next to everything else. Now a node that was caught up
+  when it last ran starts with 512 MB, as before 29.1.47, and the bigger cache
+  is only for catching up: 1 GB from 7 GB of memory, 2 GB from 32 GB. Updating
+  restarts the node, which frees the memory right away.
+
+
   29.1.49: LoneStrike Cash Dev can run on this node. The node now stands in
   for the Bitcoin Cash Node from the Umbrel App Store, so LoneStrike Cash Dev
   1.5.15, which runs on either one, can use it. Nothing about the node itself

@@ -14,7 +14,9 @@ Always (any platform):
     size and drops the tx index; back to "full" deletes the pruned chain (not
     the node's other files) and starts it fresh with the tx index
   - the memory cache (-dbcache) the start script gives the node fits the
-    machine: 512 MiB below 7 GiB of memory, 1 GiB from 7, 2 GiB from 12
+    machine: 512 MiB below 7 GiB of memory, 1 GiB from 7, 2 GiB from 30
+    (29.1.50; it was 12), and only for catching up: a node whose log shows it
+    at the tip when it last ran starts with 512 MiB (29.1.50)
 
 --full (amd64) also:
   - upgrade    data directories written by the image the apps ran before
@@ -149,30 +151,59 @@ check('bitcoind starts through the storage-mode script in its entrypoint, flags 
       and all(v.get('target') == '/data' for v in SVC.get('volumes', [])), (ENTRY[:2], ENTRY[3:], SVC.get('volumes')))
 
 # 29.1.47: the same script sizes the node's memory cache (-dbcache) to the
-# machine: 512 MiB below 7 GiB of memory, 1 GiB from 7 GiB, 2 GiB from 12 GiB.
-# Run here with a stand-in bitcoind that prints what it was started with.
-def cache_for(meminfo_text):
+# machine; 29.1.50: 512 MiB below 7 GiB of memory, 1 GiB from 7 GiB, 2 GiB
+# from 30 GiB, and those only for catching up. A node whose log shows it at
+# the tip when it last ran starts with 512 MiB: a cache filled during a sync
+# stayed filled until the node restarted (2.78 GB for Gavin's node on a 16 GB
+# Umbrel, 2026-12-21). Run here with a stand-in bitcoind that prints what it
+# was started with, in a data directory of its own (NODE_DATA_DIR).
+def tip_line(progress, height=931203):
+    return (f"2026-12-21T14:29:58Z UpdateTip: new best=0000000000000000014a2f9c8e5b7d6a3f1e0c9b8a7d6e5f4c3b2a1908f7e6d5 "
+            f"height={height} version=0x20000000 log2_work=91.23456789 tx=412345678 date='2026-12-21T14:28:31Z' "
+            f"progress={progress} cache=1912.4MiB(14012345txo)\n")
+MEMINFO = {4: 'MemTotal:        3906250 kB\n', 8: 'MemTotal:        7812500 kB\n',
+           16: 'MemTotal:       16106127 kB\n', 32: 'MemTotal:       32765612 kB\n'}
+def cache_for(meminfo_text, log=None, pruned_before=False):
     stub = tempfile.mkdtemp(prefix='bchn-stub-')
+    data = f'{stub}/data'
+    os.makedirs(data)
     open(f'{stub}/bitcoind', 'w').write('#!/bin/sh\necho "bitcoind $*"\n')
     os.chmod(f'{stub}/bitcoind', 0o755)
-    env = dict(os.environ, PATH=f'{stub}:' + os.environ['PATH'])
+    env = dict(os.environ, PATH=f'{stub}:' + os.environ['PATH'], NODE_DATA_DIR=data)
     if meminfo_text is not None:
         f = f'{stub}/meminfo'
         open(f, 'w').write(meminfo_text)
         env['NODE_MEMINFO'] = f
     else:
         env['NODE_MEMINFO'] = f'{stub}/no-such-file'
+    if log is not None:
+        open(f'{data}/debug.log', 'w').write(log)
+    if pruned_before:
+        open(f'{data}/.pruned', 'w').close()    # full after pruned: the chain is downloaded again
     r = subprocess.run(['sh', '-c', ENTRY[2], ENTRY[3], '-datadir=/nonexistent-test-data'], env=env, capture_output=True, text=True)
     m = re.search(r'-dbcache=(\d+)', r.stdout)
     return (int(m.group(1)) if m else None), r
-for label, text, want in [('a 4 GB Pi', 'MemTotal:        3906250 kB\n', 512),
-                          ('8 GB', 'MemTotal:        7812500 kB\n', 1024),
-                          ('this Umbrel\'s 15 GB', 'MemTotal:       16106127 kB\n', 2048),
-                          ('unreadable memory', 'MemTotal:  lots kB\n', 512),
-                          ('no meminfo', None, 512)]:
-    got, r = cache_for(text)
+SYNCING = tip_line('0.734512', 612345)
+for label, text, log, pruned_before, want, why in [
+        ('a 4 GB Pi', MEMINFO[4], None, False, 512, 'MiB of memory'),
+        ('8 GB', MEMINFO[8], None, False, 1024, 'MiB of memory'),
+        ("Gavin's 16 GB Umbrel, syncing (2 GiB before 29.1.50)", MEMINFO[16], None, False, 1024, 'MiB of memory'),
+        ('32 GB, syncing', MEMINFO[32], None, False, 2048, 'MiB of memory'),
+        ('unreadable memory', 'MemTotal:  lots kB\n', None, False, 512, 'MiB of memory'),
+        ('no meminfo', None, None, False, 512, 'MiB of memory'),
+        ('32 GB, still syncing when it last ran', MEMINFO[32], 'a line\n' + SYNCING + 'another\n', False, 2048, 'MiB of memory'),
+        ('32 GB, at the tip when it last ran', MEMINFO[32], SYNCING + tip_line('1.000000') + 'later, no tip\n', False, 512,
+         'at the tip when it last ran'),
+        ("Gavin's 16 GB Umbrel, a few days short of the tip", MEMINFO[16], tip_line('0.999987'), False, 512,
+         'at the tip when it last ran'),
+        ('32 GB, at the tip, then behind again (the last tip counts)', MEMINFO[32], tip_line('1.000000') + SYNCING, False, 2048,
+         'MiB of memory'),
+        ('32 GB, at the tip, but pruned -> full downloads the chain again', MEMINFO[32], tip_line('1.000000'), True, 2048,
+         'the whole chain to download')]:
+    got, r = cache_for(text, log, pruned_before)
     check(f'memory cache for {label}: {want} MiB', got == want and r.returncode == 0
-          and f'node-start: memory cache {want} MiB' in r.stderr, (got, r.returncode, r.stdout[-200:], r.stderr[-200:]))
+          and f'node-start: memory cache {want} MiB (' in r.stderr and why in r.stderr,
+          (got, r.returncode, r.stdout[-200:], r.stderr[-300:]))
 
 # ---- node helpers ---------------------------------------------------------------
 def rpc(port, method, params=None, auth=(RPC_USER, RPC_PASS), timeout=120):
@@ -302,6 +333,9 @@ def set_mode(text):
 def gone(path):
     # the node writes as uid 1000; the runner may not be able to look inside
     return sh(*(([] if os.geteuid() == 0 else ['sudo', '-n']) + ['test', '!', '-e', path]), check=False).returncode == 0
+# the memory cache for a sync on this machine (29.1.47, 29.1.50)
+mib = next((int(l.split()[1]) // 1024 for l in open('/proc/meminfo') if l.startswith('MemTotal:')), 0)
+want = 2048 if mib >= 30000 else 1024 if mib >= 7000 else 512
 try:
     port = start_node('bchn-mode', args.image, d, user='1000:1000')
     hashes = rpc(port, 'generatetoaddress', [5, ADDR])
@@ -313,7 +347,9 @@ try:
     TXINDEX = f'{d}/regtest/indexes/txindex'
     check('storage: full without a node-mode file (not pruned, tx index on)', bci.get('pruned') is False
           and not gone(TXINDEX), bci)
-    stop_node('bchn-mode')
+    _, logs = stop_node('bchn-mode')
+    check(f'storage: a new node syncs with a {want} MiB memory cache ({mib} MiB of memory here)',
+          f'node-start: memory cache {want} MiB ({mib} MiB of memory)' in logs, logs[-600:])
     # stands in for what pruned -> full must keep: peers, settings, the onion key
     sudo('sh', '-c', f'echo keep > {d}/regtest/onion_v3_private_key')
 
@@ -333,11 +369,10 @@ try:
     check('storage: pruned still mines and serves the pool its template', rpc(port, 'getblockcount') == 6 and gbt.get('height') == 7)
     code, logs = stop_node('bchn-mode')
     check('storage: the start script says what it does', 'node-start: pruned mode, keeping the newest 550 MiB' in logs, logs[-400:])
-    # 29.1.47: and the memory cache it gave the node, for this machine's memory
-    mib = next((int(l.split()[1]) // 1024 for l in open('/proc/meminfo') if l.startswith('MemTotal:')), 0)
-    want = 2048 if mib >= 12000 else 1024 if mib >= 7000 else 512
-    check(f'storage: the node runs with a {want} MiB memory cache ({mib} MiB of memory here)',
-          f'node-start: memory cache {want} MiB' in logs, logs[-600:])
+    # 29.1.50: this node mined its regtest blocks at the tip (regtest's
+    # progress is always 1.000000), and its log says so: 512 MiB from now on
+    check('storage: a node at the tip when it last ran starts with a 512 MiB memory cache, its own log says why',
+          'node-start: memory cache 512 MiB (at the tip when it last ran)' in logs, logs[-600:])
 
     set_mode('pruned 2000')
     port = start_node('bchn-mode', args.image, d, user='1000:1000')
@@ -359,6 +394,8 @@ try:
     check('storage: full again: tx index on again', not gone(TXINDEX) and rpc(port, 'getblockcount') == 2)
     code, logs = stop_node('bchn-mode')
     check('storage: full again shuts down cleanly', code == '0', (code, logs[-400:]))
+    check(f'storage: the chain to download again gets the sync\'s {want} MiB, whatever the old log says',
+          f'node-start: memory cache {want} MiB ({mib} MiB of memory, the whole chain to download)' in logs, logs[-600:])
 
     set_mode('pruned banana')
     port = start_node('bchn-mode', args.image, d, user='1000:1000')
