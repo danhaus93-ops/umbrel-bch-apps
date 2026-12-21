@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.16"
+version: "1.5.17"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -90,6 +90,13 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.17: The same charts on every screen (LoneStrike 3.9.29). Strike
+  Velocity's 1.5.15 fix reaches wide screens (a computer or a tablet),
+  which draw their own chart: one burst of shares no longer flattens the
+  other bars there, and Anomaly is gold, not the same green as Normal. And
+  the Firepower chart on a phone gets the wide-screen fill under its line.
+
+
   1.5.16: Pulse shows big pools in full (LoneStrike 3.9.28). Pulse used to
   stop every pool at 10 PH/s, so a pool running a hashrate rental showed 10
   PH/s however much more it had. Now each pool states its full hashrate, up
