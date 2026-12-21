@@ -55,6 +55,14 @@ services:
     stop_grace_period: 1m
     volumes:
       - ${APP_DATA_DIR}/data/bitcoind:/data
+    environment:
+      # 29.1.51: one malloc arena. glibc gives busy threads arenas of their
+      # own, up to 8 per core, and keeps what they freed in each: with Fulcrum
+      # and the Explorer keeping the RPC threads busy, the node had 48 arenas
+      # and 2.3 GB on a 512 MiB cache (a 6-core Umbrel, 2026-12-21). Bitcoin
+      # Core's doc/reduce-memory.md recommends it: the node allocates little in
+      # parallel, so it costs next to nothing.
+      MALLOC_ARENA_MAX: "1"
     # The memory cache for the chain state (-dbcache) is set here too (29.1.47,
     # 29.1.50), from the machine's memory and whether the node is at the tip,
     # so it is not among the flags below.

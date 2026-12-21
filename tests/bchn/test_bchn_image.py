@@ -17,6 +17,8 @@ Always (any platform):
     machine: 512 MiB below 7 GiB of memory, 1 GiB from 7, 2 GiB from 30
     (29.1.50; it was 12), and only for catching up: a node whose log shows it
     at the tip when it last ran starts with 512 MiB (29.1.50)
+  - one malloc arena (MALLOC_ARENA_MAX=1 from the compose file, 29.1.51):
+    32 RPC callers at once still leave the node with a single arena
 
 --full (amd64) also:
   - upgrade    data directories written by the image the apps ran before
@@ -138,6 +140,10 @@ SVC = app_service()
 # `compose config` writes a literal $ back as $$
 FLAGS = [a.replace('$$', '$') for a in SVC['command']]
 ENTRY = [a.replace('$$', '$') for a in (SVC.get('entrypoint') or [])]
+# the environment the app gives the node (29.1.51: MALLOC_ARENA_MAX)
+ENV = SVC.get('environment') or {}
+ENV = ENV if isinstance(ENV, dict) else dict(e.split('=', 1) for e in ENV)
+check('the app gives the node one malloc arena (MALLOC_ARENA_MAX=1)', str(ENV.get('MALLOC_ARENA_MAX')) == '1', ENV)
 check('app flags rendered from the compose file', f'-rpcpassword={RPC_PASS}' in FLAGS
       and any(f.startswith('-zmqpubhashblock=') for f in FLAGS), FLAGS)
 # 29.1.42: the storage mode's flag (-txindex=1 or -prune=N) comes from the
@@ -258,7 +264,10 @@ def start_node(name, image, data, user=None, extra=(), chain='regtest'):
         cmd += ['--user', user]
     net = ['-regtest'] if chain == 'regtest' else []
     if image == args.image:
-        # as the app runs it: its entrypoint script adds the storage mode's flag
+        # as the app runs it: its entrypoint script adds the storage mode's
+        # flag, and its environment
+        for k, v in ENV.items():
+            cmd += ['-e', f'{k}={v}']
         docker(*cmd, '--entrypoint', ENTRY[0], image, *ENTRY[1:], *FLAGS, *net, *extra)
     else:
         # the image the apps ran before 29.1.42, with the flags they gave it
@@ -319,6 +328,18 @@ try:
           rpc(port, 'validateaddress', [ADDR]).get('isvalid') is True)
     gbt = rpc(port, 'getblocktemplate', [{'capabilities': ['coinbasetxn', 'workid', 'coinbase/append'], 'rules': []}])
     check('getblocktemplate answers the pool\'s request', gbt.get('height') == 4 and 'coinbasevalue' in gbt)
+    # 29.1.51: busy RPC threads each got a malloc arena of their own and kept
+    # what they freed in it (48 arenas, 2.3 GB on a 512 MiB cache, on a 6-core
+    # Umbrel serving Fulcrum and the Explorer). With MALLOC_ARENA_MAX=1 they
+    # share one, however many call at once.
+    environ = docker('exec', 'bchn-new', 'sh', '-c', 'tr "\\0" "\\n" < /proc/1/environ', check=False).stdout
+    check('the node runs with MALLOC_ARENA_MAX=1 in its environment', 'MALLOC_ARENA_MAX=1' in environ.splitlines(),
+          [l for l in environ.splitlines() if 'MALLOC' in l])
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(32) as pool:
+        got = list(pool.map(lambda i: rpc(port, 'getblock', [hashes[i % 3], 2]), range(480)))
+    arenas = rpc(port, 'getmemoryinfo', ['mallocinfo']).count('<heap nr=')
+    check('32 RPC callers at once leave the node with one malloc arena', len(got) == 480 and arenas == 1, arenas)
     code, logs = stop_node('bchn-new')
     check('shuts down cleanly (exit 0)', code == '0', (code, logs[-500:]))
 finally:
