@@ -27,7 +27,7 @@ moving, Strike Velocity's SV2 shares moving.
 
 Prints "ok"/"FAIL" per check and exits non-zero if any failed.
 """
-import argparse, base64, hashlib, json, os, shutil, socket, subprocess, sys, tempfile, time
+import argparse, base64, datetime, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time
 import urllib.error, urllib.request
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -401,23 +401,49 @@ def main():
     wait(lambda: logs(POOL, 4000).count('pool_sv2 stopped; starting it again') >= 1, 240, 'the pool to restart itself')
     miners.start(2, ext_first=True)
     ips.update({'white1': ip_of('miner-std'), 'ext': ip_of('tproxy')})
-    # new channels count from 0: the first time each is back on the Crew it
-    # is below what the last ones had reached (the pool API's answer from
-    # before the restart is not theirs)
-    first = {}
+    # new channels count from 0: the first time each is back on the Crew, its
+    # count is its new channel's, which the pool's own log bounds: no more
+    # than the shares that connection has sent since the restart (the
+    # highest sequence number on its valid-share lines). The last channel's
+    # count, from the pool API's answer from before the restart, is not. (It
+    # compared with that old count, and failed when a miner's new channel had
+    # reached it by the time the Crew first showed it: white1, 25 and 25.)
+    first, sent = {}, {}
+
+    def since_restart(name):
+        # by the lines' own times (docker logs may give stdout and stderr apart)
+        ip = ips['white1'] if name.endswith('.white1') else ips['ext']
+        plog = logs(POOL, 8000)
+
+        def after(ts):
+            try:
+                return datetime.datetime.strptime(ts[:26], '%Y-%m-%dT%H:%M:%S.%f').replace(
+                    tzinfo=datetime.timezone.utc).timestamp() > t_restart
+            except ValueError:
+                return False
+        ds = {d for ts, d in re.findall(r'^(\S+)\s+INFO .*?downstream address downstream_id=(\d+) ip='
+                                        + re.escape(str(ip)) + r'(?![\d.])', plog, re.M) if after(ts)}
+        top = {}
+        for ts, d, c, q in re.findall(r'^(\S+)\s+INFO .*?valid share \| downstream_id: (\d+), channel_id: (\d+), '
+                                      r'sequence_number: (\d+)', plog, re.M):
+            if d in ds and after(ts):
+                top[(d, c)] = max(top.get((d, c), 0), int(q))
+        return sum(top.values())
 
     def back():
         for r in rows(state()):
             if r.get('status') == 'online' and (r.get('shares') or 0) > 0 and r['name'] not in first \
                     and (r.get('lastSeen') or 0) / 1000 > t_restart:
                 first[r['name']] = r.get('shares')
+                sent[r['name']] = since_restart(r['name'])
         return len(first) >= 2
     try:
         wait(back, 150, 'both miners back on the Crew', every=2)
     except RuntimeError:
         pass
     check('after a pool restart: each miner back at its new channel\'s count, not the last one\'s',
-          len(first) == 2 and all(v < before.get(k, 10 ** 9) for k, v in first.items()), {'first': first, 'before': before})
+          len(first) == 2 and all(0 < v <= sent.get(k, 0) for k, v in first.items()),
+          {'first': first, 'sent since the restart': sent, 'before': before})
     look('after a pool restart (ids swapped)')
 
     # ---- 4. "Reset share stats", then the pool restarts --------------------------

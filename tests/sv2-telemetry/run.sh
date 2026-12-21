@@ -11,6 +11,9 @@ node test_sv2_hashrate.js
 # reused, its share numbers starting over) is on the Crew, mining -- not shown
 # offline until its new numbers pass the old ones.
 node test_sv2_pool_restart.js
+# 1.5.18: a poll of the pool's API still out when the pool restarted does not
+# bring the old pool's channels back (names and counts on the reused ids)
+node test_sv2_api_restart_race.js
 # 1.5.11: whole lines only (a line the pool is part-way through writing waits
 # for the next pass), the 2-minute sweep spares a channel opened seconds ago,
 # and reading the log again counts nothing twice nor the last session's lines
