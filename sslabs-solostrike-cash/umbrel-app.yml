@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.15"
+version: "1.5.16"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -90,6 +90,14 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.16: Pulse shows big pools in full (LoneStrike 3.9.28). Pulse used to
+  stop every pool at 10 PH/s, so a pool running a hashrate rental showed 10
+  PH/s however much more it had. Now each pool states its full hashrate, up
+  to 1 EH/s, and this version shows it. Pools still on older versions keep
+  counting it at 10 PH/s, so nothing disappears, and Pulse grows more
+  accurate as pools update.
+
+
   1.5.15: LoneStrike Cash Dev. This store is now LoneStrike Cash's dev and
   test channel, so the app is called LoneStrike Cash Dev, and it installs
   next to LoneStrike Cash from the Umbrel App Store. Two ports move to make
