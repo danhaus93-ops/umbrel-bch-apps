@@ -125,7 +125,7 @@ services:
       - "3335:3333"   # host 3335 (LoneStrike already owns 3333/3334/4333)
 
   dashboard:
-    image: ghcr.io/danhaus93-ops/solostrike-cash-dashboard:5aaa85f134724d4ba8337f5e55d74ef03229787f@sha256:110c2a2d1579dc2801be1b8daceb631c352e1b03814fbea59b424b8ef4362b4f
+    image: ghcr.io/danhaus93-ops/solostrike-cash-dashboard:0becb5b7044e53720f4a30461d564892da88c9cb@sha256:0810a9c6385e9ab950dca39bbc306ff2cb0129917809b3dc52fc9d3d381c0e0b
     restart: on-failure
     environment:
       POOL_LOGDIR: /pool/logs
