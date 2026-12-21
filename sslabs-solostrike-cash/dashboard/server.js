@@ -160,7 +160,10 @@ const SV2_MON_URL = process.env.SV2_MON_URL || 'http://sslabs-solostrike-cash_sv
 // SRI monitoring API poller: authoritative names/counts/rejects/best/declared,
 // and since 1.4.79 hashrate too (share_work_sum, below). The log-parsed
 // estimator is the fallback when the API is unreachable.
-const sv2Api = { at: 0, channels: {} };
+// at: when the last poll started; from: when the last one taken started (the
+// time its answer is the pool's from); ok: when that one finished; dropAt: when
+// this engine read a restart and dropped the answer it had (its own clock)
+const sv2Api = { at: 0, from: 0, ok: 0, dropAt: 0, channels: {} };
 // ---- SV2 hashrate from the pool's own work counter ------------------------
 // share_work_sum is the difficulty the pool has credited a channel, summed over
 // every accepted share -- including the one in ten it acknowledges in a batch
@@ -343,29 +346,43 @@ async function sv2ApiPoll() {
         }
       } catch (_) {}
     }
-    // 1.5.11: the pool's answer replaces the last one, an empty one too: a
-    // pool that has just restarted lists nobody yet, and through 1.5.10 the
-    // answer from before the restart stayed in place, so the first miner back
-    // on a reused id was shown with the old one's name and share count. A
-    // client whose channels could not be read keeps its last ones until the
-    // next poll (a failed read proves nothing).
-    const keepFailed = {};
-    for (const [k, v] of Object.entries(sv2Api.channels)) {
-      const cid = k.split(':')[0];
-      if (listed.has(cid) && !fetched.has(cid) && !(k in next)) keepFailed[k] = v;
-    }
-    sv2Api.channels = Object.assign(next, keepFailed);
-    sv2Api.ok = Date.now();
-    // gone since the last poll: its client left the list, or the client was
-    // read in full and the channel was not on it (a failed read proves nothing)
-    const closed = new Set();
-    for (const k of sv2WorkPrevKeys) {
-      if (next[k]) continue;
-      const cid = k.split(':')[0];
-      if (!listed.has(cid) || fetched.has(cid)) closed.add(k);
-    }
-    sv2WorkPoll(next, snapT, closed);
+    sv2ApiTake(next, listed, fetched, sv2Api.at, snapT);
   } catch (_) { /* API unavailable: log-parsed telemetry carries on alone */ }
+}
+// One poll's answer, taken in. 1.5.11: it replaces the last one, an empty one
+// too: a pool that has just restarted lists nobody yet, and through 1.5.10 the
+// answer from before the restart stayed in place, so the first miner back on
+// a reused id was shown with the old one's name and share count. A client
+// whose channels could not be read keeps its last ones until the next poll (a
+// failed read proves nothing).
+// 1.5.18: not an answer from a poll that started before the pool restarted.
+// A poll takes up to a few seconds (more while the pool shuts down), and the
+// log can show the restart -- its last answer dropped -- while one is still
+// out: it came back with the old pool's channels and put them back, marked as
+// fresh, so the first miner back on a reused id took the old one's name and
+// share count again until the next poll (a CI run saw white1 back at its old
+// 25). Refused: a poll that started before this engine read the restart (the
+// next one, at most 10 s on, is the new pool's).
+function sv2ApiTake(next, listed, fetched, from, snapT) {
+  if (from < sv2Api.dropAt) return false;
+  const keepFailed = {};
+  for (const [k, v] of Object.entries(sv2Api.channels)) {
+    const cid = k.split(':')[0];
+    if (listed.has(cid) && !fetched.has(cid) && !(k in next)) keepFailed[k] = v;
+  }
+  sv2Api.channels = Object.assign(next, keepFailed);
+  sv2Api.from = from;
+  sv2Api.ok = Date.now();
+  // gone since the last poll: its client left the list, or the client was
+  // read in full and the channel was not on it (a failed read proves nothing)
+  const closed = new Set();
+  for (const k of sv2WorkPrevKeys) {
+    if (next[k]) continue;
+    const cid = k.split(':')[0];
+    if (!listed.has(cid) || fetched.has(cid)) closed.add(k);
+  }
+  sv2WorkPoll(next, snapT, closed);
+  return true;
 }
 setInterval(() => { sv2ApiPoll().catch(() => {}); }, 10000);
 // 1.5.11: the first one at once (the roster's names lean on it after a start)
@@ -896,9 +913,15 @@ function sv2Ingest() {
     if (lineMs > clock) clock = lineMs;
     // The new pool's first line after a restart (the restart lines carry no
     // time): the API's last answer is the old pool's -- and dropped -- unless
-    // it was fetched a whole refresh after this line, from the new pool
+    // it was fetched a whole refresh after this line, from the new pool. Its
+    // fetch began at sv2Api.from (1.5.18; it read the time it finished, which
+    // a poll spanning the restart passed). A poll still out started before
+    // this line: its answer is not taken either (sv2ApiTake).
     if (sv2State.apiStale && Number.isFinite(lineMs)) {
-      if (!((sv2Api.ok || 0) - 2 * SV2_API_LAG_MS > lineMs)) sv2Api.channels = {};
+      if (!((sv2Api.from || 0) - 2 * SV2_API_LAG_MS > lineMs)) {
+        sv2Api.channels = {};
+        sv2Api.dropAt = Date.now();
+      }
       sv2State.apiStale = false;
     }
     // a new pool_sv2 numbers its connections from 1 again: the last one's IPs
