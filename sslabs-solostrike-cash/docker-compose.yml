@@ -103,7 +103,7 @@ services:
       - api
 
   pool:
-    image: ghcr.io/danhaus93-ops/asicseer-pool:82ec2fcd533088b0086c986829d8e075332133c2@sha256:d4f6fec250a8cb68560db088800d19133464d97c06463f28528149986395775c
+    image: ghcr.io/danhaus93-ops/asicseer-pool:5e1ebc94d8160be5f80b4f71202d821186df5aad@sha256:0748ecf321e062fd73373d8a5709e93b623108810634041f0bf4dce07faf904f
     restart: on-failure
     stop_grace_period: 30s
     environment:
@@ -125,7 +125,7 @@ services:
       - "3335:3333"   # host 3335 (LoneStrike already owns 3333/3334/4333)
 
   dashboard:
-    image: ghcr.io/danhaus93-ops/solostrike-cash-dashboard:0becb5b7044e53720f4a30461d564892da88c9cb@sha256:0810a9c6385e9ab950dca39bbc306ff2cb0129917809b3dc52fc9d3d381c0e0b
+    image: ghcr.io/danhaus93-ops/solostrike-cash-dashboard:5e1ebc94d8160be5f80b4f71202d821186df5aad@sha256:fbae33d480c09974b8be0ac3b5ce3603b7662f98c0ad1904a4dae1b85c8ed5a4
     restart: on-failure
     environment:
       POOL_LOGDIR: /pool/logs
