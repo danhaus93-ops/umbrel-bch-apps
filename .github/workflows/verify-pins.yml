@@ -16,6 +16,8 @@ on:
       - 'scripts/pin_images.py'
       - 'scripts/verify_pins.py'
       - 'scripts/smoke_dashboards.sh'
+      - 'scripts/check_version_labels.py'
+      - 'sslabs-*/umbrel-app.yml'
       - '.github/workflows/verify-pins.yml'
   schedule:
     # Weekly: a pinned build that went private or was deleted shows up here
@@ -30,6 +32,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Each dashboard that shows its app's version from the compose file
+      # (APP_VERSION, LS_APP_VERSION) names the version being released: a
+      # release that missed one left Bitcoin Cash Node's dashboard on 29.1.48.
+      - name: Version labels match each app's version
+        run: python3 scripts/check_version_labels.py
       - uses: docker/setup-buildx-action@v3
       # No docker login anywhere in this job: users pull anonymously.
       - name: Every pinned image, checked in its registry
