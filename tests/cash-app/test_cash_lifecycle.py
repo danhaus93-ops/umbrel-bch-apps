@@ -423,6 +423,7 @@ def main():
     miners.stop()
     sh('docker', 'restart', f'{APP}_sv2-bridge_1')
     wait(lambda: logs(POOL, 4000).count('pool_sv2 stopped; starting it again') >= 1, 240, 'the pool to restart itself')
+    t_back = time.time()
     miners.start(2, ext_first=True)
     ips.update({'white1': ip_of('miner-std'), 'ext': ip_of('tproxy')})
     # new channels count from 0: the first time each is back on the Crew, its
@@ -431,7 +432,9 @@ def main():
     # highest sequence number on its valid-share lines). The last channel's
     # count, from the pool API's answer from before the restart, is not. (It
     # compared with that old count, and failed when a miner's new channel had
-    # reached it by the time the Crew first showed it: white1, 25 and 25.)
+    # reached it by the time the Crew first showed it: white1, 25 and 25.) Back
+    # is seen since it was started again: until then the Crew still shows the
+    # miner as it was when it stopped, a share or two after the restart began.
     first, sent = {}, {}
 
     def since_restart(name):
@@ -457,7 +460,7 @@ def main():
     def back():
         for r in rows(state()):
             if r.get('status') == 'online' and (r.get('shares') or 0) > 0 and r['name'] not in first \
-                    and (r.get('lastSeen') or 0) / 1000 > t_restart:
+                    and (r.get('lastSeen') or 0) / 1000 > t_back:
                 first[r['name']] = r.get('shares')
                 sent[r['name']] = since_restart(r['name'])
         return len(first) >= 2
