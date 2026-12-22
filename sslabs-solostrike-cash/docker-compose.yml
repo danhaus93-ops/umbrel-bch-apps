@@ -35,7 +35,7 @@ services:
         echo "[init-permissions] pool/config, sv2 and lonestrike are writable by the api"
 
   api:
-    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.31@sha256:f61b07c649beacf9abd93ebd712e7fc5d497903951a1c24cff4fe06f029077b8
+    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.33@sha256:fd0d91e5aa0b487fb6e6d8ccd057f70cc09ca1902d496c9b1d73350b5aa44765
     restart: on-failure
     security_opt:
       - no-new-privileges:true
@@ -91,7 +91,7 @@ services:
       BITCOIN_ZMQ_HASHBLOCK: tcp://${APP_BITCOIN_CASH_NODE_NODE_IP}:${APP_BITCOIN_CASH_NODE_ZMQ_HASHBLOCK_PORT}
 
   ui:
-    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.31@sha256:40d142e7ab83e7b47ac347919c89684ff468f18f5505b83160252b5f2f021179
+    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.33@sha256:8fee2b1eb02a45edfe53720d2734c438d21b4f8681e58d9927a809e9e3819aa8
     restart: on-failure
     security_opt:
       - no-new-privileges:true
