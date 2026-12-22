@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.20"
+version: "1.5.21"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -94,6 +94,19 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.21: every card in your language (LoneStrike 3.9.35). On a phone, many
+  words on the cards stayed in English whatever language you chose: titles,
+  labels, buttons, the times and the odds. All of them are translated now, in
+  all 18 languages.
+
+
+  The pickaxe strikes emerald blocks, plain ones again, and the five places
+  that still said BTC say BCH.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.20: Crack the Vault is painted, and The Crew shows your miners as they
   really look (LoneStrike 3.9.34). The vault has a steel door on brass hinges
   now; a block swings it open on shelves of cash. A Bitaxe, a NerdQAxe, a
