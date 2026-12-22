@@ -229,13 +229,12 @@ function sv2Tallied(name, at, { w = 0, a = 0, r = 0 }) {
   if (a > 0) y.a += a;
   if (r > 0) y.r += r;
 }
-// A rental, on Cash's one port for every miner: by a tag in its worker name, or
-// by a hashrate no home miner has. The dashboard's rule (danhaus93-solostrike:
-// api/src/cash/rentals.js) and the SV1 pool's (pool/patches/
-// rental-difficulty.patch); only these get their shares sent to the dashboard.
+// A rental, on Cash's one port for every miner: by a tag in its worker name. The
+// dashboard's rule (danhaus93-solostrike: api/src/rentals.js) and the SV1 pool's
+// (pool/patches/rental-difficulty.patch); only these get their shares sent to the
+// dashboard. In 1.5.19 a hashrate of 1 PH/s or more was enough: a home farm of
+// that size would have had the card for good.
 const RENTAL_NAME = /(?:^|\.)(?:braiins|hashpower|nicehash|rental|mrr)/i;
-const RENTAL_MIN_HS = 1e15;
-const isRentalRow = (name, hs) => RENTAL_NAME.test(String(name || '')) || Number(hs) >= RENTAL_MIN_HS;
 function sv2Spread(map, a, b, v) {      // add v over [a, b] ms, pro rata per calendar minute
   if (!(b > a) || !(v > 0)) return;
   for (let t = a; t < b;) {
@@ -251,9 +250,31 @@ function sv2Solved(name, n, from, to) {
   sv2Solves.push({ name, from, to, n });
   if (sv2Solves.length > 200) sv2Solves.shift();
 }
+// 1.5.20: a connection's new best share, when no line of the log told of it: only
+// the pool's own count for the connection (best_diff) knows that one. Until this
+// release the pool wrote no line for one share in ten (it completed a batch, and
+// only the batch was logged; sv2/pool patch 0005 writes them all), and a line can
+// be lost while the log is rotated. A rental's 6.27 G share was on Closest Strike,
+// which reads the pool's count, and not among the vault's tries.
+// from: the last look at the connection, the earliest it can have come in
+function sv2Unlogged(name, key, d, from, t) {
+  if (!name || !(d > 0) || sv2State.shares.some((x) => x[2] === key && x[3] >= d * 0.999)) return;
+  const y = sv2TallyFor(name, t), at = Math.max(from, y.t0);
+  y.tries.push([++y.n, at, d]);
+  if (y.tries.length > SV2_TRIES_KEEP) y.tries.shift();
+  const p = sv2BestP[name];
+  if (at / 1000 > sv2ResetTs(name) && (!p || d > p.best)) { sv2BestP[name] = { best: d, ts: Math.floor(at / 1000) }; sv2SaveBest(); }
+}
 function sv2WorkPoll(chans, t, closed) {
   const prev = sv2WorkLastT;
   if (t <= prev) return;
+  // the log first, if a connection has a new best: its share's line may not have been read yet
+  let read = false;
+  const newBest = (name, key, d, from, blocks) => {
+    if (blocks > 0) return;                          // the share that solved a block, which its own record tells of
+    if (!read) { read = true; try { sv2Ingest(); } catch (_) {} }
+    sv2Unlogged(name, key, d, from, t);
+  };
   // consecutive polls at most 2 minutes apart: the interval between them was
   // watched, and a channel that is new in this poll opened inside it
   const contiguous = prev > 0 && t - prev <= 120000;
@@ -287,12 +308,13 @@ function sv2WorkPoll(chans, t, closed) {
     if (!(w >= 0)) continue;                         // a pool that does not report it
     const r = sv2Work[key];
     const name = c.name || (r && r.name) || '';
-    const acc = Number(c.accepted) || 0, rej = Number(c.rejected) || 0, blk = Number(c.blocks) || 0;
+    const acc = Number(c.accepted) || 0, rej = Number(c.rejected) || 0, blk = Number(c.blocks) || 0, top = Number(c.best) || 0;
     if (r && w >= r.w && t - r.t <= 120000) {
       sv2Spread(r.mins, r.t, t, w - r.w);
       sv2Tallied(name, t, { w: w - r.w, a: acc - r.a, r: rej - r.j });
       sv2Solved(name, blk - r.b, r.t, t);
-      r.t = t; r.w = w; r.a = acc; r.j = rej; r.b = blk; r.name = name;
+      if (top > (r.top || 0)) newBest(name, key, top, r.t, blk - r.b);
+      r.t = t; r.w = w; r.a = acc; r.j = rej; r.b = blk; r.name = name; r.top = top;
       continue;
     }
     if (r && r.loaded && w >= r.w) {
@@ -302,7 +324,7 @@ function sv2WorkPoll(chans, t, closed) {
       // save had their counts: an engine before 1.5.19 did not keep them).
       sv2Tallied(name, t, r.a == null ? { w: w - r.w } : { w: w - r.w, a: acc - r.a, r: rej - r.j });
       if (r.b != null) sv2Solved(name, blk - r.b, sv2NameHints.at || t - 600000, t);
-      r.t = t; r.w = w; r.a = acc; r.j = rej; r.b = blk; r.name = name; delete r.loaded;
+      r.t = t; r.w = w; r.a = acc; r.j = rej; r.b = blk; r.name = name; r.top = top; delete r.loaded;
       continue;
     }
     // New to us, its counter went backwards (the pool restarted and reused
@@ -314,11 +336,12 @@ function sv2WorkPoll(chans, t, closed) {
     // starts now.
     if (r) { r.retired = true; delete r.loaded; sv2Work[key + '@' + r.start] = r; }
     const opened = contiguous && !sv2WorkPrevKeys.has(key);
-    const rec = { t, w, a: acc, j: rej, b: blk, start: opened ? prev : t, name, mins: {} };
+    const rec = { t, w, a: acc, j: rej, b: blk, top, start: opened ? prev : t, name, mins: {} };
     if (opened) {
       sv2Spread(rec.mins, prev, t, w);
       sv2Tallied(name, t, { w, a: acc, r: rej });
       sv2Solved(name, blk, prev, t);
+      if (top > 0) newBest(name, key, top, prev, blk);
     }
     sv2Work[key] = rec;
   }
@@ -1384,13 +1407,23 @@ function sv2Stats() {
       uptime: nowS - ch.firstSeen,
     });
   }
+  // The best since the last reset is that of miners that have left, too. Through
+  // 1.5.19 it was only that of the ones on the roster: a rental's 6.27 G went from
+  // Closest Strike an hour after it ended, and came back with the next rental of
+  // the same name.
+  let bestBy = null;                                 // and whose it was, and when (Closest Strike says so)
+  for (const [n, p] of Object.entries(sv2BestP)) {
+    const b = Number(p && p.best) || 0;
+    if (b > 0 && p.ts > sv2ResetTs(n) && b >= best) { best = b; bestBy = { name: /^sv2-\d+\.\d+$/.test(n) ? null : n, ts: Number(p.ts) || 0 }; }
+  }
+  if (!bestBy) { const w = best > 0 && workerList.find((x) => x.best === best); if (w) bestBy = { name: /^sv2-\d+\.\d+$/.test(w.name) ? null : w.name, ts: 0 }; }
   // The pool's SV2 total from every channel's work counter, connections that
   // dropped inside the averaging window included, so rental churn neither
   // dips nor spikes it. Rows remain the per-miner breakdown.
   const exAll = sv2ExactRate(Object.keys(sv2Work));
   return {
     enabled: !!readSv2Address(), workers: workerList.length,
-    hs: exAll ? exAll.hs : totHs, accepted, rejected, best,
+    hs: exAll ? exAll.hs : totHs, accepted, rejected, best, bestBy,
     hs1h: exAll ? exAll.win['1h'] : workerList.reduce((a, w) => a + ((w.hs && w.hs['1h']) || 0), 0),
     roundWork: sv2State.roundWork, workerList,
   };
@@ -2199,7 +2232,7 @@ app.get('/api/status', async (_req, res) => {
     out.sv2 = {
       enabled: s2.enabled, workers: s2.workers, xn: readSv2Xn(),
       hashrate: (() => { const h = fmtHs(s2.hs); return h.val + ' ' + h.unit; })(),
-      accepted: s2.accepted, rejected: s2.rejected, best: s2.best,
+      accepted: s2.accepted, rejected: s2.rejected, best: s2.best, bestBy: s2.bestBy,
     };
     if (s2.enabled || s2.workers) {
       out.poolUp = out.poolUp || s2.workers > 0;
@@ -2320,7 +2353,7 @@ app.get('/api/status', async (_req, res) => {
       }
       delete m._ex;
       // 1.5.19: a rental's shares, work and blocks since this engine started
-      if (sv2Tally[m.name] && isRentalRow(m.name, m._hs || hashToHs(m.hashrate))) m.rental = sv2Tally[m.name];
+      if (sv2Tally[m.name] && RENTAL_NAME.test(String(m.name || ''))) m.rental = sv2Tally[m.name];
       return m;
     });
     out.workerList = out.workerList.concat(passthrough, aggregated).sort((a, b) => (b.best || 0) - (a.best || 0));
