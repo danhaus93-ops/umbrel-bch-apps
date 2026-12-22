@@ -298,6 +298,9 @@ let jsonl = [];
 const sv2Blocks = () => jsonl;
 const sv2SolveDiffFromLog = () => 0;      // no pool log in this harness
 const solveDiffFromBlocks = () => 0;
+// 1.5.19: naming the miner that found it (test_sv2_lifecycle.js) needs the pool's API
+const sv2NameFinders = () => 0;
+const sv2ApiPoll = async () => {};
 %s
 // 1) rec matching an existing chain-scan entry: annotate only
 jsonl = [{ height: 100, hash: 'aa', time: 1, result: 'accepted' }];

@@ -196,6 +196,46 @@ const sv2Cov = {};             // minute -> seconds the poller observed
 let sv2WorkLastT = 0;          // snapshot time of the last successful poll (ms)
 let sv2WorkPrevKeys = new Set();
 const sv2Closed = new Map();   // "client:channel" -> when the API saw it close (ms)
+// 1.5.19: what each SV2 worker name has done since this engine started, for
+// the dashboard's "Crack the Vault" card, which follows a hashrate rental from
+// its first share: the work the pool credited it (every channel, the ones a
+// rental fleet drops and reopens included), its accepted and rejected shares,
+// the blocks it found, and its last shares with their difficulty. Everything
+// here only grows, so the reader adds up what it grew by between two looks; it
+// starts over with the engine, which says so (the "boot" in /api/status).
+//   { w, a, r, b: totals, n: shares seen in the log, tries: [[n, ms, diff]],
+//     t0: when it started, last: its latest activity (ms) }
+const SV2_TRIES_KEEP = 512, SV2_TALLY_KEEP = 200;
+const sv2Tally = {};
+// The channels whose blocks_found grew: { name, from, to (ms), n: how many
+// blocks it is still good for }, so a block the SV2 pool solved can be put to
+// its miner (the pool's log line names no one).
+const sv2Solves = [];
+function sv2TallyFor(name, at) {
+  let y = sv2Tally[name];
+  if (!y) {
+    const names = Object.keys(sv2Tally);
+    if (names.length >= SV2_TALLY_KEEP) delete sv2Tally[names.reduce((a, b) => (sv2Tally[a].last <= sv2Tally[b].last ? a : b))];
+    y = sv2Tally[name] = { w: 0, a: 0, r: 0, b: 0, n: 0, tries: [], t0: at, last: at };
+  }
+  if (at < y.t0) y.t0 = at;
+  if (at > y.last) y.last = at;
+  return y;
+}
+function sv2Tallied(name, at, { w = 0, a = 0, r = 0 }) {
+  if (!name || !(w > 0 || a > 0 || r > 0)) return;
+  const y = sv2TallyFor(name, at);
+  if (w > 0) y.w += w;
+  if (a > 0) y.a += a;
+  if (r > 0) y.r += r;
+}
+// A rental, on Cash's one port for every miner: by a tag in its worker name, or
+// by a hashrate no home miner has. The dashboard's rule (danhaus93-solostrike:
+// api/src/cash/rentals.js) and the SV1 pool's (pool/patches/
+// rental-difficulty.patch); only these get their shares sent to the dashboard.
+const RENTAL_NAME = /(?:^|\.)(?:braiins|hashpower|nicehash|rental|mrr)/i;
+const RENTAL_MIN_HS = 1e15;
+const isRentalRow = (name, hs) => RENTAL_NAME.test(String(name || '')) || Number(hs) >= RENTAL_MIN_HS;
 function sv2Spread(map, a, b, v) {      // add v over [a, b] ms, pro rata per calendar minute
   if (!(b > a) || !(v > 0)) return;
   for (let t = a; t < b;) {
@@ -204,6 +244,12 @@ function sv2Spread(map, a, b, v) {      // add v over [a, b] ms, pro rata per ca
     map[m] = (map[m] || 0) + v * (e - t) / (b - a);
     t = e;
   }
+}
+function sv2Solved(name, n, from, to) {
+  if (!name || !(n > 0)) return;
+  sv2TallyFor(name, to).b += n;
+  sv2Solves.push({ name, from, to, n });
+  if (sv2Solves.length > 200) sv2Solves.shift();
 }
 function sv2WorkPoll(chans, t, closed) {
   const prev = sv2WorkLastT;
@@ -226,6 +272,7 @@ function sv2WorkPoll(chans, t, closed) {
         if (c === key && ts > r.t && ts <= t + SV2_API_LAG_MS) {
           const m = Math.floor(ts / 60000);
           r.mins[m] = (r.mins[m] || 0) + wk;
+          sv2Tallied(r.name, ts, { w: wk, a: 1 });
         }
       }
       r.retired = true;
@@ -240,15 +287,22 @@ function sv2WorkPoll(chans, t, closed) {
     if (!(w >= 0)) continue;                         // a pool that does not report it
     const r = sv2Work[key];
     const name = c.name || (r && r.name) || '';
+    const acc = Number(c.accepted) || 0, rej = Number(c.rejected) || 0, blk = Number(c.blocks) || 0;
     if (r && w >= r.w && t - r.t <= 120000) {
       sv2Spread(r.mins, r.t, t, w - r.w);
-      r.t = t; r.w = w; r.name = name;
+      sv2Tallied(name, t, { w: w - r.w, a: acc - r.a, r: rej - r.j });
+      sv2Solved(name, blk - r.b, r.t, t);
+      r.t = t; r.w = w; r.a = acc; r.j = rej; r.b = blk; r.name = name;
       continue;
     }
     if (r && r.loaded && w >= r.w) {
       // the dashboard restarted, the channel did not: same history, and the
-      // work done while nobody watched is simply not booked (nor watched)
-      r.t = t; r.w = w; r.name = name; delete r.loaded;
+      // work done while nobody watched is simply not booked (nor watched). Its
+      // tally is not a rate: that gets all of it (its shares only if the last
+      // save had their counts: an engine before 1.5.19 did not keep them).
+      sv2Tallied(name, t, r.a == null ? { w: w - r.w } : { w: w - r.w, a: acc - r.a, r: rej - r.j });
+      if (r.b != null) sv2Solved(name, blk - r.b, sv2NameHints.at || t - 600000, t);
+      r.t = t; r.w = w; r.a = acc; r.j = rej; r.b = blk; r.name = name; delete r.loaded;
       continue;
     }
     // New to us, its counter went backwards (the pool restarted and reused
@@ -260,8 +314,12 @@ function sv2WorkPoll(chans, t, closed) {
     // starts now.
     if (r) { r.retired = true; delete r.loaded; sv2Work[key + '@' + r.start] = r; }
     const opened = contiguous && !sv2WorkPrevKeys.has(key);
-    const rec = { t, w, start: opened ? prev : t, name, mins: {} };
-    if (opened) sv2Spread(rec.mins, prev, t, w);
+    const rec = { t, w, a: acc, j: rej, b: blk, start: opened ? prev : t, name, mins: {} };
+    if (opened) {
+      sv2Spread(rec.mins, prev, t, w);
+      sv2Tallied(name, t, { w, a: acc, r: rej });
+      sv2Solved(name, blk, prev, t);
+    }
     sv2Work[key] = rec;
   }
   sv2WorkPrevKeys = new Set(Object.keys(chans));
@@ -465,7 +523,7 @@ function workersSave() {
     sv2WorkPrune();
     const recs = {};
     for (const [k, r] of Object.entries(sv2Work)) {
-      recs[k] = { w: r.w, start: r.start, name: r.name, mins: r.mins, retired: !!r.retired };
+      recs[k] = { w: r.w, a: r.a || 0, j: r.j || 0, b: r.b || 0, start: r.start, name: r.name, mins: r.mins, retired: !!r.retired };
     }
     // the names live channels go by (1.5.11): a standard channel's opening is
     // never logged, so after a restart only the pool's API can name it again
@@ -502,7 +560,8 @@ function workersLoad() {
     for (const [m, s] of Object.entries(x.cov || {})) if (Number(s) > 0) sv2Cov[m] = Number(s);
     for (const [k, r] of Object.entries(x.recs || {})) {
       if (!r || typeof r.mins !== 'object' || !(Number(r.start) > 0)) continue;
-      sv2Work[k] = { t: 0, w: Number(r.w) || 0, start: Number(r.start), name: String(r.name || ''),
+      sv2Work[k] = { t: 0, w: Number(r.w) || 0, a: r.a == null ? null : Number(r.a) || 0, j: Number(r.j) || 0, b: r.b == null ? null : Number(r.b) || 0,
+                     start: Number(r.start), name: String(r.name || ''),
                      mins: r.mins, ...(r.retired ? { retired: true } : { loaded: true }) };
     }
     sv2WorkPrune();
@@ -1048,6 +1107,11 @@ function sv2Ingest() {
       ch.roundAcc = (ch.roundAcc || 0) + 1;
     }
     sv2State.shares.push([tsMs, work, cid, diff, seq]);
+    if (diff > 0) {                                  // 1.5.19: for the rental card
+      const y = sv2TallyFor(ch.name, tsMs);
+      y.tries.push([++y.n, tsMs, diff]);
+      if (y.tries.length > SV2_TRIES_KEEP) y.tries.shift();
+    }
   }
   sv2State.lineMs = clock;
   const cut = Date.now() - 600 * 1000;
@@ -1738,6 +1802,13 @@ let scanning = false;
 // other than the one currently configured (a different HD address, or a miner's
 // username such as NiceHash). Without this, such a block is invisible because the
 // chain scanner only matches the configured payout address.
+// 1.5.19: when the pool found it, to the millisecond: the file's "date",
+// "[2026-12-22 13:07:41.487]", in UTC. Its "time" is the job's, up to half a
+// minute earlier, and a rental's next vault starts when the block was found.
+function foundAtOf(j) {
+  const m = /(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(\.\d+)?/.exec(String((j && j.date) || ''));
+  return m ? Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6]) / 1000 + Number(m[7] || 0) : undefined;
+}
 function healFromBlockFiles() {
   const dir = path.join(POOL_LOGDIR, 'pool', 'blocks');
   let files = [];
@@ -1757,6 +1828,7 @@ function healFromBlockFiles() {
       if (!existing.solveDiff && sd) existing.solveDiff = sd;
       if (sd && sd > (existing.best || 0)) existing.best = sd;
       if (!existing.hash && j.hash) existing.hash = j.hash;
+      if (!existing.foundAt) existing.foundAt = foundAtOf(j);
       existing.state = m[2];
       continue;
     }
@@ -1773,6 +1845,7 @@ function healFromBlockFiles() {
       solveDiff: sd,
       netdiff: Number(j.network_difficulty) || null,
       worker,
+      foundAt: foundAtOf(j),
       state: m[2],
       healed: true,
     });
@@ -1819,12 +1892,14 @@ function mergeSv2FoundBlocks() {
     if (b) {
       if (!b.worker) b.worker = 'SV2';
       if (!b.hash && rec.hash) b.hash = rec.hash;
+      if (!b.foundAt && Number(rec.time) > 0) b.foundAt = Number(rec.time);
       continue;
     }
     const sd = sv2SolveDiffFromLog(rec.hash) || solveDiffFromBlocks(rec.height);
     blockState.blocks.push({
       height: rec.height,
       hash: rec.hash || null,
+      foundAt: Number(rec.time) || undefined,   // when the bridge handed it to the node
       time: Number(rec.time) || Math.floor(Date.now() / 1000),
       best: sd || 0,          // real solve diff if known; heal loop may fill later
       solveDiff: sd || null,  // stays null rather than borrowing netdiff
@@ -1838,8 +1913,40 @@ function mergeSv2FoundBlocks() {
     added++;
     console.log(`[LoneStrike Cash] BLOCK from SV2 bridge record: height ${rec.height}`);
   }
+  if (sv2NameFinders()) added++;
+  // one just found and not named yet: ask the pool now, not at the next poll
+  const nowMs = Date.now();
+  if (blockState.blocks.some((b) => !b.finder && !b.external && (b.worker === 'SV2' || b.source === 'sv2-bridge')
+      && b.foundAt && nowMs - b.foundAt * 1000 < 90000)) sv2ApiPoll().catch(() => {});
   if (added) saveBlocks();
   return added;
+}
+
+// 1.5.19: which miner solved an SV2 block. The pool's "Block Found" line names
+// no one, so these blocks only ever said "SV2"; but the pool's API counts each
+// channel's blocks, and the channel whose count grew as the block was handed
+// to the node is the one that found it. A block no count accounts for (the
+// engine was not running, or the API was down) keeps saying SV2.
+function sv2NameFinders() {
+  let named = 0;
+  const SLACK = 20000;                              // the API's snapshot is a few seconds old
+  for (const b of blockState.blocks) {
+    if (b.finder || b.external || !(b.worker === 'SV2' || b.source === 'sv2-bridge')) continue;
+    const at = (Number(b.foundAt) || Number(b.time) || 0) * 1000;
+    if (!at) continue;
+    let best = null, dist = Infinity;
+    for (const s of sv2Solves) {
+      if (!(s.n > 0)) continue;                     // each count names one block
+      const d = at < s.from ? s.from - at : at > s.to ? at - s.to : 0;
+      if (d <= SLACK && d < dist) { best = s; dist = d; }
+    }
+    if (!best) continue;
+    b.finder = best.name;
+    best.n--;
+    named++;
+    console.log(`[LoneStrike Cash] SV2 block ${b.height} was found by ${best.name}`);
+  }
+  return named;
 }
 
 const PROC_START = Date.now();
@@ -2043,7 +2150,7 @@ app.get('/api/status', async (_req, res) => {
     accepted: 0, rejected: 0, bestShare: 0, blocks: 0,
     netDiff: 0, height: 0, chain: 'main',
     stratum: `stratum+tcp://${STRATUM_HOST}:${STRATUM_PORT}`,
-    workerList: [], version: VERSION, address: readAddress(),
+    workerList: [], version: VERSION, address: readAddress(), boot: SV2_PROC_START,
     blockList: [...blockState.blocks].sort((a, b) => b.height - a.height).slice(0, 200),
     diff: (() => { try {
       const [mi, st, mx] = fs.readFileSync(path.join(POOL_DIR, 'config', 'diff'), 'utf8').trim().split(/\s+/).map(Number);
@@ -2212,6 +2319,8 @@ app.get('/api/status', async (_req, res) => {
         else { m.trend = [m._hs,m._hs,m._hs,m._hs,m._hs]; m.hsSource = 'log'; }
       }
       delete m._ex;
+      // 1.5.19: a rental's shares, work and blocks since this engine started
+      if (sv2Tally[m.name] && isRentalRow(m.name, m._hs || hashToHs(m.hashrate))) m.rental = sv2Tally[m.name];
       return m;
     });
     out.workerList = out.workerList.concat(passthrough, aggregated).sort((a, b) => (b.best || 0) - (a.best || 0));
