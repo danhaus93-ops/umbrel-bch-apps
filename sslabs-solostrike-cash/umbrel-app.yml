@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.18"
+version: "1.5.19"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -35,6 +35,10 @@ description: >-
   Displays:
 
   • Closest Strike gauge — your best share difficulty vs. the network target
+
+  • Crack the Vault — while a hashrate rental mines here (Braiins, NiceHash):
+  its chances, best tries, speed and expected pay. Rent on the same ports your
+  own miners use, and name the worker braiins, nicehash or rental
 
   • Pool hashrate, miners online, blocks found, and accepted/rejected shares
 
@@ -90,6 +94,26 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.19: Crack the Vault, a card for hashrate rentals (LoneStrike 3.9.31).
+  While a rental mines here, a vault leads the dashboard: five locks, each
+  10x harder to open than the last. It shows the rental's three best tries,
+  the chance so far, the speed it really delivers and what the work earns on
+  average. A block swings the door open and pays out, and the rental starts on
+  the next vault. No rental? Settings, then Hunt, has a one-minute preview.
+
+
+  Rent on the ports you already use, V1 or V2: name the worker braiins,
+  nicehash or rental. On V1 the pool starts it at a difficulty of 500,000,
+  before its first job, which is what NiceHash asks for. Your own miners next
+  to it keep their difficulty. Anything at 1 PH/s or more gets the card too.
+
+
+  Fixed: over Stratum V1, a miner faster than about 35 TH/s could drop to the
+  lowest difficulty for up to 30 seconds each time it connected, and flood
+  the pool with easy shares. And a block found over Stratum V2 now names the
+  miner that found it.
+
+
   1.5.18: Join Pulse in one tap (LoneStrike 3.9.30). The Pulse card's JOIN
   PULSE turns Pulse on right there (it opened Settings at the first tab), the
   "What is Pulse?" pop-up offers Join Pulse or Not now, and the news has a
