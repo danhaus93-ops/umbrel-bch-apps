@@ -40,6 +40,7 @@ from html.parser import HTMLParser
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import umbrel_env  # noqa: E402
+from rental_checks import rental_checks, rental_card_checks  # noqa: E402
 
 APP = 'sslabs-solostrike-cash'
 STORE_APP = 'lonestrike-cash'                     # the App Store's LoneStrike Cash
@@ -424,6 +425,10 @@ def main():
     check('and is let in with the payout address as its username', bool(auth and auth.get('result') is True), auth)
     sub, auth = stratum_login('worker_name')
     check('a bare worker name is turned away', not (auth and auth.get('result') is True), auth)
+    # 1.5.19: a hashrate rental on the same port as everyone else starts at
+    # 500,000, by its name or by NiceHash's software, and no home miner's
+    # difficulty changes with one next to it (the app's range here starts at 64)
+    rental_checks(check, PAYOUT, start=64)
     # 1.5.5: the dashboard reads what the pool counts. The pool (root) keeps its
     # stats in folders only root's group may open; the api (uid 1000) read
     # nothing there and showed 0 H/s and no miners while one was mining.
@@ -523,6 +528,16 @@ def main():
         eng = http(PORTS['dashboard'], 'GET', '/api/status')[1] or {}
         print('    the engine\'s SV2 rows:', [w for w in (eng.get('workerList') or []) if isinstance(w, dict)
                                               and w.get('proto') == 'SV2'][:3], flush=True)
+
+    # 1.5.19: what the dashboard's "Crack the Vault" card is told about a
+    # rental: its shares, and a block it finds on this chain
+    def log_lines(text):
+        r = subprocess.run(['docker', 'exec', '-i', f'{APP}_pool_1', 'sh', '-c',
+                            'cd /pool/logs && d=$(ls | grep -E "^[0-9a-f]{8}$" | sort | tail -n 1) && f=$(ls "$d"/*.sharelog 2>/dev/null | tail -n 1) '
+                            '&& cat >> "${f:-$d/0000000000000001.sharelog}"'], input=text, capture_output=True, text=True, timeout=60)
+        if r.returncode:
+            raise RuntimeError('the share log: ' + (r.stdout + r.stderr)[-300:])
+    rental_card_checks(check, lambda pred, secs: settle(pred, secs, 'the rental'), state, lambda: rpc('getblockcount'), log_lines, PAYOUT)
 
     reset_req = os.path.join(data, 'data', 'pool', 'config', 'reset_request')
     if os.path.exists(reset_req):

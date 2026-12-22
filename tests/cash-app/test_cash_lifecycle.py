@@ -205,7 +205,7 @@ def ip_of(name):
 
 
 def cleanup():
-    for c in ('miner-std', 'tproxy'):
+    for c in ('miner-std', 'tproxy', 'miner-rental'):
         sh('docker', 'rm', '-f', c, check=False, timeout=120)
     sh('docker', 'compose', '--compatibility', '-p', APP, 'down', '--remove-orphans', check=False, timeout=300)
     sh('docker', 'rm', '-f', NODE, check=False, timeout=120)
@@ -385,6 +385,30 @@ def main():
     ok, seen = settle(lambda: (lambda rs: (bool(rs) and all(r.get('hsSource') == 'pool' and (r.get('hs') or {}).get('1m', 0) > 0
                                                            for r in rs), rs))(eng_rows(engine())), 150)
     check('the engine reads each miner\'s hashrate from the pool\'s own counters', ok, seen)
+
+    # ---- 1b. a hashrate rental joins them (1.5.19) -------------------------------
+    # by its name; the "Crack the Vault" card reads it from /api/state's `rentals`
+    print('a rental joins them: a third miner, named .braiins', flush=True)
+    check('no card with none of them a rental', state().get('rentals') == [], state().get('rentals'))
+    sh('docker', 'run', '-d', '--name', 'miner-rental', '--network', NET, args.testkit_image, 'mining_device',
+       '--address-pool', f'{POOL}:33333', '--pubkey-pool', pub, '--id-user', 'e2e.braiins', '--cores', '1')
+
+    def rented():
+        rs = state().get('rentals') or []
+        r = rs[0] if len(rs) == 1 else {}
+        v = r.get('vault') or {}
+        return ('braiins' in r.get('name', '') and (r['kind'], r['proto']) == ('braiins', 'sv2') and r['accepted'] >= 5
+                and r['work'] > 0 and r['hashrate'] > 0 and len(r['tries']) >= 3 and len(v.get('top') or []) == 3
+                and v['top'][0] == max(d for _, d in r['tries'])), [{k: x for k, x in q.items() if k != 'tries'} for q in rs]
+    ok, seen = settle(rented, 240)
+    check('the rental alone is listed: its shares, work, speed and best tries', ok, seen)
+    # what it was credited is what it did: the pool's own shares, each worth what the log says
+    plog = logs(POOL, 6000)
+    ids = set(re.findall(r'downstream address downstream_id=(\d+) ip=' + re.escape(str(ip_of('miner-rental'))) + r'(?![\d.])', plog))
+    n = len({(d, c, q) for d, c, q in re.findall(r'valid share \| downstream_id: (\d+), channel_id: (\d+), sequence_number: (\d+)', plog) if d in ids})
+    got = (state().get('rentals') or [{}])[0].get('accepted') or 0
+    check('its share count is the pool\'s', n > 0 and 0.7 * n - 3 <= got <= n + 6, {'card': got, 'pool log': n})
+    sh('docker', 'rm', '-f', 'miner-rental', check=False)
 
     # ---- 2. a miner reconnects ---------------------------------------------------
     print('white1 drops and reconnects (a new connection, the same pool)', flush=True)

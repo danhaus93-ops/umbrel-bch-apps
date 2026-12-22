@@ -80,9 +80,9 @@ function fakeMonitor() {
     if (m && clients[m[1]]) return res.end(JSON.stringify({ extended_channels: clients[m[1]], standard_channels: [] }));
     res.statusCode = 404; res.end('{}');
   });
-  const chan = (channel_id, user_identity, accepted, { rejected = 0, best = 0, work } = {}) => ({
+  const chan = (channel_id, user_identity, accepted, { rejected = 0, best = 0, work, blocks = 0 } = {}) => ({
     channel_id, user_identity, nominal_hashrate: 5.45e12, shares_accepted: accepted, shares_rejected: rejected,
-    shares_rejected_by_reason: {}, best_diff: best, blocks_found: 0, target_hex: '00', expected_shares_per_minute: 18,
+    shares_rejected_by_reason: {}, best_diff: best, blocks_found: blocks, target_hex: '00', expected_shares_per_minute: 18,
     share_work_sum: work != null ? work : accepted * 4377,
   });
   return new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve({
@@ -462,6 +462,63 @@ const blocksScenario = async ({ root, mon, boot }) => {
 };
 blocksScenario.node = { tip: 942200, headers: orphanHeaders };
 S['blocks: refused, lost, kept'] = blocksScenario;
+
+// 10. 1.5.19: a hashrate rental, for the dashboard's "Crack the Vault" card: what
+// it has done since the engine started, through connections that come and go,
+// a block it finds, and the engine restarting; and never a home miner's
+S['a rental: its shares, its work and its blocks'] = async ({ root, mon, boot }) => {
+  const now = Date.now(), A = 'a rental: its shares, its work and its blocks';
+  const home = session({ ds: 1, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: now - 600e3, from: now - 599e3, to: now - 2e3 });
+  const r1 = session({ ds: 5, ch: 2, ident: 'qq.braiins', ip: '10.0.0.9', openAt: now - 60e3, from: now - 59e3, to: now - 2e3, every: 1500, best: 41.2e9 });
+  const r2 = session({ ds: 6, ch: 2, ident: 'qq.braiins', ip: '10.0.0.9', openAt: now - 59e3, from: now - 58e3, to: now - 2e3, every: 1500 });
+  append(root, [POOL.start(), ...home.lines, ...r1.lines, ...r2.lines]);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 150, { work: 1e6 })], 5: [mon.chan(2, 'qq.braiins', 40, { work: 4e6 })], 6: [mon.chan(2, 'qq.braiins', 40, { work: 3e6 })] });
+  let e = await boot();
+  await apiPoll();
+  let st = await e.status(), t0 = rowOf(st, 'braiins') && rowOf(st, 'braiins').rental;
+  check(A, 'the rental has its tally; the home miner has none', t0 && rowOf(st, 'white1') && rowOf(st, 'white1').rental === undefined, sv2Rows(st).map((w) => [w.name, w.rental]));
+  const lines = (o) => o.lines.filter((l) => l.includes('valid share')).length;
+  check(A, 'every share the log names, with its difficulty', t0 && t0.tries.length === lines(r1) + lines(r2) && t0.tries.some((x) => Math.abs(x[2] / 41.2e9 - 1) < 0.01), t0 && [t0.tries.length, lines(r1) + lines(r2), Math.max(...t0.tries.map((x) => x[2]))]);
+  check(A, 'numbered in order, timed', t0 && t0.tries.every((x, i) => x[0] === i + 1 && x[1] > now - 61e3 && x[1] <= now), t0 && t0.tries.slice(0, 3));
+  // it works on: both connections credited more
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 160, { work: 1.1e6 })], 5: [mon.chan(2, 'qq.braiins', 50, { work: 5e6 })], 6: [mon.chan(2, 'qq.braiins', 45, { work: 3.5e6, rejected: 2 })] });
+  await apiPoll();
+  st = await e.status(); let t1 = rowOf(st, 'braiins').rental;
+  check(A, 'its work and shares grow by what the pool credited both connections', Math.round(t1.w - t0.w) === 1.5e6 && t1.a - t0.a === 15 && t1.r - t0.r === 2, [t0.w, t1.w, t0.a, t1.a, t1.r]);
+  // one connection drops, another opens: nothing is lost, nothing counted twice
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 170, { work: 1.2e6 })], 5: [mon.chan(2, 'qq.braiins', 55, { work: 5.4e6 })], 7: [mon.chan(2, 'qq.braiins', 3, { work: 2e5 })] });
+  await apiPoll();
+  st = await e.status(); let t2 = rowOf(st, 'braiins').rental;
+  check(A, 'a connection that drops and one that opens: the total goes on', Math.round(t2.w - t1.w) === 6e5 && t2.a - t1.a === 8, [t1.w, t2.w, t1.a, t2.a]);
+  // a block: the bridge hands it to the node, the rental's channel counts it
+  const at = Math.floor(Date.now() / 1000);
+  fs.appendFileSync(path.join(root, 'sv2', 'sv2_blocks.jsonl'), JSON.stringify({ height: 942201, hash: H(0xd1), time: at, result: 'accepted' }) + '\n');
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 170, { work: 1.2e6 })], 5: [mon.chan(2, 'qq.braiins', 56, { work: 5.5e6, blocks: 1 })], 7: [mon.chan(2, 'qq.braiins', 4, { work: 3e5 })] });
+  st = await e.status();
+  check(A, 'the block is listed at once', (st.blockList || []).some((b) => b.height === 942201), st.blockList);
+  await apiPoll();
+  st = await e.status();
+  const b1 = (st.blockList || []).find((b) => b.height === 942201);
+  check(A, 'and says which miner found it: the rental', b1 && b1.finder === 'braiins' && rowOf(st, 'braiins').rental.b === 1, b1);
+  // the next one is the home miner's
+  fs.appendFileSync(path.join(root, 'sv2', 'sv2_blocks.jsonl'), JSON.stringify({ height: 942203, hash: H(0xd2), time: Math.floor(Date.now() / 1000), result: 'accepted' }) + '\n');
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 171, { work: 1.21e6, blocks: 1 })], 5: [mon.chan(2, 'qq.braiins', 57, { work: 5.6e6, blocks: 1 })], 7: [mon.chan(2, 'qq.braiins', 4, { work: 3e5 })] });
+  await e.status();
+  await apiPoll();
+  st = await e.status();
+  const f = (h) => ((st.blockList || []).find((b) => b.height === h) || {}).finder;
+  check(A, 'a block the home miner finds is the home miner\'s', f(942203) === 'white1' && f(942201) === 'braiins', [f(942201), f(942203)]);
+  // the engine restarts while the rental mines on
+  const last = rowOf(st, 'braiins').rental, boot0 = st.boot;
+  await e.req('GET', '/api/status');
+  await e.stop();
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 180, { work: 1.3e6, blocks: 1 })], 5: [mon.chan(2, 'qq.braiins', 60, { work: 6e6, blocks: 1 })], 7: [mon.chan(2, 'qq.braiins', 6, { work: 5e5 })] });
+  e = await boot();
+  await apiPoll();
+  st = await e.status(); const t3 = rowOf(st, 'braiins') && rowOf(st, 'braiins').rental;
+  check(A, 'after the engine restarts: a new start it says so about, with the work done meanwhile', st.boot !== boot0 && t3 && Math.round(t3.w) === 6e5 && t3.a === 5, [boot0, st.boot, last.w, t3 && [t3.w, t3.a]]);
+  check(A, 'the blocks keep their finders', f(942203) === 'white1' && f(942201) === 'braiins', [f(942201), f(942203)]);
+};
 
 (async () => {
   const only = process.argv[2];

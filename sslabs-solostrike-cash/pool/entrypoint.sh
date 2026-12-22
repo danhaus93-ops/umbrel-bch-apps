@@ -43,6 +43,15 @@ write_conf() {
   if [ "$maxd" -gt 0 ] 2>/dev/null; then
     maxline="\"maxdiff\": ${maxd},"
   fi
+  # 1.5.19: rented hashrate shares the one port with the home miners. A client
+  # that is NiceHash (by its software's name) or whose worker name ends in a
+  # rental tag (.braiins, .nicehash, .rental, .hashpower, .mrr) starts at this
+  # difficulty and never goes below it: NiceHash refuses a pool that starts
+  # lower, and several PH/s at a home miner's difficulty would be tens of
+  # thousands of shares a second. Everyone else starts where they did
+  # (patches/rental-difficulty.patch). RENTAL_DIFF=0 turns it off.
+  local rental="${RENTAL_DIFF:-500000}"
+  case "$rental" in ''|*[!0-9]*) rental=500000;; esac
   # Idle-client reaping: close TCP-dead / half-open miners so they auto-reconnect
   # instead of lingering as zombie workers. asicseer-pool's "blocking_timeout" is
   # the seconds to wait for a client to respond at the TCP level before closing it
@@ -63,6 +72,7 @@ write_conf() {
   "serverurl": "0.0.0.0:3333",
   "mindiff": ${mind},
   "startdiff": ${startd},
+  "rental_diff": ${rental},
   ${maxline}
   "blocking_timeout": ${btimeout},
   "logdir": "/pool/logs"

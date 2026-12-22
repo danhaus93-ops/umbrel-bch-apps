@@ -1,0 +1,114 @@
+A very fast miner's first seconds (applied after rental-difficulty.patch).
+
+The pool looks at a miner's difficulty after its first nine shares, but its
+hashmeter takes the first reading 0.05 s after the first share. A miner fast
+enough to send nine shares before that read as having no hashrate at all, and
+was set to the pool's LOWEST difficulty until its next job, up to 30 seconds
+later. Measured with a 10 PH/s connection that starts at 42: 4.6 million shares
+in 75 seconds, which held up every other miner's shares too. Now the pool waits
+for the reading, and a miner whose difficulty was at least eight times too low
+gets its job again at once, with the right one: 3,050 shares in 130 seconds, and
+at its own difficulty 0.05 s in. Any miner over about 35 TH/s on a starting
+difficulty of 42 went through the same, only shorter.
+
+diff --git a/src/stratifier.c b/src/stratifier.c
+index 97b93bb..2c124f8 100644
+--- a/src/stratifier.c
++++ b/src/stratifier.c
+@@ -367,6 +367,7 @@ struct stratum_instance {
+ 
+     int64_t suggest_diff; /* Stratum client suggested diff  - note this may also come from mindiff_overrides */
+     bool rental; /* LoneStrike Cash: rented hashrate, see client_apply_rental_diff() */
++    int64_t resent_job_id; /* LoneStrike Cash: the job this client got again with a new difficulty, or 0 */
+     double best_diff; /* Best share found by this instance (this is reset on block solve) */
+     double best_diff_alltime; /* Best share found by this instance (persistent) */
+ 
+@@ -6861,6 +6862,41 @@ static double time_bias(const double tdiff, const double period)
+     return 1.0 - 1.0 / exp(dexp);
+ }
+ 
++/* LoneStrike Cash: the current job again, for one client in solo mode. Returns
++ * its id, or 0 if it wasn't sent. Needs to be entered with client holding a ref
++ * count and no locks held. */
++static int64_t resend_solo_work(sdata_t *sdata, const stratum_instance_t *client)
++{
++    user_instance_t *user = client->user_instance;
++    json_t *json_msg = NULL;
++    workbase_t *wb;
++    int64_t id = 0;
++
++    if (unlikely(!user))
++        return 0;
++    ck_wlock(&sdata->workbase_lock);
++    wb = sdata->current_workbase;
++    if (wb)
++        wb->readcount++;
++    ck_wunlock(&sdata->workbase_lock);
++    if (!wb)
++        return 0;
++
++    ck_wlock(&sdata->instance_lock);
++    if (find_or_generate_userwb__(sdata, wb, user))
++        json_msg = user_solo_notify__(wb, user, true);
++    ck_wunlock(&sdata->instance_lock);
++    if (json_msg) {
++        id = wb->id;
++        stratum_add_send(sdata, json_msg, client->id, SM_UPDATE);
++    }
++
++    ck_wlock(&sdata->workbase_lock);
++    wb->readcount--;
++    ck_wunlock(&sdata->workbase_lock);
++    return id;
++}
++
+ /* Needs to be entered with client holding a ref count. */
+ static void add_submit(pool_t *ckp, stratum_instance_t *client, double sdiff,
+                        const double diff, const bool valid, const bool submit)
+@@ -6958,6 +6994,16 @@ static void add_submit(pool_t *ckp, stratum_instance_t *client, double sdiff,
+         return;
+     }
+ 
++    /* LoneStrike Cash: the hashmeter (decay_client) takes its first reading
++     * 0.05 s after a miner's first share. One fast enough to send all the
++     * shares above before that was read as having no hashrate at all, and set
++     * to the pool's lowest difficulty: a 134 TH/s miner that starts at 42
++     * then sent forty times as many shares, until its next job. Wait for the
++     * reading. */
++    if (client->last_decay.tv_sec == client->first_share.tv_sec &&
++        client->last_decay.tv_usec == client->first_share.tv_usec)
++        return;
++
+     /* Diff rate ratio */
+     dsps = client->dsps5 / bias;
+     drr = dsps / (double)client->diff;
+@@ -7018,6 +7064,13 @@ static void add_submit(pool_t *ckp, stratum_instance_t *client, double sdiff,
+     client->old_diff = client->diff;
+     client->diff = optimal;
+     stratum_send_diff(sdata, client);
++    /* LoneStrike Cash: a miner uses a new difficulty from its next job on,
++     * which can be half a minute away. One whose difficulty was far too low
++     * (a fast miner's first seconds) gets its job again at once, so it stops
++     * flooding the pool now. */
++    client->resent_job_id = 0;
++    if (ckp->solo && !client->remote && optimal / 8 >= client->old_diff)
++        client->resent_job_id = resend_solo_work(sdata, client);
+ }
+ 
+ static void
+@@ -7457,8 +7510,14 @@ out_put:
+ out_nowb:
+ 
+     /* Accept shares of the old diff until the next update */
+-    if (id < client->diff_change_job_id)
++    if (id < client->diff_change_job_id) {
+         diff = client->old_diff;
++        /* LoneStrike Cash: on a job it got again with its new difficulty, a
++         * share that meets that one counts for it; the ones already on their
++         * way when it was sent still count for the old */
++        if (id == client->resent_job_id && sdiff >= client->diff)
++            diff = client->diff;
++    }
+     if (!invalid) {
+         char wdiffsuffix[16];
+ 
