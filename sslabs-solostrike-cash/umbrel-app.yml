@@ -96,9 +96,10 @@ widgets:
 releaseNotes: >-
   1.5.20: Crack the Vault is painted, and The Crew shows your miners as they
   really look (LoneStrike 3.9.34). The vault has a steel door on brass hinges
-  now; a block swings it open on shelves of cash. A Bitaxe, a NerdQAxe and an
-  Antminer are photos of the real thing, the others are painted. Shown as the
-  wrong one? Open its details, tap its picture and pick yours.
+  now; a block swings it open on shelves of cash. A Bitaxe, a NerdQAxe, a
+  NerdOctaxe, an Avalon Nano, an Avalon Q and an Antminer are photos of the
+  real thing, the others are painted. Shown as the wrong one? Open its
+  details, tap its picture and pick yours.
 
 
   Fixed: Closest Strike keeps your best share. It forgot the best share of a
