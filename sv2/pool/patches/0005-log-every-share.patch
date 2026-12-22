@@ -1,0 +1,46 @@
+LoneStrike patch (every share): write a line for the share that completes a batch.
+
+The pool acknowledges shares in batches (share_batch_size = 10), and logged the
+share that completed one only as the batch's acknowledgement, without its hash.
+The Cash dashboard reads how hard each share was from the "valid share" lines, so
+one share in ten was unknown to it: a hashrate rental's best try could be missing
+from "Crack the Vault" while Closest Strike, which reads the pool's own best_diff
+for the connection, had it. Now every accepted share has its line, in the same
+words, ahead of the batch's.
+
+diff --git a/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs b/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
+index 640749a7..17793af6 100644
+--- a/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
++++ b/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
+@@ -798,6 +798,15 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+                                                 new_shares_sum: share_accounting
+                                                     .get_last_batch_work_sum(),
+                                             };
++                                            // LoneStrike patch (every share): the share that completes a
++                                            // batch is one like the others; without its line, one share in
++                                            // ten had no hash in the log for the dashboard to read.
++                                            let share_work =
++                                                standard_channel.get_target().difficulty_float();
++                                            info!(
++                                                "SubmitSharesStandard: valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {} ✅",
++                                                downstream_id, channel_id, msg.sequence_number, share_hash, share_work
++                                            );
+                                             info!("SubmitSharesStandard: {} ✅", success);
+                                             messages.push(
+                                                 (downstream_id, MiningOwned::SubmitSharesSuccess(success))
+@@ -1069,6 +1078,15 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+                                                 new_shares_sum: share_accounting
+                                                     .get_last_batch_work_sum(),
+                                             };
++                                            // LoneStrike patch (every share): the share that completes a
++                                            // batch is one like the others; without its line, one share in
++                                            // ten had no hash in the log for the dashboard to read.
++                                            let share_work =
++                                                extended_channel.get_target().difficulty_float();
++                                            info!(
++                                                "SubmitSharesExtended: valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {} ✅",
++                                                downstream_id, channel_id, msg.sequence_number, share_hash, share_work
++                                            );
+                                             info!("SubmitSharesExtended: {} ✅", success);
+                                             messages.push(
+                                                 (downstream_id, MiningOwned::SubmitSharesSuccess(success))

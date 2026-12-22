@@ -520,6 +520,46 @@ S['a rental: its shares, its work and its blocks'] = async ({ root, mon, boot })
   check(A, 'the blocks keep their finders', f(942203) === 'white1' && f(942201) === 'braiins', [f(942201), f(942203)]);
 };
 
+// 11. 1.5.20: Gavin's rental of 2026-12-22. A best share the log has no line for (the
+// pool wrote none for one in ten) is among the rental's tries, once; and Closest
+// Strike's best stays when the miner that made it leaves
+S['a best share the log never had, and one whose miner has left'] = async ({ root, mon, boot }) => {
+  const now = Date.now(), A = 'a best share the log never had, and one whose miner has left';
+  const old = session({ ds: 3, ch: 2, ident: 'qq.nicehash', ip: '10.0.0.8', openAt: now - 10800e3, from: now - 10799e3, to: now - 10700e3, best: 6.27e9 });
+  const home = session({ ds: 1, ch: 2, ident: 'qq.white1', ip: '192.168.50.43', openAt: now - 600e3, from: now - 599e3, to: now - 2e3 });
+  append(root, [POOL.start(), ...old.lines, ...home.lines]);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 150, { best: 1.14e8 })] });
+  const e = await boot();
+  await apiPoll();
+  let st = await e.status();
+  check(A, 'a rental that ended three hours ago is off the Crew, its best share is still the best', !rowOf(st, 'nicehash') && st.sv2 && Math.abs(st.sv2.best / 6.27e9 - 1) < 0.001, [sv2Rows(st).map((w) => w.name), st.sv2]);
+  check(A, '...with whose it was and when', st.sv2.bestBy && st.sv2.bestBy.name === 'nicehash' && Math.abs(st.sv2.bestBy.ts - (now - 10787e3) / 1000) < 5, st.sv2.bestBy);
+  // a new one, whose best share only the pool's own count tells of
+  const t = Date.now();
+  const r = session({ ds: 5, ch: 2, ident: 'qq.braiins', ip: '10.0.0.9', openAt: t - 5e3, from: t - 4.5e3, to: t - 1e3, every: 500 });
+  append(root, r.lines);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 153, { best: 1.14e8 })], 5: [mon.chan(2, 'qq.braiins', r.shares, { work: 4e6, best: 7.5e9 })] });
+  await apiPoll();
+  st = await e.status();
+  let y = rowOf(st, 'braiins') && rowOf(st, 'braiins').rental;
+  const logged = r.lines.filter((l) => l.includes('valid share')).length;
+  const best = (z) => z.tries.map((x) => x[2]).sort((a, b) => b - a).slice(0, 3).map((d) => Math.round(d / 1e6));
+  check(A, 'the rental has it among its tries, and the logged ones', y && y.tries.length === logged + 1 && best(y)[0] === 7500 && y.tries.every((x, i) => x[0] === i + 1 && x[1] >= y.t0), y && [y.tries.length, logged, y.tries]);
+  check(A, 'and it is the best there is', st.sv2.best === 7.5e9 && rowOf(st, 'braiins').best === 7.5e9 && st.sv2.bestBy.name === 'braiins', st.sv2);
+  // the next one is in the log: it is there once, and so is the first
+  const a = Date.now();
+  append(root, [POOL.share(a - 400, 5, 2, r.lastSeq + 1, 8.8e9)]);
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 156, { best: 1.14e8 })], 5: [mon.chan(2, 'qq.braiins', r.shares + 1, { work: 4.4e6, best: 8.8e9 })] });
+  await apiPoll();
+  st = await e.status(); y = rowOf(st, 'braiins').rental;
+  check(A, 'one the log tells of is not taken twice', y.tries.length === logged + 2 && best(y)[0] === 8800 && best(y)[1] === 7500, [y.tries.length, logged, best(y)]);
+  // a block: the pool's best is now the share that solved it, which is no try at the next one
+  mon.set({ 1: [mon.chan(2, 'qq.white1', 159, { best: 1.14e8 })], 5: [mon.chan(2, 'qq.braiins', r.shares + 2, { work: 4.8e6, best: 6.1e11, blocks: 1 })] });
+  await apiPoll();
+  st = await e.status(); y = rowOf(st, 'braiins').rental;
+  check(A, 'the share that solves a block is not one of them', y.b === 1 && y.tries.length === logged + 2, [y.b, y.tries.length, best(y)]);
+};
+
 (async () => {
   const only = process.argv[2];
   const names = Object.keys(S).filter((n) => !only || n.includes(only));
