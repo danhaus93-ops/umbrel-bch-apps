@@ -172,6 +172,14 @@ const rowOf = (st, name) => sv2Rows(st).find((w) => w.name === name) || null;
 const online = (w) => !!w && w.last > 0 && Date.now() - w.last * 1000 < 120000 && !w.idle;
 // the engine polls the pool's API every 10 s: wait for a poll after a change
 const apiPoll = () => sleep(12500);
+// What the API brings in shows a poll later, unless the engine missed that one answer (it
+// gives the pool 1.5 s, and a busy runner took longer once: 1.5.24): then with the next.
+// For what has to come, not for what must never show.
+async function comes(look, ok, polls = 3) {
+  let v;
+  for (let i = 0; i < polls; i++) { await apiPoll(); v = await look(); if (ok(v)) break; }
+  return v;
+}
 
 // =================================================================================
 async function scenario(name, fn) {
@@ -329,9 +337,7 @@ S['reset best, then a pool restart'] = async ({ root, mon, boot }) => {
   append(root, b.lines);
   // its best share was one the log has no line for (the batch-acknowledged tenth): only the API knows it
   mon.set({ 1: [mon.chan(2, 'qq.white1', b.shares, { best: 4.4e7 })] });
-  await apiPoll();
-  st = await e.status();
-  const w = rowOf(st, 'white1');
+  const w = await comes(async () => rowOf(await e.status(), 'white1'), (r) => r && Math.round(r.best) === 4.4e7);
   check(A, 'the new channel\'s best, from the API, counts (it is below the old record, and after the reset)', w && Math.round(w.best) === 4.4e7, w);
 };
 
