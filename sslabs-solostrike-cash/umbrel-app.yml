@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.23"
+version: "1.5.24"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -94,6 +94,22 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.24: A decimal point you can see (LoneStrike 3.9.38).
+  In Steampunk the decimal point on the Edison bulbs is a lamp of its own
+  now, as bright as the numbers: 6.51 TH/s no longer looks like 651. The 1
+  glows like the other numbers too.
+
+
+  After a hashrate rental the 24H and 7D averages are so large that the bars
+  of your own miners were empty. Yours are drawn to scale again, in every
+  look, and the rental's run off the end, drawn broken. Hashrate, 7 days
+  says how many times larger they are, and a rental's hours no longer make
+  your miners look unsteady.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.23: Steampunk, and cards without empty space (LoneStrike 3.9.37).
   There is a second look to pick now: Settings → Themes → Steampunk, all in
   green copper. Your hashrate glows on Edison bulbs, wired to a furnace that
