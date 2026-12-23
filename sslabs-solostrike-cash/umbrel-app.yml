@@ -94,17 +94,42 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  1.5.23: Steampunk (LoneStrike 3.9.37). There is a second look to pick now:
-  Settings → Themes → Steampunk, all in green copper. A steam engine runs on
-  the node card while your node answers, with a lamp each for the node, its
-  sync and ZMQ. Hot Streak and Closest Strike are gauges with needles, your
-  best three miners wear medals, and a block you find opens a machine hall
-  with the banknotes blowing out of its pipes. The look you know is as it was.
+  1.5.23: Steampunk, and cards without empty space (LoneStrike 3.9.37).
+  There is a second look to pick now: Settings → Themes → Steampunk, all in
+  green copper. Your hashrate glows on Edison bulbs, wired to a furnace that
+  burns as hot as you mine, and behind the cards the gears of a machine hall
+  turn. Card Frost in Settings → Display sets how much of the hall shows
+  through. Until you pick it, the green you know stays as it is.
 
 
-  On small phones the first card no longer slides off the side in Arabic, and
-  idle miners are yellow in Connection States, no longer the same green as the
-  active ones.
+  On the node card a steam engine runs while your node answers, its steam
+  rising past the numbers, with a lamp each for the node, its sync and ZMQ.
+  The network's last blocks come in on mine carts. On Pulse every pool is a
+  Tesla coil on an iron deck, and a share sends lightning from coil to coil.
+  The Solo Strike Map is an old globe in its stand. Gauges have needles,
+  your best three miners stand on a podium, and a block you find opens the
+  machine hall with the banknotes blowing out of its pipes.
+
+
+  In both looks the cards use all of their room. Six of them had the same
+  numbers as another card and joined it, so the 24 are 18 now. If you had
+  moved or hidden one, your choice is kept. Hashrate, 7 days is your week
+  hour by hour, with every dip in red and the miner that was off.
+  Connections shows each miner's last 24 hours. Share Stats says in plain
+  words why shares get refused. Near Strikes shows how far your best share
+  still was from a block, and Fleet Efficiency what your miners cost a day
+  and a month.
+
+
+  Three numbers on the old cards were wrong. The trend of your best share
+  read 0.00 P for miners at home, the efficiency of the fleet counted a
+  Bitaxe as much as an S19, and shares per second were rounded so far that
+  every line said the same.
+
+
+  On a phone the globe is as wide as its card now. On small phones the first
+  card no longer slides off the side in Arabic, and idle miners are yellow
+  in Connections, no longer the same green as the active ones.
 
 
   The update restarts the pool. Your miners reconnect by themselves.
