@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.21"
+version: "1.5.22"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -94,6 +94,17 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.22: new themes are on the way (LoneStrike 3.9.36). News, when you open
+  the app, has a first look at Steampunk, all in green copper.
+
+
+  Rented hashrate has a new picture in The Crew: a mining farm's shelves, full
+  of real S19s. And Pulse's Solo Strike Map shows in Performance Mode too.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.21: every card in your language (LoneStrike 3.9.35). On a phone, many
   words on the cards stayed in English whatever language you chose: titles,
   labels, buttons, the times and the odds. All of them are translated now, in
