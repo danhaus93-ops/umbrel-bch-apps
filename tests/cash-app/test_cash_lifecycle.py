@@ -402,12 +402,22 @@ def main():
                 and v['top'][0] == max(d for _, d in r['tries'])), [{k: x for k, x in q.items() if k != 'tries'} for q in rs]
     ok, seen = settle(rented, 240)
     check('the rental alone is listed: its shares, work, speed and best tries', ok, seen)
-    # what it was credited is what it did: the pool's own shares, each worth what the log says
-    plog = logs(POOL, 6000)
-    ids = set(re.findall(r'downstream address downstream_id=(\d+) ip=' + re.escape(str(ip_of('miner-rental'))) + r'(?![\d.])', plog))
-    n = len({(d, c, q) for d, c, q in re.findall(r'valid share \| downstream_id: (\d+), channel_id: (\d+), sequence_number: (\d+)', plog) if d in ids})
-    got = (state().get('rentals') or [{}])[0].get('accepted') or 0
-    check('its share count is the pool\'s', n > 0 and 0.7 * n - 3 <= got <= n + 6, {'card': got, 'pool log': n})
+    # what it was credited is what it did: the pool's own shares. Counted once it has
+    # stopped: the engine looks at the pool every 10 seconds, so while it mines, at a
+    # share a second or more, the log is up to a dozen shares ahead of the card (5 on
+    # the card and 12 in the log failed this on 1.5.24, with nothing wrong)
+    rental_ip = str(ip_of('miner-rental'))
+    sh('docker', 'stop', '-t', '1', 'miner-rental', check=False)
+
+    def counted():
+        plog = logs(POOL, 6000)
+        ids = set(re.findall(r'downstream address downstream_id=(\d+) ip=' + re.escape(rental_ip) + r'(?![\d.])', plog))
+        n = len({(d, c, q) for d, c, q in re.findall(r'valid share \| downstream_id: (\d+), channel_id: (\d+), sequence_number: (\d+)', plog) if d in ids})
+        got = (state().get('rentals') or [{}])[0].get('accepted') or 0
+        # (the pool's counters are up to 5 seconds old when the engine reads them)
+        return n > 0 and n - 6 <= got <= n + 6, {'card': got, 'pool log': n}
+    ok, seen = settle(counted, 60)
+    check('its share count is the pool\'s', ok, seen)
     sh('docker', 'rm', '-f', 'miner-rental', check=False)
 
     # ---- 2. a miner reconnects ---------------------------------------------------
