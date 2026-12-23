@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.22"
+version: "1.5.23"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -94,6 +94,22 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.23: Steampunk (LoneStrike 3.9.37). There is a second look to pick now:
+  Settings → Themes → Steampunk, all in green copper. A steam engine runs on
+  the node card while your node answers, with a lamp each for the node, its
+  sync and ZMQ. Hot Streak and Closest Strike are gauges with needles, your
+  best three miners wear medals, and a block you find opens a machine hall
+  with the banknotes blowing out of its pipes. The look you know is as it was.
+
+
+  On small phones the first card no longer slides off the side in Arabic, and
+  idle miners are yellow in Connection States, no longer the same green as the
+  active ones.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.22: new themes are on the way (LoneStrike 3.9.36). News, when you open
   the app, has a first look at Steampunk, all in green copper.
 
