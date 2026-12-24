@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.24"
+version: "1.5.25"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -36,7 +36,7 @@ description: >-
 
   • Closest Strike gauge — your best share difficulty vs. the network target
 
-  • Crack the Vault — while a hashrate rental mines here (Braiins, NiceHash):
+  • A card for hashrate rentals (Braiins, NiceHash), there while one mines:
   its chances, best tries, speed and expected pay. Rent on the same ports your
   own miners use, and name the worker braiins, nicehash or rental
 
@@ -94,6 +94,44 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.25: Four new looks and Eye of the Storm (LoneStrike 3.9.40).
+  Settings → Themes has four looks that only LoneStrike Cash has. Greenback is
+  an engraved banknote, The Vault a bank vault in steel and brass, High Roller
+  a casino in the twenties, and Jade Temple a temple deep in the jungle. Each
+  has its own counter, gauges, Hunt, lightning, Pulse globe and mesh, loading
+  screen, and its own scene when you find a block.
+
+
+  Renting hashrate has a card of its own in each: Tip the Scales, Crack the
+  Vault, Royal Flush and Break the Seals. Steampunk gets one too, Eye of the
+  Storm: Tesla's tower under a turning storm, throwing lightning at five
+  lamps. The better your best share, the more of them stay lit.
+
+
+  The Hunt has two animations now, Pickaxe Strike and The Strike, and each is
+  made for the look you pick. Nonce Field and Hash Ticker are gone. If you
+  used one of them, you'll see the pickaxe.
+
+
+  News comes one story at a time now. A new install no longer opens with every
+  story there ever was.
+
+
+  Card Frost in Settings → Display sets how much of the hall shows through the
+  cards. The green you know stays as it is until you pick another look.
+
+
+  On Christmas Eve, from 6 PM to 6 AM, a big full moon stands over your
+  dashboard in the Holidays theme.
+
+
+  Also: Steampunk's bulbs always show two numbers after the point, Performance
+  Mode stops everything that moves, and the cards fit shorter phones better.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.24: A decimal point you can see (LoneStrike 3.9.38).
   In Steampunk the decimal point on the Edison bulbs is a lamp of its own
   now, as bright as the numbers: 6.51 TH/s no longer looks like 651. The 1
