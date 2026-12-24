@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.25"
+version: "1.5.26"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -94,6 +94,35 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.26: The new looks go on, and everything lights up (LoneStrike 3.9.42).
+  Fixed: a tap on Greenback, The Vault, High Roller or Jade Temple in Settings
+  → Themes did nothing. Now it puts the look on.
+
+
+  Find a block, and the Hunt card celebrates it now. When the full-screen
+  party closes, one great golden strike lands, everything on the card lights
+  up, and for 24 hours it says BLOCK FOUND with the number of your block. To
+  see it now: Settings → Hunt → Preview Celebration shows the party, and then
+  the card for a minute.
+
+
+  Each look does it its own way. With Pickaxe Strike, Greenback shows your
+  banknote with a red stamp on it, The Vault a drawer of cash, High Roller the
+  jackpot and Jade Temple its treasure. With The Strike, every light in the
+  city, the palace or the temple comes on, and stays on.
+
+
+  In Steampunk, The Strike hits a whole town now, around a clock tower that
+  shows your own time. A building that is hit lights up, so the more hashrate
+  you have, the more of the town is lit. The Tesla coils stay on Pulse.
+
+
+  In the green look, the Hunt's animation fills its card on tall phones.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.25: Four new looks and Eye of the Storm (LoneStrike 3.9.40).
   Settings → Themes has four looks that only LoneStrike Cash has. Greenback is
   an engraved banknote, The Vault a bank vault in steel and brass, High Roller
