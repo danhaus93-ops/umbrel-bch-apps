@@ -94,7 +94,11 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
-  1.5.26: Everything lights up (LoneStrike 3.9.41).
+  1.5.26: The new looks go on, and everything lights up (LoneStrike 3.9.42).
+  Fixed: a tap on Greenback, The Vault, High Roller or Jade Temple in Settings
+  → Themes did nothing. Now it puts the look on.
+
+
   Find a block, and the Hunt card celebrates it now. When the full-screen
   party closes, one great golden strike lands, everything on the card lights
   up, and for 24 hours it says BLOCK FOUND with the number of your block. To
