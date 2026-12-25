@@ -8,7 +8,8 @@ rented hashrate starts at "rental_diff" (a new setting; 0 or absent changes
 nothing) before its first job, and its difficulty follows its hashrate from
 there, never below it. A client is a rental if its software calls itself
 NiceHash, or if its worker name has a rental tag (.braiins, .nicehash, .rental,
-.hashpower, .mrr). The owner's "maxdiff" is for the owner's own miners and does
+.hashpower, .mrr). A letter after .mrr makes it another name: a home miner called
+.MrRobot is no rental. The owner's "maxdiff" is for the owner's own miners and does
 not hold a rental down. Difficulty is each connection's own, so every other
 miner on the port starts and runs exactly as before.
 
@@ -37,7 +38,7 @@ index e45fc88..be61e83 100644
      const mindiff_override_t *mindiff_overrides; // Taken from top-level "mindiff_overrides" : { ... } in config.
      size_t n_mindiff_overrides; // The number of mindiff_override in the above array. Will be 0 if array is NULL.
 diff --git a/src/stratifier.c b/src/stratifier.c
-index ca9da66..97b93bb 100644
+index ca9da66..5494fef 100644
 --- a/src/stratifier.c
 +++ b/src/stratifier.c
 @@ -366,6 +366,7 @@ struct stratum_instance {
@@ -48,40 +49,56 @@ index ca9da66..97b93bb 100644
      double best_diff; /* Best share found by this instance (this is reset on block solve) */
      double best_diff_alltime; /* Best share found by this instance (persistent) */
  
-@@ -6048,6 +6049,57 @@ static void client_apply_mindiff_override(stratum_instance_t *client)
+@@ -6048,6 +6049,73 @@ static void client_apply_mindiff_override(stratum_instance_t *client)
      }
  }
  
++/* Does a worker's name say it is a rental? A tag counts however the name goes
++ * on after it (".braiins2", ".rental_a"). "mrr" is short, and the start of other
++ * names (".MrRobot"), so no letter may follow that one. */
++static bool rental_name(const char *name)
++{
++    static const char * const tags[] = { ".braiins", ".hashpower", ".nicehash", ".rental" };
++
++    if (!name)
++        return false;
++    for (size_t i = 0; i < sizeof(tags) / sizeof(*tags); ++i) {
++        if (strcasestr(name, tags[i]))
++            return true;
++    }
++    while ((name = strcasestr(name, ".mrr"))) {
++        name += 4;
++        if (!isalpha((unsigned char)*name))
++            return true;
++    }
++    return false;
++}
++
 +/* LoneStrike Cash: rented hashrate, on the one port every miner uses.
 + *
 + * NiceHash refuses a pool that starts it below a difficulty of 500,000, and
 + * several PH/s would send tens of thousands of shares a second at a home
 + * miner's starting difficulty. So a client that is rented hashrate starts at
 + * "rental_diff" and is never taken below it: by its software's name (NiceHash
-+ * sends "NiceHash/1.0.0"), or by a worker name with one of the tags below
++ * sends "NiceHash/1.0.0"), or by a worker name with one of the tags above
 + * ("<address>.braiins"), which the renter chooses. Difficulty is each
 + * connection's own, so every other miner on the port is unaffected.
 + *
 + * The tags are the ones LoneStrike's dashboard shows its rental card for
-+ * (danhaus93-solostrike: api/src/cash/rentals.js); keep the two alike.
++ * (danhaus93-solostrike: api/src/rentals.js); keep the two alike.
 + *
 + * Returns true if the client's difficulty changed and must be sent to it. */
 +static bool client_apply_rental_diff(stratum_instance_t *client)
 +{
-+    static const char * const tags[] = { ".braiins", ".hashpower", ".nicehash", ".rental", ".mrr" };
 +    pool_t *ckp = client->ckp;
 +    sdata_t *sdata = client->sdata;
-+    bool rental = false;
 +    double network_diff = 0;
 +    int64_t diff;
 +
 +    if (ckp->rental_diff <= 0 || client->rental)
 +        return false;
-+    if (client->useragent && strcasestr(client->useragent, "nicehash"))
-+        rental = true;
-+    for (size_t i = 0; !rental && client->workername && i < sizeof(tags) / sizeof(*tags); ++i)
-+        rental = strcasestr(client->workername, tags[i]) != NULL;
-+    if (!rental)
++    if (!rental_name(client->workername)
++            && !(client->useragent && strcasestr(client->useragent, "nicehash")))
 +        return false;
 +
 +    /* Never above what a block needs, on a chain where that is less */
@@ -106,7 +123,7 @@ index ca9da66..97b93bb 100644
  /* Extranonce1 must be set here. Needs to be entered with client holding a ref
   * count. */
  static json_t *parse_subscribe(stratum_instance_t *client, const int64_t client_id, const json_t *params_val)
-@@ -6165,6 +6217,7 @@ static json_t *parse_subscribe(stratum_instance_t *client, const int64_t client_
+@@ -6165,6 +6233,7 @@ static json_t *parse_subscribe(stratum_instance_t *client, const int64_t client_
      // This call here won't spam a new difficulty change notification message, since the normal
      // call path will send the initial difficulty message in init_client() later anyway. -Calin
      client_apply_mindiff_override(client);
@@ -114,7 +131,7 @@ index ca9da66..97b93bb 100644
  
      client->subscribed = true;
  
-@@ -6756,6 +6809,11 @@ out:
+@@ -6756,6 +6825,11 @@ out:
              find_or_generate_userwb__(sdata, wb, user);
              ck_wunlock(&sdata->instance_lock);
  
@@ -126,7 +143,7 @@ index ca9da66..97b93bb 100644
              update_solo_client(sdata, wb, client->id, user);
  
              ck_wlock(&sdata->workbase_lock);
-@@ -6913,8 +6971,10 @@ static void add_submit(pool_t *ckp, stratum_instance_t *client, double sdiff,
+@@ -6913,8 +6987,10 @@ static void add_submit(pool_t *ckp, stratum_instance_t *client, double sdiff,
          mindiff = client->suggest_diff;
      else
          mindiff = worker->mindiff;
@@ -139,7 +156,7 @@ index ca9da66..97b93bb 100644
          if (drr < 0.5)
              return;
          optimal = lround(dsps * 2.4);
-@@ -6929,8 +6989,9 @@ static void add_submit(pool_t *ckp, stratum_instance_t *client, double sdiff,
+@@ -6929,8 +7005,9 @@ static void add_submit(pool_t *ckp, stratum_instance_t *client, double sdiff,
      /* Set to higher of optimal and user chosen diff */
      optimal = MAX(optimal, mindiff);
  
@@ -151,7 +168,7 @@ index ca9da66..97b93bb 100644
          optimal = MIN(optimal, ckp->maxdiff);
  
      /* Set to lower of optimal and network_diff */
-@@ -7696,6 +7757,9 @@ static void suggest_diff(pool_t *ckp, stratum_instance_t *client, const char *me
+@@ -7696,6 +7773,9 @@ static void suggest_diff(pool_t *ckp, stratum_instance_t *client, const char *me
      /* Clamp suggest diff to global pool mindiff */
      if (sdiff < ckp->mindiff)
          sdiff = ckp->mindiff;
