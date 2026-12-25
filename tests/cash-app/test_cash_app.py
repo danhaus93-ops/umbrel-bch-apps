@@ -396,6 +396,18 @@ def main():
         st = state()
     check('the ZMQ light is on: it heard the block', (st.get('zmq') or {}).get('status') == 'live'
           and (st.get('zmq') or {}).get('lastBlockHeardAt'), st.get('zmq'))
+    # 1.5.30: the tile on Umbrel's home screen is the app's own now, so it speaks the language the
+    # dashboard is set to. umbrelOS asks for it at the address in umbrel-app.yml, and has no key
+    where = re.search(r'endpoint: "ui:8080([^"]+)"', open(os.path.join(REPO, APP, 'umbrel-app.yml'), encoding='utf-8').read())
+    tiles = lambda: http(PORTS['ui'], 'GET', where.group(1) if where else '/', raw=False)
+    code, w = tiles()
+    titles = [i.get('title') for i in (w or {}).get('items') or []] if isinstance(w, dict) else w
+    check("Umbrel's home screen gets its four tiles, without a key", bool(where) and code == 200 and titles == ['Pool Hashrate', 'Workers', 'Blocks Found', 'Best Diff'], (code, titles))
+    check('with the blocks found', code == 200 and w['items'][2]['text'] == str(len(blocks_of(state()))), w)
+    http(api, 'POST', '/api/config', {'lang': 'es'}, key=key)
+    es = [i.get('title') for i in tiles()[1]['items']]
+    check('and in the language picked in the app', es[1] == 'Trabajadores' and es[2] != 'Blocks Found', es)
+    http(api, 'POST', '/api/config', {'lang': 'en'}, key=key)
     # the port lights: the pool's V1 port answers a subscribe, the SV2 port a connect
     def ports_ok():
         h = (http(api, 'GET', '/api/stratum-health', key=key)[1] or {}).get('ports') or {}
