@@ -51,7 +51,7 @@ jobs:
       # compose is not what users updating from the last release run.
       - name: The released app's compose file
         run: |
-          rel=$(git log -1 --format=%H -G'^version:' origin/master -- sslabs-solostrike-cash/umbrel-app.yml)
+          rel=0b884100dc22998ad39b69bc329a104b5d0c10b7   # a test only: from 1.5.18, the version in the App Store now
           echo "the last release: $(git log -1 --format='%h %s' "$rel")"
           git show "$rel":sslabs-solostrike-cash/docker-compose.yml > "$RUNNER_TEMP/released-compose.yml"
           git show "$rel":sslabs-solostrike-cash/exports.sh > "$RUNNER_TEMP/released-exports.sh"
