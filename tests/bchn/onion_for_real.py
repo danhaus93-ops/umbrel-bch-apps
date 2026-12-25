@@ -49,7 +49,7 @@ def cli(box, *a):
 
 data = tempfile.mkdtemp()
 os.makedirs(f'{data}/data/bitcoind')
-os.makedirs(f'{data}/data/tor')
+# (data/tor: Docker makes it, as root, as on an Umbrel; Tor refuses one that belongs to somebody else)
 sh('cp', f'{REPO}/{APP}/torrc', f'{data}/torrc')
 open(f'{data}/ovr.yml', 'w').write('services:\n  app_proxy:\n    image: busybox\n')
 env = dict(os.environ, APP_DATA_DIR=data, APP_PASSWORD=KEY, DEVICE_DOMAIN_NAME='umbrel.local', APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER='u', APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS='p',
