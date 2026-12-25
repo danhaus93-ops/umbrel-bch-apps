@@ -44,7 +44,7 @@ def http(path, body=None):
 
 
 def cli(box, *a):
-    return json.loads(sh('docker', 'exec', box, 'bitcoin-cli', '-regtest', '-rpcuser=u', '-rpcpassword=p', *a))
+    return json.loads(sh('docker', 'exec', box, 'bitcoin-cli', '-regtest', '-rpcport=' + ('8332' if box == NODE else '18443'), '-rpcuser=u', '-rpcpassword=p', *a))
 
 
 data = tempfile.mkdtemp()
