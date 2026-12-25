@@ -91,6 +91,11 @@ try:
     got = until('the other node to get in, over Tor', lambda: [p for p in cli('other-node', 'getpeerinfo') if p.get('version')], 420)
     check('a node somewhere else connects to the .onion', got[0]['addr'] == f'{onion}:{port}' and not got[0]['inbound'], got)
     peers = [p for p in cli(NODE, 'getpeerinfo') if p['inbound']]
+    own = sh('docker', 'inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', NODE)
+    direct = [subprocess.run(['timeout', '5', 'bash', '-c', f'</dev/tcp/{x}/8335'], capture_output=True).returncode for x in (own, '127.0.0.1')]
+    peer = [q for q in http('/api/status')['peers_list'] if q['inbound']]
+    check('  the page marks it as a Tor peer', [q['tor'] for q in peer] == [True], peer)
+    print('      direct to the container, and to the port Umbrel publishes (0 = connects):', direct)
     check('  and the node has an inbound peer, passed on by Tor', len(peers) == 1 and peers[0]['addr'].startswith('10.21.22.50:') and bool(peers[0].get('version')), peers)
 finally:
     if bad or sys.exc_info()[0]:
