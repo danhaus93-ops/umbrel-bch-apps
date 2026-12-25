@@ -1,5 +1,5 @@
 {
-  "bchn-dashboard": {"digest": "sha256:dae6961b4f3e494cce0d800c05d727fe02907137e33423e0f6e2610331950153", "tags": ["50d3654258790f2e08f8fa696c7c99e62e88cfa2", "latest"]},
+  "bchn-dashboard": {"digest": "sha256:f7f030e8841ed11dfc2128a58dd975f3668acabab7e1260bc302fe20036281a3", "tags": ["fc09ca090e7fa1e22111635c85d2218eca396c23", "latest"]},
   "solostrike-cash-dashboard": {"digest": "sha256:1aaaed9865237a09453975a5503f7bc81c58ee13bb1a988b9afd4a65d07a9f8f", "tags": ["6a1504ba826fc4e2ea05066d5dffc068a5cbcf90", "latest"]},
   "asicseer-pool": {"digest": "sha256:0748ecf321e062fd73373d8a5709e93b623108810634041f0bf4dce07faf904f", "tags": ["5e1ebc94d8160be5f80b4f71202d821186df5aad", "latest"]},
   "lonestrike-sv2-pool": {"digest": "sha256:f5b0794aebb26e6c4b62016ba4fe3d348e5f15df9ca5d0b0e26dfc832d0cb458", "tags": ["6a1504ba826fc4e2ea05066d5dffc068a5cbcf90", "latest"]},

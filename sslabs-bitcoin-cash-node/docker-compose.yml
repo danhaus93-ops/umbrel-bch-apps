@@ -228,7 +228,7 @@ services:
       - 8335:8335   # BCH P2P — forward this on your router for clearnet inbound peers
 
   web:
-    image: ghcr.io/danhaus93-ops/bchn-dashboard:50d3654258790f2e08f8fa696c7c99e62e88cfa2@sha256:dae6961b4f3e494cce0d800c05d727fe02907137e33423e0f6e2610331950153
+    image: ghcr.io/danhaus93-ops/bchn-dashboard:fc09ca090e7fa1e22111635c85d2218eca396c23@sha256:f7f030e8841ed11dfc2128a58dd975f3668acabab7e1260bc302fe20036281a3
     restart: on-failure
     user: "0:0"
     volumes:
