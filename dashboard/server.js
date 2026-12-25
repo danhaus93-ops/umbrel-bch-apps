@@ -826,6 +826,7 @@ app.get('/api/status', async (_req, res) => {
       out.onion_pin = onionPinOn();
       out.geo_ready = GEO_OK;
       out.blocked = [...dropsRead()];
+      const torIp = await torSidecarIp();
       out.peers_list = (peers || []).slice(0, 40).map(p => {
         // Resolved HERE, on the node. The browser only ever receives a country
         // code and a centroid — never an address it didn't already have.
@@ -835,7 +836,8 @@ app.get('/api/status', async (_req, res) => {
         return {
           addr: p.addr,
           inbound: Boolean(p.inbound),
-          tor: /\.onion/.test(p.addr || ''),
+          // the ones Tor passes on ("full") all come in from its container's address
+          tor: /\.onion/.test(p.addr || '') || Boolean(p.inbound && torIp && hostOfAddr(p.addr) === torIp),
           ping: p.pingtime != null ? Math.round(p.pingtime * 1000) : null,
           age: p.conntime ? Math.floor(Date.now() / 1000) - p.conntime : null,
           sub: (p.subver || '').replace(/\//g, ''),
@@ -934,6 +936,13 @@ async function disconnectHandler(req, res) {
     //    no-op, which is exactly what was still being seen. The drop is the part
     //    the user asked for; it must never be gated on a bonus step succeeding.
     await rpc('disconnectnode', ['', hit.id]).catch(() => {});
+
+    // A peer that came in over Tor shows no address of its own: they all have
+    // that of Tor's container, and blocking it would lock out every one of them.
+    if (hit.inbound && host === (await torSidecarIp())) {
+      return res.json({ ok: true, addr, unpinned, banned, persisted: false,
+        note: 'Disconnected. It came in over Tor, where peers show no address of their own, so it can\'t be blocked and may come back.' });
+    }
 
     // 3. remember it. Consulted by the pin reconcile AND by the watchdog below.
     const drops = dropsRead();

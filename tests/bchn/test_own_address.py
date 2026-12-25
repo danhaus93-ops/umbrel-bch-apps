@@ -29,7 +29,8 @@ the image's, started by the app's own start script (from its compose file), in r
   - both of them can be reached from the world, on the port that is given out
   - the dashboard shows the address of the moment, and none over Tor
   - with all traffic over Tor the node gives out its .onion and nothing else, and what it
-    tells Tor to do with its peers leads to the node
+    tells Tor to do with its peers leads to the node; they all come in from Tor's address,
+    so the page never blocks that one
 
     sudo python3 tests/bchn/test_own_address.py --image IMAGE       (needs docker, node, npm)
     sudo python3 tests/bchn/test_own_address.py --bin DIR           (a bitcoind of one's own)
@@ -366,6 +367,9 @@ def main():
     os.mkdir(f'{work}/peer2')
     peer = inside('t-router', f'{BIN}/bitcoind', '-regtest', f'-datadir={work}/peer2', '-listen=0', f'-connect={to}', '-rpcport=18003', f'-rpcuser={USER}', f'-rpcpassword={PASS}', stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
     check('  and a peer that Tor passes on gets in', until('that peer', lambda: [q for q in rpc('t-home', RPC, 'getpeerinfo') if q['inbound'] and q['addr'].startswith(TOR + ':') and q.get('version')], 60))
+    shown = until('that peer on the page', lambda: [q for q in curl('t-home', 'http://127.0.0.1:3000/api/status')['peers_list'] if q['inbound']])[0]
+    r = curl('t-home', 'http://127.0.0.1:3000/api/peers/disconnect', {'addr': shown['addr']}, [f'x-api-key: {KEY}'])
+    check('  the page knows it for one, and dropping it blocks nobody else', shown['tor'] is True and r.get('ok') is True and r['banned'] is False and rpc('t-home', RPC, 'listbanned') == [], (shown, r))
     stop(peer)
     check('the page shows the .onion, and no address of the home', status()['externalip'] is None and str(status()['onion']).endswith('.onion'), status())
 
