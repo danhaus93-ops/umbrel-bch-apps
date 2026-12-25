@@ -411,7 +411,8 @@ try:
           and bci.get('blocks') == 6, bci)
     own = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', 'bchn-mode').stdout.strip()
     _, logs = stop_node('bchn-mode')
-    check('all traffic over Tor: the node listens for its peers where Tor can reach it', own and f'Bound to {own}:8334' in logs, (own, logs[-1500:]))
+    bound = re.findall(r'Bound to (\S+)', logs[logs.rindex('node-start: '):])
+    check('all traffic over Tor: the node listens where Tor can reach it, and nowhere else', own and sorted(bound) == sorted(['127.0.0.1:8335', f'{own}:8334']), (own, bound))
     sudo('sh', '-c', f'printf "txindex=1\\n" > {d}/bitcoin.conf')
 
     set_mode('full')

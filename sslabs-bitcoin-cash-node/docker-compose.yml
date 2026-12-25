@@ -155,19 +155,23 @@ services:
         # this node listens on 8335. And it has to lead here: BCHN has Tor pass
         # its peers on to 127.0.0.1, which is Tor's own container, so listen
         # for them on this one's address (the one in Tor's network) and name
-        # that.
+        # that. Nobody else gets in then: the port a router may still forward
+        # answers only inside this container.
         tor=$$(sed -n 's/^[[:blank:]]*proxy=\([0-9]\{1,3\}\.[0-9]\{1,3\}\)\..*/\1/p' "$$d/bitcoin.conf" 2>/dev/null | tail -n 1)
         if [ -z "$$tor" ]; then
           set -- "$$@" -listenonion=0
-        elif [ -r /proc/net/fib_trie ]; then
+        else
+          set -- "$$@" -bind=127.0.0.1:8335
           at=
           own=
-          while read -r a b _; do
-            case "$$a $$b" in
-              "|-- "*) at=$$b ;;
-              "/32 host") case "$$at" in "$$tor".*) own=$$at; break ;; esac ;;
-            esac
-          done < /proc/net/fib_trie
+          if [ -r /proc/net/fib_trie ]; then
+            while read -r a b _; do
+              case "$$a $$b" in
+                "|-- "*) at=$$b ;;
+                "/32 host") case "$$at" in "$$tor".*) own=$$at; break ;; esac ;;
+              esac
+            done < /proc/net/fib_trie
+          fi
           if [ -n "$$own" ]; then set -- "$$@" "-bind=$$own:8334=onion"; fi
         fi
         mode=$$( (head -n 1 "$$d/node-mode" 2>/dev/null || true) | tr -d '\r')
