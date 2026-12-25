@@ -208,10 +208,16 @@ async function torSidecarIp() {
   if (process.env.TOR_IP) return process.env.TOR_IP;
   try { return (await dnsp.lookup('tor', { family: 4 })).address; } catch (_) { return null; }
 }
+// "onion" reaches Tor peers and keeps the node's public address the only one it gives
+// out; "full" is the mode with a .onion address of its own (29.1.52). bitcoind can't do
+// both here: beside a .onion, which it always gives the port 8333, it puts that same port
+// behind the public address, and this node listens on 8335. Nobody loses a way in, the
+// .onion of "onion" never led to the node: bitcoind has Tor pass its peers on to
+// 127.0.0.1, which is Tor's own container (in "full" the start script sees to that).
 function torBlock(mode, ip) {
   if (mode === 'off' || !ip) return '# tor disabled\n';
-  const key = mode === 'full' ? 'proxy' : 'onion';
-  return `${key}=${ip}:9050\nlistenonion=1\ntorcontrol=${ip}:9051\ntorpassword=solostrike_tor_ctrl_7f2c\n`;
+  if (mode === 'onion') return `onion=${ip}:9050\nlistenonion=0\n`;
+  return `proxy=${ip}:9050\nlistenonion=1\ntorcontrol=${ip}:9051\ntorpassword=solostrike_tor_ctrl_7f2c\n`;
 }
 // The node's public address. Up to 29.1.51 it was written into the node's settings as
 // externalip, which bitcoind reads only when it starts: after the internet line got a
@@ -219,10 +225,11 @@ function torBlock(mode, ip) {
 // (reported 2026-12-24: no inbound peer for 16 hours, on an open port). In "full" Tor
 // mode it was given out as well, the one address that mode is there to keep to itself.
 //
-// Without externalip or proxy, bitcoind tells each peer the address that peer sees it
-// at, with the port it listens on (-discover, on by default then), so it is right again
-// with the next connection and needs no restart. With proxy ("full") it gives out none.
-// The node's start script removes the line, too: an update starts the node before this.
+// Without externalip, proxy or a .onion of its own, bitcoind tells each peer the address
+// that peer sees it at, with the port it listens on (-discover, on by default then), so
+// it is right again with the next connection and needs no restart. With proxy ("full")
+// it gives out its .onion and nothing else. The node's start script removes the line,
+// too: an update starts the node before this.
 function dropExternalIp() {
   try {
     const c = fs.readFileSync(NODE_CONF, 'utf8');

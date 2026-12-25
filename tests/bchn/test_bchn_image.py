@@ -401,11 +401,18 @@ try:
           'node-start: memory cache 512 MiB (at the tip when it last ran)' in logs, logs[-600:])
 
     set_mode('pruned 2000')
+    # 29.1.52: with all traffic over Tor the node waits for the peers Tor passes on at its own
+    # address in Tor's network, since Tor is in another container (more in test_own_address.py)
+    tor = docker('network', 'inspect', '-f', '{{(index .IPAM.Config 0).Gateway}}', NET).stdout.strip()
+    sudo('sh', '-c', f'printf "txindex=1\\nproxy={tor}:9050\\nlistenonion=1\\ntorcontrol={tor}:9051\\n" > {d}/bitcoin.conf')
     port = start_node('bchn-mode', args.image, d, user='1000:1000')
     bci = rpc(port, 'getblockchaininfo')
     check('storage: a new size takes effect (2000 MiB), chain kept', bci.get('prune_target_size') == 2000 * MIB
           and bci.get('blocks') == 6, bci)
-    stop_node('bchn-mode')
+    own = docker('inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', 'bchn-mode').stdout.strip()
+    _, logs = stop_node('bchn-mode')
+    check('all traffic over Tor: the node listens for its peers where Tor can reach it', own and f'Bound to {own}:8334' in logs, (own, logs[-1500:]))
+    sudo('sh', '-c', f'printf "txindex=1\\n" > {d}/bitcoin.conf')
 
     set_mode('full')
     port = start_node('bchn-mode', args.image, d, user='1000:1000')
