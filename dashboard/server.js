@@ -213,12 +213,27 @@ function torBlock(mode, ip) {
   const key = mode === 'full' ? 'proxy' : 'onion';
   return `${key}=${ip}:9050\nlistenonion=1\ntorcontrol=${ip}:9051\ntorpassword=solostrike_tor_ctrl_7f2c\n`;
 }
-function readExternalIp() {
+// The node's public address. Up to 29.1.51 it was written into the node's settings as
+// externalip, which bitcoind reads only when it starts: after the internet line got a
+// new address, the node went on giving out the old one, and nobody found it there
+// (reported 2026-12-24: no inbound peer for 16 hours, on an open port). In "full" Tor
+// mode it was given out as well, the one address that mode is there to keep to itself.
+//
+// Without externalip or proxy, bitcoind tells each peer the address that peer sees it
+// at, with the port it listens on (-discover, on by default then), so it is right again
+// with the next connection and needs no restart. With proxy ("full") it gives out none.
+// The node's start script removes the line, too: an update starts the node before this.
+function dropExternalIp() {
   try {
-    const m = fs.readFileSync(NODE_CONF, 'utf8').match(/^externalip=([0-9.]+):/m);
-    return m ? m[1] : null;
-  } catch (_) { return null; }
+    const c = fs.readFileSync(NODE_CONF, 'utf8');
+    const kept = c.replace(/^[ \t]*externalip[ \t]*=.*(?:\r?\n|$)/gm, '');
+    if (kept !== c) {
+      fs.writeFileSync(NODE_CONF, kept);
+      console.log('[bchn-dashboard] took the fixed public address out of the node\'s settings');
+    }
+  } catch (_) { /* no settings yet */ }
 }
+dropExternalIp();
 // peers report the address they see us as — majority vote, no external services
 async function detectPublicIp() {
   try {
@@ -236,19 +251,14 @@ async function detectPublicIp() {
     return best && best[1] >= 2 ? best[0] : null;
   } catch (_) { return null; }
 }
-let ipChangedAt = 0;
-setInterval(async () => {
-  try {
-    const detected = await detectPublicIp();
-    if (!detected) return;
-    const stored = readExternalIp();
-    if (detected !== stored) {
-      await writeTorMode(readTorMode()); // rewrites conf with current mode + fresh externalip
-      ipChangedAt = Date.now();
-      console.log(`[bchn-dashboard] public IP ${stored || 'unset'} -> ${detected}; conf updated (applies on next node restart)`);
-    }
-  } catch (_) {}
-}, 5 * 60 * 1000);
+// For the page. The last answer stays while too few peers are left to ask (just after a
+// start, or while the line is down); over Tor the peers see an exit, not this node.
+let publicIp = null;
+async function shownPublicIp(mode) {
+  if (mode === 'full') return null;
+  publicIp = (await detectPublicIp()) || publicIp;
+  return publicIp;
+}
 // Tor SOCKS5 health probe. `full` mode points bitcoind's -proxy at this port
 // for EVERY outbound connection, so if Tor is not actually answering, the node
 // silently stops seeing blocks: no peers, no error, tip frozen. That cost a
@@ -310,10 +320,8 @@ async function writeTorMode(mode) {
       + 'traffic through it would cut your node off from the network '
       + 'entirely. Check the Tor logs, then try again.');
   }
-  const ext = (await detectPublicIp()) || readExternalIp();
   const body = '# Managed by the Bitcoin Cash Node dashboard (Tor settings)\n'
-    + torBlock(mode, ip)
-    + (ext ? `externalip=${ext}:8335\n` : '');
+    + torBlock(mode, ip);
   fs.writeFileSync(NODE_CONF, body);
 }
 // seed default (onion add-on) on first run so Tor works out of the box
@@ -741,8 +749,7 @@ app.get('/api/status', async (_req, res) => {
     out.node.subversion = netinfo.subversion;
     out.node.protocol = netinfo.protocolversion ?? null;
     out.node.torMode = readTorMode();
-    out.node.externalip = readExternalIp();
-    out.node.ipPending = ipChangedAt > 0 && (Date.now() - ipChangedAt) < 6 * 3600 * 1000;
+    out.node.externalip = await shownPublicIp(out.node.torMode);
     out.node.onion = (netinfo.localaddresses || [])
       .map(a => a.address).find(a => /\.onion$/.test(a || '')) || null;
     noteTip(chain.blocks);

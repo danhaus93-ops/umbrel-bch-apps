@@ -138,6 +138,17 @@ services:
         case "$$tip" in
           *' progress=1.000000 '*|*' progress=0.9999'*) cache=512; why="at the tip when it last ran" ;;
         esac
+        # 29.1.52: no fixed public address in bitcoin.conf. The node reads it
+        # only here, when it starts, so after the internet line got a new one
+        # it went on giving out the old one, and no peer found it there. Left
+        # out, each peer is told the address it sees this node at, and none is
+        # given out while all traffic goes over Tor. The dashboard no longer
+        # writes it; this is for the first start after the update, which comes
+        # before the dashboard's.
+        if grep -qs '^[[:blank:]]*externalip' "$$d/bitcoin.conf"; then
+          sed -i '/^[[:blank:]]*externalip/d' "$$d/bitcoin.conf" 2>/dev/null || true
+          echo "node-start: took the fixed public address out of bitcoin.conf" >&2
+        fi
         mode=$$( (head -n 1 "$$d/node-mode" 2>/dev/null || true) | tr -d '\r')
         case "$$mode" in
           pruned*)

@@ -1018,9 +1018,9 @@ async function tick(){
 
   $('rpcEp').textContent = d.connect.rpc;
   $('rpcUser').textContent = d.connect.rpc_user;
-  if(d.node&&d.node.externalip){
-    document.getElementById('extRow').style.display='';
-    $('extAddr').textContent=d.node.externalip+':8335'+(d.node.ipPending?' \u00b7 updated \u2014 applies on next node restart':'');
+  if(d.node){
+    document.getElementById('extRow').style.display=d.node.externalip?'':'none';
+    if(d.node.externalip) $('extAddr').textContent=d.node.externalip+':8335';
   }
   if(d.node&&d.node.onion){
     document.getElementById('torRow').style.display='';

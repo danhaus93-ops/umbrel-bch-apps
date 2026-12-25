@@ -377,7 +377,9 @@ try:
     set_mode('pruned 550')
     # a hand-added txindex line in bitcoin.conf must not stop pruned mode
     # (the dashboard writes only Tor lines there, but people edit it)
-    sudo('sh', '-c', f'printf "txindex=1\\n" > {d}/bitcoin.conf')
+    # 29.1.52: a public address in it, as the dashboard wrote it until then, is
+    # taken out before the node reads it (more in test_own_address.py)
+    sudo('sh', '-c', f'printf "txindex=1\\nexternalip=44.66.0.5:8335\\n" > {d}/bitcoin.conf')
     port = start_node('bchn-mode', args.image, d, user='1000:1000')
     bci = rpc(port, 'getblockchaininfo')
     check('storage: "pruned 550" runs pruned with a 550 MiB target', bci.get('pruned') is True
@@ -390,6 +392,9 @@ try:
     check('storage: pruned still mines and serves the pool its template', rpc(port, 'getblockcount') == 6 and gbt.get('height') == 7)
     code, logs = stop_node('bchn-mode')
     check('storage: the start script says what it does', 'node-start: pruned mode, keeping the newest 550 MiB' in logs, logs[-400:])
+    kept = sh(*(([] if os.geteuid() == 0 else ['sudo', '-n']) + ['cat', f'{d}/bitcoin.conf']), check=False).stdout
+    check('the start script takes the fixed public address out of the settings, and nothing else', kept == 'txindex=1\n'
+          and 'node-start: took the fixed public address out of bitcoin.conf' in logs, (kept, logs[-400:]))
     # 29.1.50: this node mined its regtest blocks at the tip (regtest's
     # progress is always 1.000000), and its log says so: 512 MiB from now on
     check('storage: a node at the tip when it last ran starts with a 512 MiB memory cache, its own log says why',
