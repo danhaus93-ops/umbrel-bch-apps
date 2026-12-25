@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.29"
+version: "1.5.30"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -94,6 +94,42 @@ widgets:
           text: "0"
           subtext: "found"
 releaseNotes: >-
+  1.5.30: The whole app in your language (LoneStrike 3.9.46). Settings, the
+  pop-ups and banners, the News, System Health, lost blocks and dates speak every
+  one of the app's 18 other languages now. About 500 texts were still in English
+  for everybody, older ones kept words like share and worker, and one came up in
+  the wrong language: in Poland, "Best Share" was in Russian. What stays in
+  English everywhere: names like LoneStrike, Pulse and Strike, mining terms like
+  hashrate, stratum and nonce, and units.
+
+
+  Messages to Discord, Slack, ntfy and your own webhooks say LoneStrike Cash and
+  BCH; they said LoneStrike and BTC. They are written in the language you pick
+  in Settings, and so are the tiles on Umbrel's home screen and the sentence for
+  gadgets that speak.
+
+
+  A miner named MrRobot is your own miner again. The pool read the start of that
+  name as .mrr, the tag for MiningRigRentals, and gave it the high difficulty of
+  a rental.
+
+
+  The world map in Performance Mode has its real shape; it was stretched. Your
+  pin moves only after you tap the pin button there, so a stray tap no longer
+  moves your pool.
+
+
+  On a computer, The Crew fills its panel: with a few miners the tiles grow to
+  about twice the size.
+
+
+  Greenback's frame runs round its corners without a break on an iPhone. And on
+  a small phone, GOT IT stays on the screen while you read the news.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.29: Odds without the noise (LoneStrike 3.9.45). Your odds come from the
   network's difficulty and your steady hashrate now. Until now they came from
   two estimates that jump with luck, and the same miners could look a fifth
