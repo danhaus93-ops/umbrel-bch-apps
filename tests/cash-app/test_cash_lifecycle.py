@@ -27,7 +27,7 @@ moving, Strike Velocity's SV2 shares moving.
 
 Prints "ok"/"FAIL" per check and exits non-zero if any failed.
 """
-import argparse, base64, datetime, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time
+import argparse, base64, calendar, datetime, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time
 import urllib.error, urllib.request
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -402,20 +402,24 @@ def main():
                 and v['top'][0] == max(d for _, d in r['tries'])), [{k: x for k, x in q.items() if k != 'tries'} for q in rs]
     ok, seen = settle(rented, 240)
     check('the rental alone is listed: its shares, work, speed and best tries', ok, seen)
-    # what it was credited is what it did: the pool's own shares. Counted once it has
-    # stopped: the engine looks at the pool every 10 seconds, so while it mines, at a
-    # share a second or more, the log is up to a dozen shares ahead of the card (5 on
-    # the card and 12 in the log failed this on 1.5.24, with nothing wrong)
+    # what it was credited is what it did: the pool's own shares. The engine looks at the
+    # pool every 10 seconds, at counters up to 5 seconds old, and a miner that has left is
+    # no longer among them. So only the shares of its last 15 seconds may be missing on the
+    # card, at a share a second or more (5 on the card and 12 in the log failed this on
+    # 1.5.24, 5 and 14 on 1.5.28, with nothing wrong)
     rental_ip = str(ip_of('miner-rental'))
     sh('docker', 'stop', '-t', '1', 'miner-rental', check=False)
 
     def counted():
         plog = logs(POOL, 6000)
         ids = set(re.findall(r'downstream address downstream_id=(\d+) ip=' + re.escape(rental_ip) + r'(?![\d.])', plog))
-        n = len({(d, c, q) for d, c, q in re.findall(r'valid share \| downstream_id: (\d+), channel_id: (\d+), sequence_number: (\d+)', plog) if d in ids})
+        when = {}
+        for t, d, c, q in re.findall(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\S*Z\b.*?valid share \| downstream_id: (\d+), channel_id: (\d+), sequence_number: (\d+)', plog):
+            if d in ids:
+                when.setdefault((d, c, q), calendar.timegm(time.strptime(t, '%Y-%m-%dT%H:%M:%S')))
         got = (state().get('rentals') or [{}])[0].get('accepted') or 0
-        # (the pool's counters are up to 5 seconds old when the engine reads them)
-        return n > 0 and n - 6 <= got <= n + 6, {'card': got, 'pool log': n}
+        sure = sum(1 for t in when.values() if t < max(when.values()) - 15)
+        return bool(when) and max(sure, 5) <= got <= len(when), {'card': got, 'pool log': len(when), 'before its last 15 seconds': sure}
     ok, seen = settle(counted, 60)
     check('its share count is the pool\'s', ok, seen)
     sh('docker', 'rm', '-f', 'miner-rental', check=False)
