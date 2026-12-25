@@ -233,8 +233,9 @@ function sv2Tallied(name, at, { w = 0, a = 0, r = 0 }) {
 // dashboard's rule (danhaus93-solostrike: api/src/rentals.js) and the SV1 pool's
 // (pool/patches/rental-difficulty.patch); only these get their shares sent to the
 // dashboard. In 1.5.19 a hashrate of 1 PH/s or more was enough: a home farm of
-// that size would have had the card for good.
-const RENTAL_NAME = /(?:^|\.)(?:braiins|hashpower|nicehash|rental|mrr)/i;
+// that size would have had the card for good. A letter after mrr makes it another
+// name: a home miner called .MrRobot is no rental (1.5.30).
+const RENTAL_NAME = /(?:^|\.)(?:braiins|hashpower|nicehash|rental|mrr(?![a-z]))/i;
 function sv2Spread(map, a, b, v) {      // add v over [a, b] ms, pro rata per calendar minute
   if (!(b > a) || !(v > 0)) return;
   for (let t = a; t < b;) {

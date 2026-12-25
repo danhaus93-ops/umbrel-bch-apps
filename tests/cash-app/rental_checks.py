@@ -157,14 +157,14 @@ def rental_checks(check, address, port=3335, start=42, rental=500000):
     nh = Miner(f'{address}.anything', agent='NiceHash/1.0.0', port=port)
     check(f'NiceHash, by its software, is at {rental:,} from the first difficulty it is given',
           nh.ok and nh.difficulties[:1] == [rental] and nh.at_first_job == rental, (nh.authorized, nh.log[:6]))
-    for name in ('braiins', 'nicehash', 'rental', 'hashpower', 'mrr', 'big.braiins', 'BRAIINS'):
+    for name in ('braiins', 'nicehash', 'rental', 'hashpower', 'mrr', 'MRR2', 'big.braiins', 'BRAIINS'):
         m = Miner(f'{address}.{name}', agent='', port=port)
         check(f'a rental named .{name} is at {rental:,} before its first job', m.ok and m.at_first_job == rental, (m.authorized, m.log[:6]))
         if name != 'braiins':
             m.close()
         else:
             named = m
-    for name in ('mybraiinsrig', 'myrental', 'nh1'):
+    for name in ('mybraiinsrig', 'myrental', 'nh1', 'MrRobot'):         # 1.5.30: .mrr begins his name, too
         m = Miner(f'{address}.{name}', agent='cgminer/4.12', port=port)
         check(f'a name that only looks like one (.{name}) is a home miner', m.ok and m.at_first_job == start, (m.authorized, m.log[:6]))
         m.close()
