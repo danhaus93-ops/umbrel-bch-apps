@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.30"
+version: "1.5.31"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,26 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.31: What a block is worth, in your own money (LoneStrike 3.9.47). The
+  Hunt, Bitcoin Cash Network, The Reckoning, the ticker and the rental card say
+  it now; until this version LoneStrike Cash only knew the BCH. The currency
+  starts with the time zone your phone or computer is set to, and Settings →
+  Main has 147 to pick from. The price comes from Coinbase's public list, and
+  Settings → Privacy switches it off.
+
+
+  Hot Streak counts your real work. Its gauge started over at every update and
+  said things like 7.5e-7. Numbers like that are gone from every card. And when
+  there is nothing after the point, the big hashrate drops the .00.
+
+
+  Strikers on Pulse show the theme they use, each as a coin of its own. Pulse
+  sends the theme along with the version and the system.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.30: The whole app in your language (LoneStrike 3.9.46). Settings, the
   pop-ups and banners, the News, System Health, lost blocks and dates speak every
   one of the app's 18 other languages now. About 500 texts were still in English
