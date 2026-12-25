@@ -80,7 +80,8 @@ def test_full_mode_is_health_gated():
               "cut your node off" in m.group(1))
     # the gate must sit BEFORE the config is written, or it gates nothing
     gate = s.find("mode === 'full' && !(await torSocksOk")
-    write = s.find("fs.writeFileSync(NODE_CONF")
+    # (that of the Tor mode; the other one, 29.1.52, only takes a line out)
+    write = s.find("fs.writeFileSync(NODE_CONF, body)")
     check("gate: runs before the conf is written", 0 < gate < write,
           f"gate@{gate} write@{write}")
     # and must not block 'onion'/'off', where a dead Tor is survivable

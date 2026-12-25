@@ -582,7 +582,7 @@
     </div>
     <div class="conn">
       <h3>Tor</h3>
-      <p>Run your node as a Tor hidden service. <b>Onion add-on</b> keeps fast clearnet peers and adds a .onion address; <b>All traffic</b> routes every connection through Tor (more private, slower).</p>
+      <p><b>Onion add-on</b> keeps fast clearnet peers and reaches Tor peers as well. <b>All traffic via Tor</b> routes every connection through Tor (more private, slower), and your node gives out only its own .onion address, never your home's.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 12px">
         <label class="toropt"><input type="radio" name="torMode" value="off"/> Off</label>
         <label class="toropt"><input type="radio" name="torMode" value="onion"/> Onion add-on</label>
@@ -1018,13 +1018,13 @@ async function tick(){
 
   $('rpcEp').textContent = d.connect.rpc;
   $('rpcUser').textContent = d.connect.rpc_user;
-  if(d.node&&d.node.externalip){
-    document.getElementById('extRow').style.display='';
-    $('extAddr').textContent=d.node.externalip+':8335'+(d.node.ipPending?' \u00b7 updated \u2014 applies on next node restart':'');
+  if(d.node){
+    document.getElementById('extRow').style.display=d.node.externalip?'':'none';
+    if(d.node.externalip) $('extAddr').textContent=d.node.externalip+':8335';
   }
-  if(d.node&&d.node.onion){
-    document.getElementById('torRow').style.display='';
-    $('torAddr').textContent=d.node.onion;
+  if(d.node){
+    document.getElementById('torRow').style.display=d.node.onion?'':'none';
+    if(d.node.onion) $('torAddr').textContent=d.node.onion;
   }
   if(d.nethashps){$('tNetHash').textContent=fmtHs(d.nethashps);}
   if(d.uptime){$('tUptime').textContent=fmtAge(d.uptime);}
