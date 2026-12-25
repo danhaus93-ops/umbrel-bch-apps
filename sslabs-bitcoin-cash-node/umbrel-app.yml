@@ -6,7 +6,7 @@ implements:
   - bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.51"
+version: "29.1.52"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -27,6 +27,23 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
+  29.1.52: Other nodes find yours again after your internet address changes.
+  The node kept giving out the address it had when it last started. After your
+  provider gave the line a new one, nobody came in, even with port 8335 open
+  and forwarded, until the app was restarted. Now every peer is told the
+  address it really sees your node at, so a change sorts itself out.
+
+
+  Tor: "Onion add-on", the default, reaches Tor peers as before and shows no
+  .onion address of its own anymore. That one never led to your node. With
+  "All traffic via Tor" your node now has a .onion address that works, and
+  that is the only way in: it no longer gives out your home's address in that
+  mode, and nobody can connect to port 8335 directly.
+
+
+  The update restarts the node.
+
+
   29.1.51: The node stops creeping up in memory. Fulcrum and the Explorer
   keep the node's RPC threads busy, and each busy thread got a memory pool of
   its own that it never handed back: on a 6-core Umbrel the node reached 48 of
