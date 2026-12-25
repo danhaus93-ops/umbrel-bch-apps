@@ -181,7 +181,9 @@ def proxy(c):
     ways = c.recv(c.recv(2)[1])
     if 0 in ways: c.sendall(b'\x05\x00')
     else: c.sendall(b'\x05\x02'); c.recv(c.recv(2)[1]); c.recv(c.recv(1)[0]); c.sendall(b'\x01\x00')
-    kind = c.recv(4)[3]
+    head = c.recv(4)
+    if len(head) < 4: return c.close()      # the node went away
+    kind = head[3]
     host = socket.inet_ntoa(c.recv(4)) if kind == 1 else c.recv(c.recv(1)[0]).decode()
     port = struct.unpack('>H', c.recv(2))[0]
     try: o = socket.create_connection((host, port), 10)
@@ -340,9 +342,11 @@ def main():
     def tor_mode(mode):
         """as the page does it: the dashboard writes the settings and stops the node, Docker starts it again"""
         r = curl('t-home', 'http://127.0.0.1:3000/api/tor', {'mode': mode}, [f'x-api-key: {KEY}'])
-        check(f'the dashboard sets "{mode}"', r.get('ok') is True and status()['torMode'] == mode, r)
         p.wait(60)
-        return node()
+        q = node()                  # (while it goes down, the page has no answer from it)
+        seen = until('the page to see the node again', lambda: status().get('torMode'))
+        check(f'the dashboard sets "{mode}"', r.get('ok') is True and seen == mode, (r, seen))
+        return q
 
     until('the dashboard', status)
     check('the dashboard takes it out as well', text(CONF) == OLD.split('externalip')[0], text(CONF))
