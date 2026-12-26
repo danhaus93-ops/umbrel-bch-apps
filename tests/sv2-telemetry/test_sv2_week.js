@@ -59,7 +59,7 @@ check('a new week begins on Monday, 0:00 UTC', w.cur.w === W && near(w.cur.k, 10
 check('the last one stays', w.before && w.before.w === W - 1 && near(w.before.k, 1000) && near(w.before.b, 40000), w);
 // a best only the pool's own count tells of (no line in the log), and the share that solved a block
 clock.now += 10000; poll(3000, 90000); w = E.sv2WeeksNow();
-check('a best share the log has no line for', near(w.cur.b, 90000) && near(w.cur.k, 2000), w);
+check('a best share the log has no line for, with its miner', near(w.cur.b, 90000) && near(w.cur.k, 2000) && w.cur.who === 'white1' && clock.now - w.cur.at < 11000, w);
 clock.now += 10000; poll(4000, 7e11, 1); w = E.sv2WeeksNow();
 check("the share that solved a block is the week's best", near(w.cur.b, 7e11) && near(w.cur.k, 3000), w);
 // a restart: read back from the file, the log's tail read once more
