@@ -1,0 +1,36 @@
+name: Test the node over the real Tor network
+
+# With "All traffic via Tor" the node's .onion address works: the app's own
+# services from its compose file, with the Tor image it pins, and a second node
+# somewhere else on the Tor network that connects to that address
+# (tests/bchn/onion_for_real.py). The other node tests use a stand-in for Tor,
+# so only this one shows whether a new Tor image works. The nightly update
+# check starts it when Umbrel has one.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'sslabs-bitcoin-cash-node/docker-compose.yml'
+      - 'tests/bchn/onion_for_real.py'
+      - '.github/workflows/test-tor.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  onion:
+    name: A .onion address that works
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which Tor
+        run: |
+          i=$(grep -oE 'ghcr\.io/getumbrel/tor:\S+' sslabs-bitcoin-cash-node/docker-compose.yml)
+          docker run --rm --entrypoint tor "$i" --version | head -1
+      - name: The node's .onion address, from somewhere else on Tor
+        run: sudo env "PATH=$PATH" python3 tests/bchn/onion_for_real.py
+      - name: Logs on failure
+        if: failure()
+        run: |
+          for c in $(sudo docker ps -aq); do echo "===== $(sudo docker inspect -f '{{.Name}}' $c)"; sudo docker logs --tail 80 $c 2>&1; done

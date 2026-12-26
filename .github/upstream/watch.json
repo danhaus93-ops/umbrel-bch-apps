@@ -25,7 +25,7 @@
   "have": {"file": "sslabs-bitcoin-cash-node/docker-compose.yml", "regex": "getumbrel/tor:(\\d+\\.\\d+\\.\\d+\\.\\d+)@"},
   "news": "https://gitlab.torproject.org/tpo/core/tor/-/blob/main/ReleaseNotes",
   "edit": [{"file": "sslabs-bitcoin-cash-node/docker-compose.yml", "regex": "getumbrel/tor:(\\S+@sha256:[0-9a-f]{64})", "to": "{tag}@{digest}"}],
-  "tests": ["build-bchn.yml"]},
+  "tests": ["test-tor.yml", "build-bchn.yml"]},
  {"id": "fulcrum", "name": "Fulcrum", "used_by": "The Fulcrum app",
   "image": "docker.io/cculianu/fulcrum", "tags": "^v(\\d+\\.\\d+\\.\\d+)$",
   "have": {"file": "sslabs-fulcrum/docker-compose.yml", "regex": "cculianu/fulcrum:v(\\d+\\.\\d+\\.\\d+)@"},
