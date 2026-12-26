@@ -95,7 +95,7 @@ echo "ok   the backend migrated its database and serves /api/v1/backend-info"
 docker run -d --name "$WEB" --network "$NET" --user 1000:1000 \
   -e FRONTEND_HTTP_PORT=8080 -e BACKEND_MAINNET_HTTP_HOST="$API" -e BACKEND_MAINNET_HTTP_PORT=8999 \
   -e MAINNET_ENABLED=true \
-  "$FRONTEND" nginx -g 'daemon off;' > /dev/null
+  "$FRONTEND" ./wait-for "$DB:3306" --timeout=120 -- nginx -g 'daemon off;' > /dev/null
 page=''
 for _ in $(seq 1 60); do
   page=$(docker exec "$WEB" wget -qO- http://127.0.0.1:8080/ 2>/dev/null || true)

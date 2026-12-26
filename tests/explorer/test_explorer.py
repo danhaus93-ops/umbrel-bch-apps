@@ -182,7 +182,7 @@ def pages(frontend, label, look, block, txs, addr, pool):
     """The front end's pages, in Chrome: pictures, and what goes wrong on them."""
     if A.no_pages: return
     from playwright.sync_api import sync_playwright
-    start('web', frontend, 'nginx', '-g', 'daemon off;', opts=('--user', '1000:1000', '-p', '127.0.0.1:28080:8080', '-e', 'FRONTEND_HTTP_PORT=8080', '-e', f'BACKEND_MAINNET_HTTP_HOST={TAG}-api', '-e', 'BACKEND_MAINNET_HTTP_PORT=8999', '-e', 'MAINNET_ENABLED=true'))
+    start('web', frontend, './wait-for', f'{TAG}-db:3306', '--timeout=720', '--', 'nginx', '-g', 'daemon off;', opts=('--user', '1000:1000', '-p', '127.0.0.1:28080:8080', '-e', 'FRONTEND_HTTP_PORT=8080', '-e', f'BACKEND_MAINNET_HTTP_HOST={TAG}-api', '-e', 'BACKEND_MAINNET_HTTP_PORT=8999', '-e', 'MAINNET_ENABLED=true'))
     base = 'http://127.0.0.1:28080'
     until('the front end answers', lambda: urllib.request.urlopen(base, timeout=5).status == 200, 60)
     with sync_playwright() as p:
