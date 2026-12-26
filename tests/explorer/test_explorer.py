@@ -2,8 +2,9 @@
 """BCH Explorer with a real node and a real Fulcrum, on a chain of its own (regtest).
 
   1. The version users have (--old-backend, the image the store app pins) indexes the
-     chain into the app's MariaDB: 140 blocks, some of them with a mining pool's name in
-     the coinbase, payments, an OP_RETURN and a CashToken.
+     chain into the app's MariaDB, as the app does: the last 11,000 of 130,800 blocks (the
+     explorer takes no block before 130,635 for a pool's, so a short chain won't do), some
+     of them with a mining pool's name in the coinbase, payments, an OP_RETURN and a CashToken.
   2. The new version (--backend) starts on that same database and cache, as an update
      does. Its database changes go through, every block and every number stays, and the
      new list of mining pools is taken over: LoneStrike Cash's blocks stay its own,
@@ -132,8 +133,8 @@ BLOCKS = 'SELECT height, hash, tx_count, size, fees, reward, HEX(coinbase_raw) F
 OWNERS = 'SELECT p.name, p.unique_id, COUNT(*) FROM blocks b JOIN pools p ON p.id = b.pool_id WHERE b.stale = 0 GROUP BY p.name, p.unique_id ORDER BY p.name'
 
 
-def indexed(height, secs):                                         # every block after the first one of all
-    until(f'the blocks up to {height} are indexed', lambda: int(sql('SELECT COUNT(*) FROM blocks WHERE stale = 0')[0][0]) >= height, secs, 2)
+def indexed(height, secs):                                         # the last 11,000, as the app is set
+    until(f'the blocks up to {height} are indexed', lambda: sql('SELECT COUNT(*) >= 11000, MAX(height) FROM blocks WHERE stale = 0') == [['1', str(height)]], secs, 3)
 
 
 def pages(frontend, label, look, block, txs, addr, pool):
@@ -184,8 +185,13 @@ try:
     start('node', NODE, '-regtest', '-datadir=/data', '-printtoconsole', '-server', '-txindex=1', '-rpcbind=0.0.0.0', '-rpcallowip=0.0.0.0/0', '-rpcuser=explorer', '-rpcpassword=test', '-fallbackfee=0.00001', '-listen=0', '-allowunconnectedmining=1', opts=('-p', '127.0.0.1:28443:18443', '--tmpfs', '/data:uid=1000,gid=1000'))
     until('the node answers', lambda: rpc('getblockchaininfo'), 60)
     addr = rpc('getnewaddress'); info = rpc('validateaddress', addr); script = bytes.fromhex(info['scriptPubKey'])
-    rpc('generatetoaddress', 120, addr)
-    now = rpc('getblockcount'); names = ['/LoneStrike Cash/'] * 5 + ['SoloFury BCH'] * 3 + ['/DwarfMiner/'] * 2 + ['/ViaBTC/Mined by test/'] * 2 + ['just a miner'] * 2
+    # two and a half years of a block every ten minutes: the first 120 blocks' coins are ours to pay with
+    HIGH, t0 = 130700, time.time(); clock = int(t0) - (HIGH + 30) * 600; out = rpc('decodescript', '51')['p2sh']
+    rpc('setmocktime', clock); rpc('generatetoaddress', 120, addr); at = 120
+    while at < HIGH:
+        n = min(500 if at < HIGH - 11100 else 6, HIGH - at); clock += n * 600; rpc('setmocktime', clock); rpc('generatetoaddress', n, out); at += n
+    print(f'  {at} blocks in {time.time() - t0:.0f} s', flush=True)
+    names = ['/LoneStrike Cash/'] * 5 + ['SoloFury BCH'] * 3 + ['/DwarfMiner/'] * 2 + ['/ViaBTC/Mined by test/'] * 2 + ['just a miner'] * 2
     txs = {'pay': rpc('sendtoaddress', rpc('getnewaddress'), 12.5)}
     lone = [mine(names[0], script)]
     # a CashToken: a coin whose first output is spent gives the category its name
@@ -193,14 +199,14 @@ try:
     raw = rpc('createrawtransaction', [{'txid': coin['txid'], 'vout': 0}], [{to: {'amount': 0.001, 'tokenData': {'category': coin['txid'], 'amount': '210000'}}}, {addr: round(coin['amount'] - 0.002, 8)}, {'data': b'LoneStrike says hello'.hex()}])
     txs['token'] = rpc('sendrawtransaction', rpc('signrawtransactionwithwallet', raw)['hex'])
     for n in names[1:]:
-        h = mine(n, script)
+        clock += 600; rpc('setmocktime', clock); h = mine(n, script)
         if n == names[0]: lone.append(h)
         if n in ('SoloFury BCH', 'just a miner'): rpc('sendtoaddress', rpc('getnewaddress'), 0.5)
-    rpc('generatetoaddress', 6, addr); print(f'  a chain of {tip() + 1} blocks')
+    rpc('setmocktime', 0); rpc('generatetoaddress', 6, out); print(f'  a chain of {tip() + 1} blocks')
 
     open(f'{W}/fulcrum.conf', 'w').write(f'datadir = /tmp/f\nbitcoind = {TAG}-node:18443\nrpcuser = explorer\nrpcpassword = test\ntcp = 0.0.0.0:50021\npeering = false\nannounce = false\n')
     start('fulcrum', FULCRUM, 'sh', '-c', 'mkdir -p /tmp/f && exec Fulcrum /conf/fulcrum.conf', opts=('-v', f'{W}/fulcrum.conf:/conf/fulcrum.conf:ro'))
-    until('Fulcrum is up to date', lambda: 'up-to-date' in logs('fulcrum', 400) or f'height {tip()}' in logs('fulcrum', 400), 120)
+    until('Fulcrum is up to date', lambda: re.search(rf'height {tip()}, up-to-date', logs('fulcrum', 400)), 300)
     data = f'{TAG}-mysql'; d('volume', 'create', data)
     database = lambda image: (start('db', image, opts=('-v', f'{data}:/var/lib/mysql', '-e', 'MYSQL_DATABASE=explorer', '-e', 'MYSQL_USER=explorer', '-e', 'MYSQL_PASSWORD=test', '-e', 'MYSQL_ROOT_PASSWORD=testroot', '-e', 'MARIADB_AUTO_UPGRADE=1')), until('the database answers', lambda: sql('SELECT 1') == [['1']], 180))
     database(A.old_db or DB_IMAGE)
@@ -214,8 +220,8 @@ try:
         # the list as it is on GitHub now, which this version has read
         r = subprocess.run(['git', '-C', ROOT, 'show', 'origin/master:pools-v2.json'], capture_output=True, text=True); pools_list(r.stdout or new_list)
         backend(A.old_backend); until('the old backend serves its API', lambda: api('/backend-info')['version'], 180)
-        indexed(tip(), 240); time.sleep(8)
-        before = sql(BLOCKS); check('it indexed the whole chain', len(before) == tip(), len(before)); owners = {r[0]: (int(r[1]), int(r[2])) for r in sql(OWNERS)}
+        indexed(tip(), 1200); time.sleep(8)
+        before = sql(BLOCKS); check('it indexed the last 11,000 blocks', len(before) >= 11000 and before[-1][0] == str(tip()), (len(before), before[-1][:2])); owners = {r[0]: (int(r[1]), int(r[2])) for r in sql(OWNERS)}
         check("LoneStrike Cash's five blocks are its own", owners.get('LoneStrike Cash', (0, 0))[1] == 5, owners); print('  ', owners)
         was = int(sql("SELECT number FROM state WHERE name = 'schema_version'")[0][0]); print('   database version', was)
         if A.old_takes_list:
@@ -228,10 +234,10 @@ try:
         if A.old_db and A.old_db != DB_IMAGE: stop('db'); database(DB_IMAGE); check('the newer database opens the old one\'s data', len(sql(BLOCKS)) == len(before))
 
     print('the new version' + (', on the same data:' if A.old_backend else ':'))
-    pools_list(new_list); backend(A.backend)
-    v = until('the new backend serves its API', lambda: api('/backend-info')['version'], 300); print('   version', v)
+    pools_list(new_list); t0 = time.time(); backend(A.backend)
+    v = until('the new backend serves its API', lambda: api('/backend-info')['version'], 300); print(f'   version {v}, after {time.time() - t0:.0f} s')
     check('it says which version it is', v == json.load(open(f'{ROOT}/bch-explorer/backend/package.json'))['version'], v)
-    indexed(tip(), 240)
+    indexed(tip(), 1200)
     want = int(re.search(r'currentVersion = (\d+)', open(f'{ROOT}/bch-explorer/backend/src/api/database-migration.ts').read()).group(1))
     until("the database's own version", lambda: int(sql("SELECT number FROM state WHERE name = 'schema_version'")[0][0]) == want, 120); check(f'its database is at version {want}', True)
     until('the new list of pools is in', lambda: [r for r in sql('SELECT name, unique_id FROM pools') if r == ['LoneStrike Cash', str(mine_id)]], 120, 2); time.sleep(12)
