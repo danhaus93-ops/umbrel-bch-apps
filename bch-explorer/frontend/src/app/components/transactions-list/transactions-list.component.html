@@ -9,12 +9,42 @@
   <ng-container
     *ngFor="let tx of transactions; let i = index; trackBy: trackByFn"
   >
+    @if (blockGroupHeaders?.get(tx.txid); as group) {
+      <h3 class="transaction-block-header" [id]="group.id" tabindex="-1">
+        <span
+          class="transaction-block-cube"
+          [class.pending]="!group.confirmed"
+          aria-hidden="true"
+        ></span>
+        @if (group.hash) {
+          <span i18n="shared.block-title">Block</span>
+          <a [routerLink]="['/block/' | relativeUrl, group.hash]">{{
+            group.height
+          }}</a>
+        } @else if (group.confirmed) {
+          <span i18n="transaction.confirmed|Transaction confirmed state"
+            >Confirmed</span
+          >
+        } @else {
+          <span i18n="dashboard.unconfirmed|Unconfirmed count"
+            >Unconfirmed</span
+          >
+        }
+        <small i18n="address.block-activity-count">{group.count, plural,
+          one {1 transaction}
+          other {{{ group.count | number }} transactions}
+        }</small>
+        @if (group.id === partialBlockGroupId) {
+          <small i18n="address.blocks.partial">Partial activity</small>
+        }
+      </h3>
+    }
     <div *ngIf="!transactionPage" class="header-bg box tx-page-container">
       <a class="tx-link" [routerLink]="['/tx/' | relativeUrl, tx.txid]">
         <app-truncate [text]="tx.txid"></app-truncate>
       </a>
       <div>
-        <ng-template [ngIf]="tx.status.confirmed"
+        <ng-template [ngIf]="tx.status.confirmed && !blockGroupHeaders"
           ><app-timestamp
             [customFormat]="'yyyy-MM-dd HH:mm:ss'"
             [unixTime]="tx.status.block_time"
@@ -100,7 +130,7 @@
                   [ngClass]="{
                     focus:
                       (!vin.is_coinbase &&
-                        vin.prevout.scriptpubkey_address &&
+                        vin.prevout?.scriptpubkey_address &&
                         tx._unblinded) ||
                       inputIndex === vindex,
                     highlight:
@@ -196,6 +226,14 @@
                     <td class="token-td">
                       <span style="position: relative">
                         <span
+                          #copyInputToken
+                          tabindex="0"
+                          role="button"
+                          (keydown.enter)="copyInputToken.click()"
+                          (keydown.space)="
+                            $event.preventDefault(); copyInputToken.click()
+                          "
+                          aria-label="Copy token ID"
                           class="token"
                           ngbTooltip="Cash Token"
                           (click)="
@@ -227,14 +265,23 @@
                           i18n="transactions-list.newly-generated-coins"
                           >(Newly Generated Coins)</span
                         >
-                        <br /><a
-                          placement="bottom"
-                          [ngbTooltip]="vin.scriptsig | hex2ascii"
-                          ><span
-                            class="badge bg-secondary scriptmessage longer"
-                            >{{ vin.scriptsig | hex2ascii }}</span
-                          ></a
-                        ></ng-container
+                        <br />
+                        <button
+                          type="button"
+                          class="badge bg-secondary scriptmessage longer script-byte-button"
+                          ngbTooltip="View script bytes"
+                          i18n-ngbTooltip
+                          [attr.aria-expanded]="
+                            !!showFullOpReturnPreview[
+                              tx.txid + '-vin-' + vindex
+                            ]
+                          "
+                          (click)="
+                            toggleScriptBytes(tx.txid + '-vin-' + vindex)
+                          "
+                        >
+                          {{ (vin.scriptsig | hex2ascii) || viewBytesLabel }}
+                        </button></ng-container
                       >
                       <ng-container
                         *ngSwitchCase="
@@ -296,7 +343,10 @@
                       </ng-container>
                     </div>
                     <ng-container *ngIf="vin.token_category">
-                      <div *ngIf="bcmrMetadata$ | async as meta">
+                      <div
+                        *ngIf="bcmrMetadata$ | async as meta"
+                        class="token-metadata"
+                      >
                         <app-token-icon-and-text
                           [metadata]="meta.get(vin.token_category)"
                           [category]="vin.token_category"
@@ -319,7 +369,10 @@
                       [satoshis]="vin.prevout.value"
                     ></app-amount>
                     <ng-container *ngIf="vin.token_category">
-                      <div *ngIf="bcmrMetadata$ | async as meta">
+                      <div
+                        *ngIf="bcmrMetadata$ | async as meta"
+                        class="token-amount"
+                      >
                         <span>{{
                           formatTokenAmount(
                             vin.token_amount,
@@ -338,19 +391,22 @@
                     </ng-container>
                   </td>
                 </tr>
+                @let vinColumnCount =
+                  3 +
+                  (tx["_showSignatures"] ? 1 : 0) +
+                  (hasVinCashToken(tx) ? 1 : 0);
+                @if (
+                  vin.is_coinbase &&
+                  showFullOpReturnPreview[tx.txid + "-vin-" + vindex]
+                ) {
+                  <tr>
+                    <td [attr.colspan]="vinColumnCount">
+                      <app-script-bytes [hex]="vin.scriptsig" />
+                    </td>
+                  </tr>
+                }
                 <tr *ngIf="(showDetails$ | async) === true">
-                  <td
-                    [attr.colspan]="
-                      tx['_showSignatures']
-                        ? hasVinCashToken(tx)
-                          ? 5
-                          : 4
-                        : hasVinCashToken(tx)
-                          ? 4
-                          : 3
-                    "
-                    class="details-container"
-                  >
+                  <td [attr.colspan]="vinColumnCount" class="details-container">
                     <table
                       class="table table-striped table-fixed table-borderless details-table mb-3"
                     >
@@ -425,10 +481,11 @@
                           <td i18n="transactions-list.p2sh-redeem-script">
                             P2SH redeem script
                           </td>
-                          <td
-                            style="text-align: left"
-                            [innerHTML]="vin.inner_redeemscript_asm | asmStyler"
-                          ></td>
+                          <td style="text-align: left">
+                            <app-asm
+                              [asm]="vin.inner_redeemscript_asm"
+                            ></app-asm>
+                          </td>
                         </tr>
                         <tr>
                           <td i18n="transactions-list.nsequence">nSequence</td>
@@ -441,12 +498,11 @@
                             <td i18n="transactions-list.previous-output-script">
                               Previous output script
                             </td>
-                            <td
-                              style="text-align: left"
-                              [innerHTML]="
-                                vin.prevout.scriptpubkey_asm | asmStyler
-                              "
-                            ></td>
+                            <td style="text-align: left">
+                              <app-asm
+                                [asm]="vin.prevout.scriptpubkey_asm"
+                              ></app-asm>
+                            </td>
                           </tr>
                           <tr>
                             <td i18n="transactions-list.previous-output-type">
@@ -598,6 +654,14 @@
                     <td class="token-td">
                       <span style="position: relative">
                         <span
+                          #copyOutputToken
+                          tabindex="0"
+                          role="button"
+                          (keydown.enter)="copyOutputToken.click()"
+                          (keydown.space)="
+                            $event.preventDefault(); copyOutputToken.click()
+                          "
+                          aria-label="Copy token ID"
                           class="token"
                           ngbTooltip="Cash Token"
                           (click)="
@@ -663,61 +727,35 @@
                         [ngIfElse]="otherPubkeyType"
                       >
                         OP_RETURN&nbsp;
-                        <a placement="bottom" style="cursor: pointer">
-                          @if (
-                            (vout.scriptpubkey_asm | hex2ascii).length > 200
-                          ) {
-                            <span
-                              *ngIf="vout.scriptpubkey_asm !== 'OP_RETURN'"
-                              class="badge bg-secondary scriptmessage opreturn-msg"
-                              (click)="toggleShowFullOpReturnPreview(vindex)"
-                              >{{
-                                vout.scriptpubkey_asm
-                                  | hex2ascii
-                                  | slice: 0 : 200
-                              }}</span
-                            >
-                            <ng-container
-                              *ngIf="(showDetails$ | async) === false"
-                            >
-                              @if (
-                                (vout.scriptpubkey_asm | hex2ascii).length > 200
-                              ) {
-                                @if (!showFullOpReturnPreview[vindex]) {
-                                  <span
-                                    class="badge bg-primary"
-                                    (click)="
-                                      toggleShowFullOpReturnPreview(vindex)
-                                    "
-                                    >Show more</span
-                                  >
-                                } @else {
-                                  <span
-                                    class="badge bg-primary"
-                                    (click)="
-                                      toggleShowFullOpReturnPreview(vindex)
-                                    "
-                                    >Show less</span
-                                  >
-                                }
-                              }
-                            </ng-container>
-                          } @else {
-                            <span
-                              *ngIf="vout.scriptpubkey_asm !== 'OP_RETURN'"
-                              [ngbTooltip]="vout.scriptpubkey_asm | hex2ascii"
-                              class="badge bg-secondary scriptmessage"
-                              >{{ vout.scriptpubkey_asm | hex2ascii }}</span
-                            >
-                          }
-                        </a>
+                        <button
+                          type="button"
+                          class="badge bg-secondary scriptmessage script-byte-button"
+                          ngbTooltip="View script bytes"
+                          i18n-ngbTooltip
+                          [attr.aria-expanded]="
+                            !!showFullOpReturnPreview[
+                              tx.txid + '-vout-' + vindex
+                            ]
+                          "
+                          (click)="
+                            toggleShowFullOpReturnPreview(tx.txid, vindex)
+                          "
+                        >
+                          {{
+                            (vout.scriptpubkey_asm | hex2ascii) ||
+                              viewBytesLabel
+                          }}
+                        </button>
                       </ng-template>
                       <ng-template #otherPubkeyType>{{
                         vout.scriptpubkey_type | scriptpubkeyType
                       }}</ng-template>
                     </ng-template>
                     <ng-container *ngIf="vout.token_category">
-                      <div *ngIf="bcmrMetadata$ | async as meta">
+                      <div
+                        *ngIf="bcmrMetadata$ | async as meta"
+                        class="token-metadata"
+                      >
                         <app-token-icon-and-text
                           [metadata]="meta.get(vout.token_category)"
                           [category]="vout.token_category"
@@ -738,7 +776,10 @@
                       [satoshis]="vout.value"
                     ></app-amount>
                     <ng-container *ngIf="vout.token_category">
-                      <div *ngIf="bcmrMetadata$ | async as meta">
+                      <div
+                        *ngIf="bcmrMetadata$ | async as meta"
+                        class="token-amount"
+                      >
                         <span>{{
                           formatTokenAmount(
                             vout.token_amount,
@@ -788,6 +829,14 @@
                       </span>
                       <ng-template #spent>
                         <a
+                          #spendingTransaction
+                          tabindex="0"
+                          role="button"
+                          (keydown.enter)="spendingTransaction.click()"
+                          (keydown.space)="
+                            $event.preventDefault(); spendingTransaction.click()
+                          "
+                          aria-label="Show spending transaction"
                           *ngIf="
                             !hasOutspendError(tx.txid, vindex);
                             else outputNoTxId
@@ -805,6 +854,14 @@
                         </a>
                         <ng-template #outputNoTxId>
                           <span
+                            #retryOutspend
+                            tabindex="0"
+                            role="button"
+                            (keydown.enter)="retryOutspend.click()"
+                            (keydown.space)="
+                              $event.preventDefault(); retryOutspend.click()
+                            "
+                            aria-label="Retry spending transaction"
                             class="red"
                             (click)="clearOutspendError()"
                             style="cursor: pointer"
@@ -829,7 +886,7 @@
                 <tr
                   *ngIf="
                     vout.scriptpubkey_type === 'op_return' &&
-                    showFullOpReturnPreview[vindex]
+                    showFullOpReturnPreview[tx.txid + '-vout-' + vindex]
                   "
                   [ngClass]="{
                     focus:
@@ -847,8 +904,8 @@
                       sigHighlights.vout[vindex],
                   }"
                 >
-                  <td colspan="3" style="white-space: pre-line">
-                    {{ vout.scriptpubkey_asm | hex2ascii | slice: 0 : 8000 }}
+                  <td [attr.colspan]="hasVinCashToken(tx) ? 4 : 3">
+                    <app-script-bytes [hex]="vout.scriptpubkey" />
                   </td>
                 </tr>
                 <tr *ngIf="(showDetails$ | async) === true">
@@ -883,7 +940,8 @@
                               <span *ngIf="!showFullScriptPubkeyAsm[vindex]"
                                 >...</span
                               >
-                              <label
+                              <button
+                                type="button"
                                 class="btn btn-sm btn-purple mt-2"
                                 (click)="toggleShowFullScriptPubkeyAsm(vindex)"
                                 style="margin-left: auto"
@@ -898,7 +956,7 @@
                                   i18n="show-less"
                                   >Show less</span
                                 >
-                              </label>
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -924,7 +982,8 @@
                               <span *ngIf="!showFullScriptPubkeyHex[vindex]"
                                 >...</span
                               >
-                              <label
+                              <button
+                                type="button"
                                 class="btn btn-sm btn-purple mt-2"
                                 (click)="toggleShowFullScriptPubkeyHex(vindex)"
                                 style="margin-left: auto"
@@ -939,54 +998,69 @@
                                   i18n="show-less"
                                   >Show less</span
                                 >
-                              </label>
+                              </button>
                             </div>
                           </td>
                         </tr>
-                        <tr *ngIf="vout.scriptpubkey_type == 'op_return'">
-                          <td>OP_RETURN <span>data</span></td>
+                        <tr *ngIf="vout.scriptpubkey_type === 'op_return'">
+                          <td i18n>OP_RETURN text</td>
                           <td
                             style="
                               text-align: left;
                               word-break: break-word;
-                              white-space: pre-line;
+                              white-space: pre-wrap;
                             "
                           >
-                            @if (!showFullOpReturnData[vindex]) {
-                              {{
-                                vout.scriptpubkey_asm
-                                  | hex2ascii
-                                  | slice: 0 : 1000
-                              }}
-                            } @else {
-                              {{ vout.scriptpubkey_asm | hex2ascii }}
-                            }
+                            <app-script-text-preview
+                              [asm]="vout.scriptpubkey_asm"
+                              [expanded]="
+                                !!showFullOpReturnData[
+                                  tx.txid + '-vout-' + vindex
+                                ]
+                              "
+                            />
                             <div
                               *ngIf="
-                                (vout.scriptpubkey_asm | hex2ascii).length >
-                                1000
+                                (vout.scriptpubkey_asm | hex2ascii: 'multiline')
+                                  .length > 1000
                               "
                               style="display: flex"
                             >
-                              <span *ngIf="!showFullOpReturnData[vindex]"
+                              <span
+                                *ngIf="
+                                  !showFullOpReturnData[
+                                    tx.txid + '-vout-' + vindex
+                                  ]
+                                "
                                 >...</span
                               >
-                              <label
+                              <button
+                                type="button"
                                 class="btn btn-sm btn-purple mt-2"
-                                (click)="toggleShowFullOpReturnData(vindex)"
+                                (click)="
+                                  toggleShowFullOpReturnData(tx.txid, vindex)
+                                "
                                 style="margin-left: auto"
                               >
                                 <span
-                                  *ngIf="!showFullOpReturnData[vindex]"
+                                  *ngIf="
+                                    !showFullOpReturnData[
+                                      tx.txid + '-vout-' + vindex
+                                    ]
+                                  "
                                   i18n="show-all"
                                   >Show all</span
                                 >
                                 <span
-                                  *ngIf="showFullOpReturnData[vindex]"
+                                  *ngIf="
+                                    showFullOpReturnData[
+                                      tx.txid + '-vout-' + vindex
+                                    ]
+                                  "
                                   i18n="show-less"
                                   >Show less</span
                                 >
-                              </label>
+                              </button>
                             </div>
                           </td>
                         </tr>

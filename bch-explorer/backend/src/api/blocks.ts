@@ -1,3 +1,5 @@
+import shutdown from '../utils/shutdown';
+import poolsUpdater from '../tasks/pools-updater';
 import config from '../config';
 import bitcoinApi, { bitcoinCoreApi } from './bitcoin/bitcoin-api-factory';
 import logger from '../logger';
@@ -40,6 +42,7 @@ import valkeyCache from './valkey-cache';
 import { calcBitsDifference } from './difficulty-adjustment';
 import { parseDATUMTemplateCreator } from '../utils/bitcoin-script';
 import database from '../database';
+import FlagValueRepository, { INDEXING_PRESETS } from '../repositories/FlagValueRepository';
 
 class Blocks {
   private blocks: BlockExtended[] = [];
@@ -59,6 +62,8 @@ class Blocks {
   // private classifyingBlocks = false;
 
   private mainLoopTimeout = 120000;
+  private indexingFlagValues = false;
+  private flagValuesDeleteQueue: number[] = [];
 
   public getBlocks(): BlockExtended[] {
     return this.blocks;
@@ -158,7 +163,7 @@ class Blocks {
         logger.err(msg);
         // tolerate this error for stale blocks (the cb transaction won't be accessible via normal RPCs)
         if (!stale) {
-          throw new Error(msg);
+          throw new Error(msg, { cause: e });
         }
       }
     }
@@ -193,7 +198,7 @@ class Blocks {
       } catch (e) {
         const msg = `Cannot fetch tx ${txid}. Reason: ` + (e instanceof Error ? e.message : e);
         logger.err(msg);
-        throw new Error(msg);
+        throw new Error(msg, { cause: e });
       }
     }
 
@@ -334,16 +339,20 @@ class Blocks {
     extras.header = header;
 
     const coinStatsIndex = indexer.isBCHNIndexReady('coinstatsindex');
+    extras.utxoSetSize = null;
+    extras.totalInputAmt = null;
     if (coinStatsIndex !== null && coinStatsIndex.best_block_height >= block.height) {
-      const txoutset = await bitcoinClient.getTxoutSetinfo('none', block.height);
-      ((extras.utxoSetSize = txoutset.txouts),
-        (extras.totalInputAmt = Math.round(txoutset.block_info.prevout_spent * 100000000)));
-    } else {
-      extras.utxoSetSize = null;
-      extras.totalInputAmt = null;
+      const txoutset: IBitcoinApi.CoinStats = await bitcoinClient.getTxoutSetinfo('none', block.height);
+      if (txoutset.bestblock === block.id) {
+        extras.utxoSetSize = txoutset.txouts;
+        extras.totalInputAmt = Math.round(txoutset.block_info.prevout_spent * 100000000);
+      }
     }
 
     if (['mainnet', 'testnet4', 'chipnet', 'scalenet'].includes(config.EXPLORER.NETWORK)) {
+      // Pin the definition generation before any asynchronous attribution reads.
+      const attribution = {};
+      poolsUpdater.trackPoolAttribution(attribution);
       let pool: PoolTag;
       if (coinbaseTx !== undefined) {
         pool = await this.$findBlockMiner(coinbaseTx);
@@ -368,6 +377,8 @@ class Blocks {
           slug: pool.slug,
           minerNames: null,
         };
+
+        poolsUpdater.copyPoolAttribution(attribution, extras.pool);
 
         if (extras.pool.name === 'OCEAN') {
           extras.pool.minerNames = parseDATUMTemplateCreator(extras.coinbaseRaw);
@@ -402,9 +413,9 @@ class Blocks {
     const totalFee = transactions.reduce((acc, tx) => acc + tx.fee, 0);
     const totalSize = transactions.reduce((acc, tx) => acc + tx.size, 0);
     const totalReward = transactions[0].vout.reduce((acc, vout) => acc + vout.value, 0);
-    const sortedByFee = transactions.sort((a, b) => a.fee - b.fee);
-    const sortedBySize = transactions.sort((a, b) => a.size - b.size);
-    const sortedByFeerate = transactions.sort((a, b) => a.fee / a.size - b.fee / b.size);
+    const sortedByFee = [...transactions].sort((a, b) => a.fee - b.fee);
+    const sortedBySize = [...transactions].sort((a, b) => a.size - b.size);
+    const sortedByFeerate = [...transactions].sort((a, b) => a.fee / a.size - b.fee / b.size);
     const sortedFeerates = sortedByFeerate.map((tx) => tx.fee / tx.size);
     const avgfee = totalFee / transactions.length;
     const avgfeerate = totalFee / block.size;
@@ -488,12 +499,8 @@ class Blocks {
       .map((vout) => vout.scriptpubkey_address)
       .filter((address) => address) as string[];
 
-    let pools: PoolTag[] = [];
-    if (config.DATABASE.ENABLED === true) {
-      pools = await poolsRepository.$getPools();
-    } else {
-      pools = poolsParser.miningPools;
-    }
+    const pools: PoolTag[] =
+      config.DATABASE.ENABLED === true ? await poolsRepository.$getPools() : poolsParser.miningPools;
 
     const pool = poolsParser.matchBlockMiner(txMinerInfo.vin[0].scriptsig, addresses || [], pools);
     if (pool) {
@@ -524,53 +531,23 @@ class Blocks {
       }
       const lastBlockToIndex = Math.max(0, currentBlockHeight - indexingBlockAmount + 1);
 
-      // Get all indexed block hash
-      const indexedBlocks = (await blocksRepository.$getIndexedBlocks()).filter(
-        (block) => block.height >= lastBlockToIndex
-      );
-      const indexedBlockSummariesHashesArray = await BlocksSummariesRepository.$getIndexedSummariesId();
-
-      const indexedBlockSummariesHashes = {}; // Use a map for faster seek during the indexing loop
-      for (const hash of indexedBlockSummariesHashesArray) {
-        indexedBlockSummariesHashes[hash] = true;
-      }
-
-      // Logging
       let newlyIndexed = 0;
-      let totalIndexed = indexedBlockSummariesHashesArray.length;
-      let indexedThisRun = 0;
-      let timer = Date.now() / 1000;
-      const startedAt = Date.now() / 1000;
-
-      for (const block of indexedBlocks) {
-        if (indexedBlockSummariesHashes[block.hash] === true) {
-          continue;
+      let cursor: { height: number; hash: string } | undefined;
+      while (true) {
+        if (shutdown.stopping) return;
+        const batch = await BlocksSummariesRepository.$getMissingSummaries(
+          lastBlockToIndex,
+          currentBlockHeight,
+          cursor
+        );
+        if (!batch.length) break;
+        for (const block of batch) {
+          if (shutdown.stopping) return;
+          await this.$indexBlockSummary(block.hash, block.height, block.stale);
+          newlyIndexed++;
         }
-
-        // Logging
-        const elapsedSeconds = Date.now() / 1000 - timer;
-        if (elapsedSeconds > 5) {
-          const runningFor = Date.now() / 1000 - startedAt;
-          const blockPerSeconds = indexedThisRun / elapsedSeconds;
-          const progress = Math.round((totalIndexed / indexedBlocks.length) * 10000) / 100;
-          logger.debug(
-            `Indexing block summary for #${block.height} | ~${blockPerSeconds.toFixed(
-              2
-            )} blocks/sec | total: ${totalIndexed}/${
-              indexedBlocks.length
-            } (${progress}%) | elapsed: ${runningFor.toFixed(2)} seconds`,
-            logger.tags.mining
-          );
-          timer = Date.now() / 1000;
-          indexedThisRun = 0;
-        }
-
-        await this.$indexBlockSummary(block.hash, block.height, block.stale);
-
-        // Logging
-        indexedThisRun++;
-        totalIndexed++;
-        newlyIndexed++;
+        cursor = batch[batch.length - 1];
+        logger.debug(`Block summaries indexing: indexed ${newlyIndexed} missing summaries`, logger.tags.mining);
       }
       if (newlyIndexed > 0) {
         logger.notice(`Blocks summaries indexing completed: indexed ${newlyIndexed} blocks`, logger.tags.mining);
@@ -586,8 +563,191 @@ class Blocks {
     }
   }
 
+  /**
+   * [INDEXING] Index all blocks flag values for the goggles graph rendering
+   *
+   *  @asyncSafe
+   */
+  public async $generateFlagValuesDatabase(): Promise<void> {
+    const MAX_BLOCKS_PERQUERY = 144;
+    if (this.indexingFlagValues) {
+      return;
+    }
+
+    if (Common.gogglesIndexingEnabled() === false) {
+      return;
+    }
+
+    this.indexingFlagValues = true;
+
+    try {
+      const tipOfSummaries = await BlocksSummariesRepository.$getTipIndexed();
+      if (!tipOfSummaries) {
+        return;
+      }
+
+      let newlyIndexedBuckets = 0;
+
+      while (this.flagValuesDeleteQueue.length > 0) {
+        if (shutdown.stopping) return;
+        // Deletion of in-queue heights due to reorg
+        const deletionHeight = this.flagValuesDeleteQueue[0];
+        if (deletionHeight === undefined) {
+          this.flagValuesDeleteQueue.shift();
+          continue;
+        }
+        await FlagValueRepository.$deleteFlagValuesFromHeight(deletionHeight);
+        this.flagValuesDeleteQueue.shift();
+      }
+
+      for (const preset of INDEXING_PRESETS) {
+        if (shutdown.stopping) return;
+        let seedHeight = preset.retentionSpan > -1 ? tipOfSummaries - preset.retentionSpan : 0;
+        if (config.EXPLORER.INDEXING_BLOCKS_AMOUNT > 0) {
+          seedHeight = Math.max(seedHeight, tipOfSummaries - config.EXPLORER.INDEXING_BLOCKS_AMOUNT + 1);
+        }
+        const firstBucket =
+          Math.floor((tipOfSummaries + 1) / preset.bucketSize) * preset.bucketSize - preset.bucketSize;
+        const lastBucket = Math.max(0, Math.floor(seedHeight / preset.bucketSize) * preset.bucketSize);
+
+        // Deletion of flag values out of retention span
+        const tipAndTailOfFlagValues = await FlagValueRepository.$getTipAndTailIndexedByBucketSize(preset.bucketSize);
+        if (tipAndTailOfFlagValues && lastBucket > tipAndTailOfFlagValues.tail) {
+          // Drop buckets that fell out of block span
+          logger.debug(`Deleting all the flag values ${preset.name} below height #${lastBucket}`, logger.tags.goggles);
+          await FlagValueRepository.$deleteFlagValuesBelowHeight(lastBucket, preset.bucketSize);
+        }
+
+        if (firstBucket < lastBucket) {
+          continue; // no complete bucket in range
+        }
+
+        const indexedBuckets = await FlagValueRepository.$getIndexedStartHeights(
+          preset.bucketSize,
+          firstBucket,
+          lastBucket
+        );
+        const isBucketIndexed = {};
+        // We map the buckets that are already indexed to skip them
+        for (const startHeight of indexedBuckets) {
+          isBucketIndexed[startHeight] = true;
+        }
+
+        logger.debug(
+          `Processing and indexing flag values from #${firstBucket} to #${lastBucket} ${preset.name}`,
+          logger.tags.goggles
+        );
+
+        let timer = Date.now() / 1000;
+        const startedAt = Date.now() / 1000;
+        let blocksComputedInTotal = 0;
+        let blocksComputedThisRun = 0;
+        const blocksToCompute =
+          firstBucket + preset.bucketSize - lastBucket - indexedBuckets.length * preset.bucketSize;
+        for (let bucketStart = firstBucket; bucketStart >= lastBucket; bucketStart -= preset.bucketSize) {
+          if (shutdown.stopping) return;
+          if (isBucketIndexed[bucketStart]) {
+            continue; // already indexed
+          }
+          try {
+            const bucketFirstHeight = bucketStart + preset.bucketSize - 1;
+            const bucketLastHeight = bucketStart - 1;
+
+            let step = bucketFirstHeight;
+
+            const dataPerFlag: Record<string, Record<string, number>> = {};
+            let sumTimestamps = 0;
+            let nBlocks = 0;
+            let incomplete = false;
+
+            // Incrementalized logic capped by max blocks per query, not bucket size
+            while (step > bucketLastHeight) {
+              if (shutdown.stopping) return;
+              const blocksPerQuery = Math.min(step - bucketLastHeight, MAX_BLOCKS_PERQUERY);
+              const cappedLastHeight = step - blocksPerQuery;
+
+              const blocks = await BlocksSummariesRepository.$getSummariesBetweenHeights(step, cappedLastHeight);
+              await Common.sleep$(250); // Don't query/index flag values too fast
+
+              if (!blocks || blocks.length < blocksPerQuery) {
+                incomplete = true;
+                break; // Incomplete bucket
+              }
+
+              // Flag values processing
+              for (const block of blocks) {
+                const txData = JSON.parse(block.transactions).map((tx) => ({ flags: tx.flags, size: tx.size }));
+                for (const data of txData) {
+                  if (dataPerFlag[data.flags] === undefined || Object.keys(dataPerFlag[data.flags]).length === 0) {
+                    dataPerFlag[data.flags] = {
+                      txCount: 0,
+                      sizeTotal: 0,
+                    };
+                  }
+                  dataPerFlag[data.flags].txCount = dataPerFlag[data.flags].txCount + 1;
+                  dataPerFlag[data.flags].sizeTotal = dataPerFlag[data.flags].sizeTotal + data.size;
+                }
+                sumTimestamps += block.timestamp;
+                blocksComputedInTotal++;
+                blocksComputedThisRun++;
+                nBlocks++;
+              }
+
+              // Logging
+              const elapsedSeconds = Date.now() / 1000 - timer;
+              if (elapsedSeconds > 5) {
+                const runningFor = Date.now() / 1000 - startedAt;
+                const blocksPerSecond = blocksComputedThisRun / elapsedSeconds;
+                const completion = (blocksComputedInTotal / blocksToCompute) * 100;
+                logger.debug(
+                  `Indexing flag values ${preset.name} | ${blocksComputedInTotal}/${blocksToCompute} (${completion.toFixed(2)}%) | ~${blocksPerSecond.toFixed(2)} blocks/sec | elapsed: ${runningFor.toFixed(2)} seconds | new buckets written: ${newlyIndexedBuckets}`,
+                  logger.tags.goggles
+                );
+                timer = Date.now() / 1000;
+                blocksComputedThisRun = 0;
+              }
+
+              step -= blocksPerQuery;
+            }
+
+            if (incomplete) {
+              continue;
+            }
+
+            const avgTimestamp = sumTimestamps / nBlocks;
+            await FlagValueRepository.$saveBatchFlagValues(preset.bucketSize, bucketStart, dataPerFlag, avgTimestamp);
+            nBlocks = 0;
+            newlyIndexedBuckets++;
+          } catch (e) {
+            logger.err(
+              `Failed to index flag values between #${bucketStart} and #${bucketStart + preset.bucketSize - 1}. Reason: ${e instanceof Error ? e.message : e}`,
+              logger.tags.goggles
+            );
+          }
+        }
+        logger.debug(
+          `Successfully indexed #${blocksComputedInTotal} blocks ${preset.name} in ${(Date.now() / 1000 - startedAt).toFixed(2)} seconds`,
+          logger.tags.goggles
+        );
+      }
+      if (newlyIndexedBuckets > 0) {
+        logger.notice(`Flag values indexing completed: indexed ${newlyIndexedBuckets} buckets`, logger.tags.goggles);
+      } else {
+        logger.debug(`Flag values indexing completed: indexed ${newlyIndexedBuckets} buckets`, logger.tags.goggles);
+      }
+    } finally {
+      this.indexingFlagValues = false;
+    }
+  }
+
   public async $indexBlockSummary(hash: string, height: number, stale?: boolean): Promise<void> {
-    await this.$getStrippedBlockTransactions(hash, true, true); // This will index the block summary
+    await this.$getStrippedBlockTransactions(
+      hash,
+      true,
+      true,
+      height,
+      config.EXPLORER.BLOCK_SUMMARIES_PREVOUT_CACHE === true
+    ); // This will index the block summary
   }
 
   /**
@@ -603,6 +763,7 @@ class Blocks {
     let indexedTotal = 0;
     logger.debug(`Indexing ${blockIds.length} block audit details`);
     for (const hash of blockIds) {
+      if (shutdown.stopping) return;
       const summary = await BlocksSummariesRepository.$getTemplate(hash);
       let totalFees = 0;
       let totalSize = 0;
@@ -636,6 +797,10 @@ class Blocks {
    * [INDEXING] Index transaction classification flags for Goggles
    */
   public async $classifyBlocks(): Promise<void> {
+    return shutdown.run(() => this.classifyBlocksWork());
+  }
+
+  private async classifyBlocksWork(): Promise<void> {
     return;
 
     // All code below is currently not used, since they say it requires esplora backend.
@@ -793,6 +958,7 @@ class Blocks {
       let timer = Date.now() / 1000;
       const startedAt = Date.now() / 1000;
       for (const { height, hash } of unindexedBlocks) {
+        if (shutdown.stopping) return;
         // Logging
         const elapsedSeconds = Date.now() / 1000 - timer;
         if (elapsedSeconds > 5) {
@@ -828,9 +994,14 @@ class Blocks {
   }
 
   /**
-   * [INDEXING] Index all blocks metadata for the mining dashboard
+   * Backfill missing canonical block metadata for the mining dashboard.
+   * Resolve hashes in bounded batches and process blocks in the repository's order.
+   * @returns Whether chain validation passed. Returns false if shutdown starts
+   * or a block leaves the active chain while it is being indexed.
    */
   public async $generateBlockDatabase(): Promise<boolean> {
+    const signal = shutdown.signal;
+    if (signal.aborted) return false;
     try {
       const blockchainInfo = await bitcoinClient.getBlockchainInfo();
       let currentBlockHeight = blockchainInfo.blocks;
@@ -846,6 +1017,7 @@ class Blocks {
       loadingIndicators.setProgress('block-indexing', 0);
 
       const chunkSize = 10000;
+      const hashBatchSize = 8;
       let totalIndexed = await blocksRepository.$blockCountBetweenHeight(currentBlockHeight, lastBlockToIndex);
       let indexedThisRun = 0;
       let newlyIndexed = 0;
@@ -853,6 +1025,7 @@ class Blocks {
       let timer = Date.now() / 1000;
 
       while (currentBlockHeight >= lastBlockToIndex) {
+        if (shutdown.stopping) return false;
         const endBlock = Math.max(0, lastBlockToIndex, currentBlockHeight - chunkSize + 1);
 
         const missingBlockHeights: number[] = await blocksRepository.$getMissingBlocksBetweenHeights(
@@ -869,44 +1042,77 @@ class Blocks {
           logger.tags.mining
         );
 
-        for (const blockHeight of missingBlockHeights) {
-          if (blockHeight < lastBlockToIndex) {
-            break;
-          }
-          ++indexedThisRun;
-          ++totalIndexed;
-          const elapsedSeconds = Date.now() / 1000 - timer;
-          if (elapsedSeconds > 5 || blockHeight === lastBlockToIndex) {
-            const runningFor = Date.now() / 1000 - startedAt;
-            const blockPerSeconds = indexedThisRun / elapsedSeconds;
-            const progress = Math.round((totalIndexed / indexingBlockAmount) * 10000) / 100;
-            logger.debug(
-              `Indexing block #${blockHeight} | ~${blockPerSeconds.toFixed(
-                2
-              )} blocks/sec | total: ${totalIndexed}/${indexingBlockAmount} (${progress.toFixed(
-                2
-              )}%) | elapsed: ${runningFor.toFixed(2)} seconds`,
-              logger.tags.mining
-            );
-            timer = Date.now() / 1000;
-            indexedThisRun = 0;
-            loadingIndicators.setProgress('block-indexing', progress, false);
-          }
-          const blockHash = await bitcoinApi.$getBlockHash(blockHeight);
-          const block: IPublicApi.Block = await bitcoinApi.$getBlock(blockHash);
-          const transactions = await this.$getTransactionsExtended(
-            blockHash,
-            block.height,
-            block.timestamp,
-            !block.stale,
-            null,
-            true,
-            block.stale
+        for (let offset = 0; offset < missingBlockHeights.length; offset += hashBatchSize) {
+          if (shutdown.stopping) return false;
+          const heights = missingBlockHeights.slice(offset, offset + hashBatchSize);
+          const hashes = await bitcoinClient.batch(
+            heights.map((height) => ({ method: 'getblockhash', params: [height] })),
+            { timeoutPerCall: true, signal }
           );
-          const blockExtended = await this.$getBlockExtended(block, transactions);
 
-          newlyIndexed++;
-          await blocksRepository.$saveBlockInDatabase(blockExtended);
+          for (const [index, reply] of hashes.entries()) {
+            if (shutdown.stopping) return false;
+            if (!reply.ok) {
+              throw reply.error;
+            }
+            const blockHeight = heights[index];
+            const blockHash = reply.result;
+            if (typeof blockHash !== 'string') {
+              throw new Error(`Invalid getblockhash result for height ${blockHeight}`);
+            }
+
+            // A prefetched hash may already be stale. Use a fresh verbosity-1 read
+            // for confirmation status and reuse the transaction IDs it returns.
+            const rpcBlock: IBitcoinApi.Block = await bitcoinClient.getBlock(blockHash, 1);
+            if (rpcBlock.hash !== blockHash || rpcBlock.height !== blockHeight || rpcBlock.confirmations <= 0) {
+              logger.debug(
+                `Active chain changed while indexing block #${blockHeight} (${blockHash})`,
+                logger.tags.mining
+              );
+              return false;
+            }
+            if (shutdown.stopping) return false;
+            ++indexedThisRun;
+            ++totalIndexed;
+            const elapsedSeconds = Date.now() / 1000 - timer;
+            if (elapsedSeconds > 5 || blockHeight === lastBlockToIndex) {
+              const runningFor = Date.now() / 1000 - startedAt;
+              const blockPerSeconds = indexedThisRun / elapsedSeconds;
+              const progress = Math.round((totalIndexed / indexingBlockAmount) * 10000) / 100;
+              logger.debug(
+                `Indexing block #${blockHeight} | ~${blockPerSeconds.toFixed(
+                  2
+                )} blocks/sec | total: ${totalIndexed}/${indexingBlockAmount} (${progress.toFixed(
+                  2
+                )}%) | elapsed: ${runningFor.toFixed(2)} seconds`,
+                logger.tags.mining
+              );
+              timer = Date.now() / 1000;
+              indexedThisRun = 0;
+              loadingIndicators.setProgress('block-indexing', progress, false);
+            }
+            const block = BitcoinApi.convertBlock(rpcBlock);
+            const transactions = await this.$getTransactionsExtended(
+              blockHash,
+              block.height,
+              block.timestamp,
+              true,
+              rpcBlock.tx,
+              true
+            );
+            const blockExtended = await this.$getBlockExtended(block, transactions);
+
+            // Metadata takes additional RPCs to prepare, so check the active hash again before writing.
+            if ((await bitcoinClient.getBlockHash(blockHeight)) !== blockHash) {
+              logger.debug(
+                `Active chain changed before saving block #${blockHeight} (${blockHash})`,
+                logger.tags.mining
+              );
+              return false;
+            }
+            await blocksRepository.$saveBlockInDatabase(blockExtended);
+            newlyIndexed++;
+          }
         }
 
         currentBlockHeight -= chunkSize;
@@ -918,6 +1124,7 @@ class Blocks {
       }
       loadingIndicators.setProgress('block-indexing', 100);
     } catch (e) {
+      if (signal.aborted) return false;
       logger.err(
         'Block indexing failed. Trying again in 10 seconds. Reason: ' + (e instanceof Error ? e.message : e),
         logger.tags.mining
@@ -926,6 +1133,7 @@ class Blocks {
       throw e;
     }
 
+    if (shutdown.stopping) return false;
     return await BlocksRepository.$validateChain();
   }
 
@@ -934,7 +1142,16 @@ class Blocks {
     const timer = this.startTimer();
 
     diskCache.lock();
+    try {
+      return await this.$updateBlocksWithCacheLocked(timer);
+    } finally {
+      // Release our lock before callers can await asynchronous cache publication.
+      diskCache.unlock();
+      this.clearTimer(timer);
+    }
+  }
 
+  private async $updateBlocksWithCacheLocked(timer: any): Promise<number> {
     let fastForwarded = false;
     let handledBlocks = 0;
     const blockHeightTip = await bitcoinCoreApi.$getBlockHeightTip();
@@ -1029,20 +1246,24 @@ class Blocks {
           } catch (e) {
             logger.debug('failed to fetch latest price id from db: ' + (e instanceof Error ? e.message : e));
           }
-          if (priceUpdater.historyInserted === true && lastestPriceId !== null) {
-            await blocksRepository.$saveBlockPrices([
+          let priceSaved = false;
+          if (priceUpdater.historyInserted === true && lastestPriceId !== null && lastestPriceId !== undefined) {
+            priceSaved = await blocksRepository.$saveBlockPrices([
               {
                 height: blockExtended.height,
                 priceId: lastestPriceId,
               },
             ]);
-            this.updateTimerProgress(timer, `saved prices for ${this.currentBlockHeight}`);
-          } else {
+            if (priceSaved) {
+              this.updateTimerProgress(timer, `saved prices for ${this.currentBlockHeight}`);
+            }
+          }
+          if (!priceSaved) {
             logger.debug(
-              `Cannot save block price for ${blockExtended.height} because the price updater hasnt completed yet. Trying again in 10 seconds.`,
+              `Block price for ${blockExtended.height} is not saved yet. Trying again in 10 seconds.`,
               logger.tags.mining
             );
-            indexer.scheduleSingleTask('blocksPrices', 10000);
+            indexer.queueBlockPrice(blockExtended.height);
           }
 
           // Save blocks summary for visualization if it's enabled
@@ -1053,49 +1274,57 @@ class Blocks {
         }
       }
 
-      // start async callbacks
-      this.updateTimerProgress(timer, `starting async callbacks for ${this.currentBlockHeight}`);
-      const callbackPromises = this.newAsyncBlockCallbacks.map((cb) => cb(blockExtended, txIds, transactions));
+      // Callbacks must see the canonical block whose projections they publish.
+      // Keep the prior snapshots so failed callbacks remain retryable.
+      const previousBlocks = this.blocks;
+      const previousSummaries = this.blockSummaries;
+      this.blocks = [...this.blocks, blockExtended].slice(-config.EXPLORER.INITIAL_BLOCKS_AMOUNT * 4);
+      this.blockSummaries = [...this.blockSummaries, blockSummary].slice(-config.EXPLORER.INITIAL_BLOCKS_AMOUNT * 4);
+      let callbackPromises: Promise<void>[] = [];
+      try {
+        // start async callbacks
+        this.updateTimerProgress(timer, `starting async callbacks for ${this.currentBlockHeight}`);
+        callbackPromises = this.newAsyncBlockCallbacks.map((cb) => cb(blockExtended, txIds, transactions));
+        const callbacksDone = Promise.all(callbackPromises);
+        // Attach rejection handling while the other block bookkeeping awaits I/O.
+        void callbacksDone.catch(() => undefined);
 
-      if (block.height % 2016 === 0) {
-        if (Common.indexingEnabled()) {
-          const adjustment =
-            Math.round(
-              // calcBitsDifference returns +- percentage, +100 returns to positive, /100 returns to ratio.
-              // Instead of actually doing /100, just reduce the multiplier.
-              (calcBitsDifference(this.currentBits, block.bits) + 100) * 10000
-            ) / 1000000; // Remove float point noise
+        if (block.height % 2016 === 0) {
+          if (Common.indexingEnabled()) {
+            const adjustment =
+              Math.round(
+                // calcBitsDifference returns +- percentage, +100 returns to positive, /100 returns to ratio.
+                // Instead of actually doing /100, just reduce the multiplier.
+                (calcBitsDifference(this.currentBits, block.bits) + 100) * 10000
+              ) / 1000000; // Remove float point noise
 
-          await DifficultyAdjustmentsRepository.$saveAdjustments({
-            time: block.timestamp,
-            height: block.height,
-            difficulty: block.difficulty,
-            adjustment,
-          });
-          this.updateTimerProgress(timer, `saved difficulty adjustment for ${this.currentBlockHeight}`);
+            await DifficultyAdjustmentsRepository.$saveAdjustments({
+              time: block.timestamp,
+              height: block.height,
+              difficulty: block.difficulty,
+              adjustment,
+            });
+            this.updateTimerProgress(timer, `saved difficulty adjustment for ${this.currentBlockHeight}`);
+          }
+
+          this.currentBits = block.bits;
         }
 
-        this.currentBits = block.bits;
-      }
+        // skip updating the orphan block cache if we've fallen behind the chain tip
+        if (this.currentBlockHeight >= blockHeightTip - 2) {
+          this.updateTimerProgress(timer, `getting orphaned blocks for ${this.currentBlockHeight}`);
+          await chainTips.updateOrphanedBlocks();
+        }
 
-      // skip updating the orphan block cache if we've fallen behind the chain tip
-      if (this.currentBlockHeight >= blockHeightTip - 2) {
-        this.updateTimerProgress(timer, `getting orphaned blocks for ${this.currentBlockHeight}`);
-        await chainTips.updateOrphanedBlocks();
-      }
-
-      // wait for pending async callbacks to finish
-      this.updateTimerProgress(timer, `waiting for async callbacks to complete for ${this.currentBlockHeight}`);
-      await Promise.all(callbackPromises);
-      this.updateTimerProgress(timer, `async callbacks completed for ${this.currentBlockHeight}`);
-
-      this.blocks.push(blockExtended);
-      if (this.blocks.length > config.EXPLORER.INITIAL_BLOCKS_AMOUNT * 4) {
-        this.blocks = this.blocks.slice(-config.EXPLORER.INITIAL_BLOCKS_AMOUNT * 4);
-      }
-      this.blockSummaries.push(blockSummary);
-      if (this.blockSummaries.length > config.EXPLORER.INITIAL_BLOCKS_AMOUNT * 4) {
-        this.blockSummaries = this.blockSummaries.slice(-config.EXPLORER.INITIAL_BLOCKS_AMOUNT * 4);
+        // wait for pending async callbacks to finish
+        this.updateTimerProgress(timer, `waiting for async callbacks to complete for ${this.currentBlockHeight}`);
+        await callbacksDone;
+        this.updateTimerProgress(timer, `async callbacks completed for ${this.currentBlockHeight}`);
+      } catch (error) {
+        await Promise.allSettled(callbackPromises);
+        this.blocks = previousBlocks;
+        this.blockSummaries = previousSummaries;
+        throw error;
       }
 
       if (this.newBlockCallbacks.length) {
@@ -1118,10 +1347,6 @@ class Blocks {
 
       handledBlocks++;
     }
-
-    diskCache.unlock();
-
-    this.clearTimer(timer);
 
     return handledBlocks;
   }
@@ -1209,6 +1434,7 @@ class Blocks {
       // force re-indexing of block-related data
       await HashratesRepository.$deleteHashratesFromTimestamp(forkTail.timestamp - 604800);
       await DifficultyAdjustmentsRepository.$deleteAdjustementsFromHeight(forkTail.height);
+      this.flagValuesDeleteQueue.push(forkTail.height);
       chainTips.clearOrphanCacheAboveHeight(forkTail.height);
       this.updateTimerProgress(timer, `deleted stale block data`);
 
@@ -1295,7 +1521,8 @@ class Blocks {
     hash: string,
     skipMemoryCache = false,
     skipDBLookup = false,
-    blockHeight?: number
+    blockHeight?: number,
+    reusePrevouts = false
   ): Promise<TransactionClassified[]> {
     if (skipMemoryCache === false) {
       // Check the memory cache
@@ -1314,11 +1541,6 @@ class Blocks {
     }
 
     let height = blockHeight;
-    let summaryVersion = 0;
-    const txs = (await bitcoinApi.$getTxsForBlock(hash, true)).map((tx) => transactionUtils.extendTransaction(tx));
-    const summary = this.summarizeBlockTransactions(hash, height || 0, txs);
-    summaryVersion = 1;
-
     if (height == null) {
       // If the block is orphaned, use the height from the chaintips cache
       const orphanedBlock = chainTips.getOrphanedBlock(hash);
@@ -1330,9 +1552,14 @@ class Blocks {
       }
     }
 
+    const txs = (await bitcoinApi.$getTxsForBlock(hash, true, { reusePrevouts })).map((tx) =>
+      transactionUtils.extendTransaction(tx)
+    );
+    const summary = this.summarizeBlockTransactions(hash, height, txs);
+
     // Index the response if needed
     if (Common.blocksSummariesIndexingEnabled() === true) {
-      await BlocksSummariesRepository.$saveTransactions(height, hash, summary.transactions, summaryVersion);
+      await BlocksSummariesRepository.$saveTransactions(height, hash, summary.transactions, 1);
     }
 
     return summary.transactions;
@@ -1397,14 +1624,8 @@ class Blocks {
     const blocks: any[] = [];
 
     while (fromHeight <= toHeight) {
-      let block: BlockExtended | null = await blocksRepository.$getBlockByHeight(fromHeight);
-      if (!block) {
-        await this.$indexBlockByHeight(fromHeight);
-        block = await blocksRepository.$getBlockByHeight(fromHeight);
-        if (!block) {
-          continue;
-        }
-      }
+      const block = await this.$indexBlockByHeight(fromHeight);
+      if (!block) throw new Error(`Unable to index block at height ${fromHeight}`);
 
       // Cleanup fields before sending the response
       const cleanBlock: any = {

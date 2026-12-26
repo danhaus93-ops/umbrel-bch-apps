@@ -8,6 +8,15 @@
         [link]="['/address/' | relativeUrl, addressString]"
       >
         <span
+          (focus)="showQR = true"
+          tabindex="0"
+          role="button"
+          aria-label="Show QR code"
+          [attr.aria-expanded]="showQR"
+          (keydown.enter)="showQR = true"
+          (keydown.space)="$event.preventDefault(); showQR = true"
+          (keydown.escape)="showQR = false"
+          (blur)="showQR = false"
           class="qrSpan"
           (mouseover)="showQR = true"
           (mouseout)="showQR = false"
@@ -76,7 +85,9 @@
 
   <div class="clearfix"></div>
 
-  <ng-template [ngIf]="!isLoadingAddress && !error">
+  <ng-template
+    [ngIf]="!isLoadingAddress && (!error || (paginatedMode && address))"
+  >
     <div class="box">
       <div class="row">
         @if (isMobile) {
@@ -188,35 +199,184 @@
         </div>
       </div>
     </ng-container>-->
+  </ng-template>
 
+  <ng-template [ngIf]="paginatedMode || (!isLoadingAddress && !error)">
     <br />
     <div class="title-tx">
       <h2 class="text-start">
-        <ng-template [ngIf]="!transactions?.length">&nbsp;</ng-template>
-        <ng-template
-          i18n="X of X Address Transaction"
-          [ngIf]="transactions?.length === 1"
-          >{{ (transactions?.length | number) || "?" }} of
-          {{ mempoolStats.tx_count + chainStats.tx_count | number }}
-          transaction</ng-template
-        >
-        <ng-template
-          i18n="X of X Address Transactions (Plural)"
-          [ngIf]="transactions?.length > 1"
-          >{{ (transactions?.length | number) || "?" }} of
-          {{ mempoolStats.tx_count + chainStats.tx_count | number }}
-          transactions</ng-template
-        >
+        @if (paginatedMode) {
+          <span
+            i18n="address.transactions-loaded"
+            >{transactions?.length || 0, plural,
+              =1 {1 transaction loaded}
+              other {
+                {{ transactions?.length || 0 | number }} transactions loaded
+              }
+            }</span
+          >
+        } @else {
+          <ng-template [ngIf]="!transactions?.length">&nbsp;</ng-template>
+          <ng-template
+            i18n="X of X Address Transaction"
+            [ngIf]="transactions?.length === 1"
+            >{{ (transactions?.length | number) || "?" }} of
+            {{ mempoolStats.tx_count + chainStats.tx_count | number }}
+            transaction</ng-template
+          >
+          <ng-template
+            i18n="X of X Address Transactions (Plural)"
+            [ngIf]="transactions?.length > 1"
+            >{{ (transactions?.length | number) || "?" }} of
+            {{ mempoolStats.tx_count + chainStats.tx_count | number }}
+            transactions</ng-template
+          >
+        }
       </h2>
     </div>
 
+    @if (transactions?.length) {
+      <section
+        class="address-activity"
+        aria-labelledby="address-activity-heading"
+      >
+        <div class="d-flex justify-content-between align-items-center gap-2">
+          <h3
+            id="address-activity-heading"
+            class="mb-0"
+            i18n="address.block-activity"
+          >
+            Activity by block
+          </h3>
+          <button
+            class="btn btn-sm btn-purple"
+            type="button"
+            [attr.aria-expanded]="showBlockActivity"
+            (click)="toggleBlockActivity()"
+          >
+            @if (showBlockActivity) {
+              <span i18n="address.block-activity-hide">Hide blocks</span>
+            } @else {
+              <span i18n="address.block-activity-show">Show blocks</span>
+            }
+          </button>
+        </div>
+        @if (showBlockActivity) {
+          <div class="activity-panel">
+            <p
+              class="activity-description small mb-2"
+              i18n="address.block-activity-loaded"
+            >
+              Activity from loaded transactions
+            </p>
+            <ul class="activity-strip list-unstyled mb-0">
+              @if (pendingActivity) {
+                <li class="activity-pending">
+                  <span
+                    class="badge bg-secondary"
+                    i18n="address.block-activity-pending"
+                    >Pending · {{ pendingActivity | number }}</span
+                  >
+                </li>
+              }
+              @for (block of blockActivity; track block.hash) {
+                <li class="activity-item">
+                  <button
+                    class="activity-link"
+                    type="button"
+                    [attr.aria-controls]="block.groupId"
+                    [attr.aria-pressed]="selectedBlockGroup === block.groupId"
+                    (click)="jumpToBlockGroup(block.groupId)"
+                  >
+                    <span class="activity-height">{{ block.height }}</span>
+                    <span class="activity-cube">
+                      @if (block.net > 0) {
+                        <span i18n="address.block-activity-received"
+                          >Received</span
+                        >
+                      } @else if (block.net < 0) {
+                        <span i18n="address.block-activity-sent">Sent</span>
+                      } @else {
+                        <span i18n="address.block-activity-net"
+                          >Net change</span
+                        >
+                      }
+                      <strong
+                        ><app-amount
+                          [satoshis]="block.net"
+                          [addPlus]="true"
+                          [noFiat]="true"
+                        ></app-amount
+                      ></strong>
+                      <span
+                        i18n="address.block-activity-count"
+                        >{block.count, plural,
+                          one {1 transaction}
+                          other {{{ block.count | number }} transactions}
+                        }</span
+                      >
+                      @if (block.time) {
+                        <time>{{
+                          block.time * 1000 | date: "MMM d, HH:mm"
+                        }}</time>
+                      }
+                    </span>
+                  </button>
+                </li>
+              }
+            </ul>
+          </div>
+        }
+      </section>
+    }
+
     <app-transactions-list
       [transactions]="transactions"
+      [blockGroupHeaders]="blockGroupHeaders"
+      [partialBlockGroupId]="fullyLoaded ? undefined : lastBlockGroupId"
       [showConfirmations]="true"
-      [addresses]="[address.address]"
-      (loadMore)="loadMore()"
+      [addresses]="[address?.address || bchAddressString]"
+      (loadMore)="loadMoreOnScroll()"
     ></app-transactions-list>
 
+    @if (paginatedMode && transactionError) {
+      <p role="alert">
+        @if (historyUnavailable) {
+          <span i18n="address.history-unavailable"
+            >Transaction history is unavailable from the history server.</span
+          >
+        } @else if (pageResetRequired) {
+          <span i18n="address.snapshot-expired"
+            >The transaction snapshot changed or expired. Reload the list to
+            continue.</span
+          >
+        } @else {
+          <span i18n="address.transactions-error"
+            >Could not load transactions. Your loaded transactions are still
+            available.</span
+          >
+        }
+      </p>
+    }
+    @if (paginatedMode && fullyLoaded && !transactions?.length) {
+      <p i18n="address.no-transactions">No transactions found.</p>
+    }
+    @if (
+      paginatedMode &&
+      !historyUnavailable &&
+      !fullyLoaded &&
+      !isLoadingTransactions &&
+      !retryLoadMore
+    ) {
+      <button
+        type="button"
+        class="btn btn-outline-info btn-sm"
+        (click)="loadMore()"
+        i18n="address.load-more"
+      >
+        Load more transactions
+      </button>
+    }
     <div class="text-center">
       <ng-template [ngIf]="isLoadingTransactions">
         <ng-container *ngIf="addressLoadingStatus$ as addressLoadingStatus">
@@ -249,9 +409,13 @@
           type="button"
           class="btn btn-outline-info btn-sm"
           (click)="loadMore()"
-          aria-label="Load more transactions"
         >
           <fa-icon [icon]="['fas', 'redo-alt']" [fixedWidth]="true"></fa-icon>
+          @if (pageResetRequired) {
+            <span i18n="address.reload-transactions">Reload transactions</span>
+          } @else {
+            <span i18n="address.retry-page">Retry</span>
+          }
         </button>
       </ng-template>
     </div>
@@ -319,6 +483,15 @@
         >Error loading address data.</span
       >
       <br />
+      @if (paginatedMode) {
+        <button
+          class="btn btn-outline-info btn-sm"
+          type="button"
+          (click)="refreshPagedSummary()"
+        >
+          <span i18n="address.retry-balance">Retry balance</span>
+        </button>
+      }
       <i class="small">({{ error | httpErrorMsg }})</i>
       <br />
       @if (
@@ -393,7 +566,67 @@
 
 <ng-template #transactionsRow>
   <td i18n="address.confirmed-transactions">Confirmed Transactions</td>
-  <td class="wrap-cell">{{ chainStats.tx_count }}</td>
+  <td class="wrap-cell" aria-live="polite">
+    @if (paginatedMode) {
+      @if (countUnavailable) {
+        <span role="alert" i18n="address.total-unavailable"
+          >Transaction total is unavailable from the history server.</span
+        >
+      } @else if (countResult?.complete) {
+        <span i18n="address.confirmed-total"
+          >{{ countResult.confirmedCount | number }} confirmed as of block
+          {{ countResult.snapshotHeight | number }}</span
+        >
+      } @else if (countResult) {
+        <span i18n="address.count-progress"
+          >{{ countResult.confirmedCount | number }} counted so far</span
+        >
+        <small class="d-block" i18n="address.count-height-progress"
+          >{{ countResult.progress | number: "1.0-0" }}% of block heights
+          scanned</small
+        >
+        <small class="d-block" i18n="address.scanned-height"
+          >Scanned through block
+          {{ countResult.scannedThroughHeight | number }}</small
+        >
+      }
+      @if (countRunning) {
+        <button
+          type="button"
+          class="btn btn-outline-info btn-sm ms-2"
+          (click)="cancelCount()"
+          i18n="address.cancel-count"
+        >
+          Cancel
+        </button>
+        @if (countPaused) {
+          <small class="d-block" i18n="address.count-paused"
+            >Paused while this tab is hidden.</small
+          >
+        }
+      } @else if (!countUnavailable && !countResult?.complete) {
+        <button
+          type="button"
+          class="btn btn-outline-info btn-sm"
+          [class.ms-2]="countResult"
+          (click)="calculateCount()"
+        >
+          @if (countResult) {
+            <span i18n="address.continue-count">Continue calculating</span>
+          } @else {
+            <span i18n="address.calculate-total">Calculate total</span>
+          }
+        </button>
+      }
+      @if (countError && !countUnavailable) {
+        <small class="d-block" role="alert" i18n="address.count-error"
+          >Count unavailable. Try again.</small
+        >
+      }
+    } @else {
+      {{ chainStats.tx_count }}
+    }
+  </td>
 </ng-template>
 
 <ng-template #pendingTransactionsRow>
@@ -401,7 +634,35 @@
     Pending Transactions
   </td>
   <td class="fst-italic wrap-cell">
-    {{ mempoolStats.tx_count }}
+    @if (paginatedMode) {
+      @if (pendingCountError) {
+        <span i18n="address.pending-count-unavailable">Unavailable</span>
+        <button
+          type="button"
+          class="btn btn-outline-info btn-sm ms-2"
+          (click)="refreshPendingCount()"
+          aria-label="Retry pending transaction count"
+          i18n-aria-label="address.retry-pending-count"
+          i18n="address.retry-pending-count-button"
+        >
+          Retry
+        </button>
+      } @else {
+        @if (pendingCount !== null) {
+          {{ pendingCount | number }}
+        }
+        @if (isLoadingPendingCount) {
+          <span
+            role="status"
+            aria-label="Loading pending transaction count"
+            i18n-aria-label="address.loading-pending-count"
+            >…</span
+          >
+        }
+      }
+    } @else {
+      {{ mempoolStats.tx_count }}
+    }
   </td>
 </ng-template>
 

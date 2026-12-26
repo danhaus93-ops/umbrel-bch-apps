@@ -17,15 +17,13 @@
       i18n="master-page.blocks"
       >Blocks</a
     >
-    @if (stateService.network === "mainnet" || stateService.network === "") {
-      <a
-        routerLinkActive="active"
-        class="btn btn-purple"
-        [routerLink]="['/blocks/special' | relativeUrl]"
-        i18n="special-blocks.title"
-        >Special Blocks</a
-      >
-    }
+    <a
+      routerLinkActive="active"
+      class="btn btn-purple"
+      [routerLink]="['/blocks/special' | relativeUrl]"
+      i18n="special-blocks.title"
+      >Special Blocks</a
+    >
     <a
       routerLinkActive="active"
       class="btn btn-purple"
@@ -243,7 +241,11 @@
             [ngClass]="{ widget: widget, legacy: !isMempoolModule }"
           >
             <a
-              *ngIf="block?.extras?.matchRate != null; else nullHealth"
+              *ngIf="
+                block?.extras?.matchRate !== null &&
+                  block?.extras?.matchRate !== undefined;
+                else nullHealth
+              "
               class="health-badge badge"
               [class.bg-success]="block.extras.matchRate >= 99"
               [class.bg-warning]="
@@ -251,7 +253,8 @@
               "
               [class.bg-danger]="block.extras.matchRate < 75"
               [routerLink]="
-                block.extras.matchRate != null
+                block.extras.matchRate !== null &&
+                block.extras.matchRate !== undefined
                   ? ['/block/' | relativeUrl, block.id]
                   : null
               "
@@ -321,8 +324,9 @@
                 role="progressbar"
                 [ngStyle]="{
                   width:
-                    (block.size / stateService.env.MIN_BLOCK_SIZE_UNITS) * 100 +
-                    '%',
+                    stateService.getBlockFullness(block) === null
+                      ? null
+                      : stateService.getBlockFullness(block) + '%',
                 }"
               ></div>
               <div

@@ -273,9 +273,7 @@ export interface AddressSimilarity {
   right: AddressMatch;
 }
 export type AddressSimilarityResult =
-  | { status: 'identical' }
-  | { status: 'incomparable' }
-  | AddressSimilarity;
+  { status: 'identical' } | { status: 'incomparable' } | AddressSimilarity;
 
 export const ADDRESS_SIMILARITY_THRESHOLD = 1_000_000; // 1 false positive per ~1 million comparisons
 
@@ -426,6 +424,37 @@ export function checkedCompareAddressStrings(
   );
 }
 
+export function isValidSearchAddress(
+  address: string,
+  network: string
+): boolean {
+  const value = normalizeBchAddress(address);
+  const config = ADDRESS_PREFIXES[network || 'mainnet'];
+  if (!config) {
+    return false;
+  }
+  if (/^(?:04[0-9a-f]{128}|0[23][0-9a-f]{64})$/i.test(value)) {
+    return true;
+  }
+  if (!value.includes(':') && base58ToSpk(value, network || 'mainnet')) {
+    return true;
+  }
+  // Existing routes also accept these special Bitcoin-style addresses.
+  if (value.toLowerCase().startsWith(config.bech32)) {
+    return !!bech32ToSpk(value, network || 'mainnet');
+  }
+  if (value !== value.toLowerCase() && value !== value.toUpperCase()) {
+    return false;
+  }
+  const normalized = value.toLowerCase();
+  if (normalized.includes(':') && !normalized.startsWith(config.bch)) {
+    return false;
+  }
+  return !!cashaddrToSpk(
+    normalized.includes(':') ? normalized : config.bch + normalized
+  );
+}
+
 export function normalizeBchAddress(address: string): string {
   // Remove bitcoin: prefix for legacy base58 addresses (keep bitcoincash: prefix)
   if (address.startsWith('bitcoin:')) {
@@ -520,7 +549,7 @@ function cashaddrDecode(address: string): {
   hash: Uint8Array;
 } {
   // Remove prefix if present
-  let prefix = '';
+  let prefix: string;
   let addr = address;
   const colonIndex = address.indexOf(':');
   if (colonIndex !== -1) {

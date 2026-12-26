@@ -1,3 +1,4 @@
+import { blockLimit } from './block-capacity';
 import logger from '../logger';
 import * as WebSocket from 'ws';
 import {
@@ -56,11 +57,20 @@ class WebsocketHandler {
   private serializedInitData = '{}';
   private mempoolSequence = 0;
 
-  private MAX_BUFFERED_AMOUNT = 15_000_000; // Max. 15 MB buffered amount
-  public MAX_MESSAGE_SIZE = 100_000; // Max. 100 KB message size
-  private MAX_TRACKED_TXS = 500; // Max. 500 tracked transactions
-  private MSG_RATE_LIMIT = 200; // Max. 200 messages per 10 seconds
-  private MSG_RATE_WINDOW = 10_000; // 10 seconds
+  private MAX_BUFFERED_AMOUNT = config.EXPLORER.MAX_BUFFERED_AMOUNT;
+  public MAX_MESSAGE_SIZE = config.EXPLORER.MAX_MESSAGE_SIZE;
+  private MAX_TRACKED_TXS = config.EXPLORER.MAX_TRACKED_TXS;
+  private MSG_RATE_LIMIT = config.EXPLORER.MSG_RATE_LIMIT;
+  private MSG_RATE_WINDOW = config.EXPLORER.MSG_RATE_WINDOW;
+
+  constructor() {
+    this.updateSocketDataFields({
+      'network-settings': Object.freeze({
+        network: config.EXPLORER.NETWORK,
+        minimumBlockSize: config.EXPLORER.MIN_BLOCK_SIZE_UNITS,
+      }),
+    });
+  }
 
   addWebsocketServer(wss: WebSocket.Server) {
     this.webSocketServers.push(wss);
@@ -73,8 +83,9 @@ class WebsocketHandler {
 
   private updateSocketDataFields(data: { [property: string]: any }): void {
     for (const property of Object.keys(data)) {
-      if (data[property]) {
-        this.socketData[property] = JSON.stringify(data[property]);
+      const value = data[property];
+      if (value !== undefined && value !== null) {
+        this.socketData[property] = JSON.stringify(value);
       } else {
         delete this.socketData[property];
       }
@@ -97,6 +108,7 @@ class WebsocketHandler {
       blocks: _blocks,
       conversions: priceUpdater.getLatestPrices(),
       'mempool-blocks': mempoolBlocks.getMempoolBlocks(),
+      'block-capacity': mempoolBlocks.getCapacity(),
       transactions: memPool.getLatestTransactions(),
       backendInfo: backendInfo.getBackendInfo(),
       loadingIndicators: loadingIndicators.getLoadingIndicators(),
@@ -175,6 +187,7 @@ class WebsocketHandler {
             }
 
             if (wantNow['want-mempool-blocks']) {
+              response['block-capacity'] = JSON.stringify(mempoolBlocks.getCapacity());
               response['mempool-blocks'] = this.socketData['mempool-blocks'];
             }
 
@@ -353,8 +366,8 @@ class WebsocketHandler {
             }
 
             if (parsedMessage && parsedMessage['track-mempool-block'] !== undefined) {
-              if (Number.isInteger(parsedMessage['track-mempool-block']) && parsedMessage['track-mempool-block'] >= 0) {
-                const index = parsedMessage['track-mempool-block'];
+              const index = parsedMessage['track-mempool-block'];
+              if (Number.isInteger(index) && index >= 0 && index < config.EXPLORER.MEMPOOL_BLOCKS_AMOUNT) {
                 client['track-mempool-block'] = index;
                 const mBlocksWithTransactions = mempoolBlocks.getMempoolBlocksWithTransactions();
                 response['projected-block-transactions'] = JSON.stringify({
@@ -616,6 +629,7 @@ class WebsocketHandler {
       mempoolInfo: mempoolInfo,
       bytesPerSecond: bytesPerSecond,
       'mempool-blocks': mBlocks,
+      'block-capacity': mempoolBlocks.getCapacity(),
       transactions: latestTransactions,
       loadingIndicators: loadingIndicators.getLoadingIndicators(),
       da: da ?? undefined,
@@ -689,6 +703,7 @@ class WebsocketHandler {
         }
 
         if (client['want-mempool-blocks']) {
+          response['block-capacity'] = JSON.stringify(mempoolBlocks.getCapacity());
           response['mempool-blocks'] = getCachedResponse('mempool-blocks', mBlocks);
         }
 
@@ -875,21 +890,25 @@ class WebsocketHandler {
       const auditMempool = _memPool;
 
       if (config.EXPLORER.RUST_GBT) {
-        const added = memPool.limitGBT ? candidates?.added || [] : [];
-        const removed = memPool.limitGBT ? candidates?.removed || [] : [];
-        projectedBlocks = await mempoolBlocks.$rustUpdateBlockTemplates(
-          transactionIds,
-          auditMempool,
-          added,
-          removed,
-          candidates
-        );
+        projectedBlocks = await mempoolBlocks.$rustMakeBlockTemplates(transactionIds, auditMempool, candidates, false, {
+          tipHash: block.id,
+          blockSizeLimit: blockLimit(block),
+        });
       } else {
-        projectedBlocks = await mempoolBlocks.$makeBlockTemplates(transactionIds, auditMempool, candidates, false);
+        projectedBlocks = await mempoolBlocks.$makeBlockTemplates(transactionIds, auditMempool, candidates, false, {
+          tipHash: block.id,
+          blockSizeLimit: blockLimit(block),
+        });
       }
 
       if (Common.indexingEnabled()) {
-        const auditResult = Audit.auditBlock(block.height, blockTransactions, projectedBlocks, auditMempool);
+        const auditResult = Audit.auditBlock(
+          block.height,
+          blockTransactions,
+          projectedBlocks,
+          auditMempool,
+          blockLimit(block)
+        );
         const matchRatePercentage = Math.round(auditResult.matchRate * 100 * 100) / 100;
 
         const stripped = projectedBlocks[0]?.transactions ? projectedBlocks[0].transactions : [];
@@ -987,8 +1006,9 @@ class WebsocketHandler {
     // update init data
     this.updateSocketDataFields({
       mempoolInfo: mempoolInfo,
-      blocks: [...blocks.getBlocks(), block].slice(-config.EXPLORER.INITIAL_BLOCKS_AMOUNT),
+      blocks: blocks.getBlocks().slice(-config.EXPLORER.INITIAL_BLOCKS_AMOUNT),
       'mempool-blocks': mBlocks,
+      'block-capacity': mempoolBlocks.getCapacity(),
       loadingIndicators: loadingIndicators.getLoadingIndicators(),
       da: da ?? undefined,
       fees: fees,
@@ -1047,6 +1067,7 @@ class WebsocketHandler {
         }
 
         if (mBlocks && client['want-mempool-blocks']) {
+          response['block-capacity'] = JSON.stringify(mempoolBlocks.getCapacity());
           response['mempool-blocks'] = getCachedResponse('mempool-blocks', mBlocks);
         }
 

@@ -36,7 +36,7 @@ class BitfinexApi implements PriceFeed {
         if (priceHistory[time] === undefined) {
           priceHistory[time] = priceUpdater.getEmptyPricesObj();
         }
-        priceHistory[time][currency] = price[2];
+        priceHistory[time][currency] = price[1];
       }
     }
 

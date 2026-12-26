@@ -1,4 +1,7 @@
+import { ComponentTimers } from '@app/shared/component-timers';
+import type { AfterContentChecked, OnDestroy } from '@angular/core';
 import {
+  ChangeDetectorRef,
   Component,
   OnInit,
   Input,
@@ -23,7 +26,11 @@ import { FaqTemplateDirective } from '@app/docs/faq-template/faq-template.compon
   styleUrls: ['./api-docs.component.scss'],
   standalone: false,
 })
-export class ApiDocsComponent implements OnInit, AfterViewInit {
+export class ApiDocsComponent
+  implements OnInit, AfterViewInit, AfterContentChecked, OnDestroy
+{
+  private readonly lifecycleTimers = new ComponentTimers();
+
   private destroy$: Subject<any> = new Subject<any>();
   plainHostname = document.location.hostname;
   hostname = document.location.hostname;
@@ -48,25 +55,32 @@ export class ApiDocsComponent implements OnInit, AfterViewInit {
   faqTemplates: QueryList<FaqTemplateDirective>;
   dict = {};
 
+  get pagePath(): string {
+    return document.location.pathname;
+  }
+
   constructor(
     private stateService: StateService,
-    private route: ActivatedRoute
+    private route: ActivatedRoute,
+    private changeDetectorRef: ChangeDetectorRef
   ) {
     this.timeLtr = this.stateService.timeLtr.value;
   }
 
   ngAfterContentChecked() {
-    if (this.faqTemplates) {
-      this.faqTemplates.forEach((x) => (this.dict[x.type] = x.template));
-    }
     this.desktopDocsNavPosition =
       window.pageYOffset > 115 ? 'fixed' : 'relative';
     this.mobileViewport = window.innerWidth <= 992;
   }
 
   ngAfterViewInit() {
+    this.faqTemplates.forEach((template) => {
+      this.dict[template.type] = template.template;
+    });
+    this.changeDetectorRef.detectChanges();
+
     const that = this;
-    setTimeout(() => {
+    this.lifecycleTimers.schedule(() => {
       if (this.route.snapshot.fragment) {
         this.openEndpointContainer(this.route.snapshot.fragment);
         if (document.getElementById(this.route.snapshot.fragment)) {
@@ -114,6 +128,8 @@ export class ApiDocsComponent implements OnInit, AfterViewInit {
   }
 
   ngOnDestroy(): void {
+    this.lifecycleTimers.destroy();
+
     this.destroy$.next(true);
     this.destroy$.complete();
     window.removeEventListener('scroll', this.onDocScroll);
@@ -126,6 +142,7 @@ export class ApiDocsComponent implements OnInit, AfterViewInit {
   }
 
   anchorLinkClick(e) {
+    e.event.preventDefault();
     const targetId = e.fragment;
     const vOffset = window.innerWidth <= 992 ? 100 : 60;
     window.scrollTo({

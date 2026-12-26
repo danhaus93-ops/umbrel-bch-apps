@@ -18,6 +18,7 @@
     "INDEXING_BLOCKS_AMOUNT": 11000,
     "BLOCKS_SUMMARIES_INDEXING": true,
     "GOGGLES_INDEXING": false,
+    "BLOCK_SUMMARIES_PREVOUT_CACHE": false,
     "USE_SECOND_NODE_FOR_MINFEE": false,
     "EXTERNAL_ASSETS": [],
     "EXTERNAL_MAX_RETRY": 1,
@@ -25,16 +26,22 @@
     "USER_AGENT": "explorer",
     "STDOUT_LOG_MIN_PRIORITY": "debug",
     "AUTOMATIC_POOLS_UPDATE": false,
-    "POOLS_JSON_URL": "https://gitlab.melroy.org/bitcoincash/mining-pools/-/raw/main/pools-v2.json",
-    "POOLS_JSON_TREE_URL": "https://gitlab.melroy.org/api/v4/projects/199/repository/tree",
+    "POOLS_JSON_URL": "https://raw.githubusercontent.com/BitcoinCash1/mining-pools/main/pools-v2.json",
+    "POOLS_JSON_TREE_URL": "https://api.github.com/repos/BitcoinCash1/mining-pools/git/trees/main",
     "POOLS_UPDATE_DELAY": 604800,
-    "POOLS_SOURCE": "gitlab",
+    "POOLS_SOURCE": "github",
     "AUDIT": false,
     "RUST_GBT": true,
     "LIMIT_GBT": false,
     "DISK_CACHE_BLOCK_INTERVAL": 6,
     "PRICE_UPDATES_PER_HOUR": 1,
     "MAX_TRACKED_ADDRESSES": 100,
+    "MAX_BUFFERED_AMOUNT": 15000000,
+    "MAX_MESSAGE_SIZE": 100000,
+    "MAX_TRACKED_TXS": 500,
+    "MSG_RATE_LIMIT": 200,
+    "MSG_RATE_WINDOW": 10000,
+    "MAX_OUTSPENDS_OUTPUTS": 0,
     "UNIX_SOCKET_PATH": ""
   },
   "CORE_RPC": {
@@ -106,12 +113,7 @@
     "AUDIT_START_HEIGHT": 774000,
     "STATISTICS": false,
     "STATISTICS_START_TIME": 1481932800,
-    "SERVERS": [
-      "list",
-      "of",
-      "trusted",
-      "servers"
-    ]
+    "SERVERS": ["list", "of", "trusted", "servers"]
   },
   "MELROY_EXPLORER_SERVICES": {
     "API": "http://bchexplorer.cash/api/v1/services"

@@ -1,3 +1,5 @@
+import { ComponentTimers } from '@app/shared/component-timers';
+import type { AfterViewInit } from '@angular/core';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -27,7 +29,9 @@ import { EnterpriseService } from '@app/services/enterprise.service';
   standalone: false,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class AboutComponent implements OnInit, OnDestroy {
+export class AboutComponent implements OnInit, OnDestroy, AfterViewInit {
+  private readonly lifecycleTimers = new ComponentTimers();
+
   // @ViewChild('promoVideo') promoVideo: ElementRef;
   backendInfo$: Observable<IBackendInfo>;
   frontendGitCommitHash: string;
@@ -130,7 +134,7 @@ export class AboutComponent implements OnInit, OnDestroy {
     if (!scrollToSponsor) {
       return;
     }
-    setTimeout(() => {
+    this.lifecycleTimers.schedule(() => {
       if (this.route.snapshot.fragment) {
         const el = scrollToSponsor
           ? this.document.getElementById('community-sponsors-anchor')
@@ -185,6 +189,8 @@ export class AboutComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.lifecycleTimers.destroy();
+
     this.themeSubscription?.unsubscribe();
   }
 }

@@ -1,3 +1,4 @@
+import poolStatisticsCache from '../api/mining/pool-statistics-cache';
 import DB from '../database';
 import logger from '../logger';
 import { BlockAudit, AuditScore, TransactionAudit, TransactionStripped } from '../mempool.interfaces';
@@ -32,6 +33,7 @@ class BlocksAuditRepositories {
           audit.expectedSize,
         ]
       );
+      await poolStatisticsCache.invalidate();
     } catch (e: any) {
       if (e.errno === 1062) {
         // ER_DUP_ENTRY - This scenario is possible upon node backend restart
@@ -53,6 +55,7 @@ class BlocksAuditRepositories {
       `,
         [expectedFees, expectedSize, hash]
       );
+      await poolStatisticsCache.invalidate();
     } catch (e: any) {
       logger.err(`Cannot update block audit in db. Reason: ` + (e instanceof Error ? e.message : e));
     }
@@ -155,6 +158,17 @@ class BlocksAuditRepositories {
       logger.err(`Cannot fetch block transaction audit from db. Reason: ` + (e instanceof Error ? e.message : e));
       throw e;
     }
+  }
+
+  public async $getBlockAuditScoresByHashes(hashes: string[]): Promise<Map<string, AuditScore>> {
+    if (!hashes.length) return new Map();
+    const uniqueHashes = [...new Set(hashes)];
+    const [rows]: any[] = await DB.query(
+      `SELECT hash, match_rate AS matchRate, expected_fees AS expectedFees, expected_size AS expectedSize
+       FROM blocks_audits WHERE hash IN (${uniqueHashes.map(() => '?').join(',')})`,
+      uniqueHashes
+    );
+    return new Map(rows.map((row) => [row.hash, row]));
   }
 
   public async $getBlockAuditScore(hash: string): Promise<AuditScore> {

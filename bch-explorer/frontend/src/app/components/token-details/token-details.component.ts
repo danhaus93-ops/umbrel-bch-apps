@@ -1,4 +1,11 @@
-import { Component, OnInit, OnDestroy, HostListener } from '@angular/core';
+import { Subscription as LifecycleSubscription } from 'rxjs';
+import {
+  ChangeDetectorRef,
+  Component,
+  HostListener,
+  OnDestroy,
+  OnInit,
+} from '@angular/core';
 import { ActivatedRoute, ParamMap } from '@angular/router';
 import { BcmrService } from '@app/services/bcmr.service';
 import {
@@ -11,6 +18,7 @@ import { switchMap, catchError } from 'rxjs/operators';
 import { of } from 'rxjs';
 import { SeoService } from '@app/services/seo.service';
 import { StateService } from '@app/services/state.service';
+import { resolveBcmrIconUrl } from '@app/shared/bcmr.utils';
 
 interface TokenInfo {
   category: string;
@@ -36,7 +44,8 @@ interface TokenInfo {
   standalone: false,
 })
 export class TokenDetailsComponent implements OnInit, OnDestroy {
-  private readonly IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   category: string;
   metadata: BcmrMetadata | null = null;
   isLoading = true;
@@ -50,7 +59,8 @@ export class TokenDetailsComponent implements OnInit, OnDestroy {
     private route: ActivatedRoute,
     private bcmrService: BcmrService,
     private seoService: SeoService,
-    private stateService: StateService
+    private stateService: StateService,
+    private changeDetectorRef: ChangeDetectorRef
   ) {}
 
   ngOnInit(): void {
@@ -60,35 +70,40 @@ export class TokenDetailsComponent implements OnInit, OnDestroy {
         this.network = network;
       });
 
-    this.route.paramMap
-      .pipe(
-        switchMap((params: ParamMap) => {
-          this.category = params.get('category') || '';
-          this.isLoading = true;
-          this.metadata = null;
+    this.lifecycleSubscriptions.add(
+      this.route.paramMap
+        .pipe(
+          switchMap((params: ParamMap) => {
+            this.category = params.get('category') || '';
+            this.isLoading = true;
+            this.metadata = null;
 
-          this.seoService.setTitle(`Cash Token: ${this.category}`);
-          this.seoService.setDescription(
-            `View details for Bitcoin Cash token ${this.category} including name, symbol, decimals, description and more.`
-          );
+            this.seoService.setTitle(`Cash Token: ${this.category}`);
+            this.seoService.setDescription(
+              `View details for Bitcoin Cash token ${this.category} including name, symbol, decimals, description and more.`
+            );
 
-          return this.bcmrService.getBcmrMetadata(this.category).pipe(
-            catchError((err) => {
-              this.error = err;
-              this.isLoading = false;
-              console.error('Error fetching token metadata:', err);
-              return of(null);
-            })
-          );
+            return this.bcmrService.getBcmrMetadata(this.category).pipe(
+              catchError((err) => {
+                this.error = err;
+                this.isLoading = false;
+                console.error('Error fetching token metadata:', err);
+                return of(null);
+              })
+            );
+          })
+        )
+        .subscribe((metadata: BcmrMetadata | null) => {
+          this.metadata = metadata;
+          this.isLoading = false;
+          this.changeDetectorRef.detectChanges();
         })
-      )
-      .subscribe((metadata: BcmrMetadata | null) => {
-        this.metadata = metadata;
-        this.isLoading = false;
-      });
+    );
   }
 
   ngOnDestroy(): void {
+    this.lifecycleSubscriptions.unsubscribe();
+
     this.networkChangeSubscription?.unsubscribe();
   }
 
@@ -121,11 +136,7 @@ export class TokenDetailsComponent implements OnInit, OnDestroy {
   }
 
   resolveIconUrl(icon?: string): string | null {
-    if (!icon) return null;
-    if (icon.startsWith('ipfs://')) {
-      return this.IPFS_GATEWAY + icon.slice('ipfs://'.length);
-    }
-    return icon; // http(s) already fine
+    return resolveBcmrIconUrl(icon);
   }
 
   improveUri(uri?: string): string | null {

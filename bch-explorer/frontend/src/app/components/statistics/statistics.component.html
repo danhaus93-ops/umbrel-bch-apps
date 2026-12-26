@@ -10,6 +10,7 @@
             <button
               class="btn p-0 ps-2"
               style="margin: 0 0 4px 0px"
+              [disabled]="!!statsError || !mempoolStats?.length"
               (click)="onSaveChart('mempool')"
               aria-label="Download mempool chart"
             >
@@ -24,7 +25,7 @@
             [formGroup]="radioGroupForm"
             class="formRadioGroup"
             [class]="stateService.env.MINING_DASHBOARD ? 'mining' : 'no-menu'"
-            (click)="saveGraphPreference()"
+            (change)="saveGraphPreference()"
           >
             <div class="small-buttons">
               <a
@@ -193,6 +194,14 @@
                 >
                   <ul>
                     <li
+                      #toggleTransactionCount
+                      tabindex="0"
+                      role="button"
+                      (keydown.enter)="toggleTransactionCount.click()"
+                      (keydown.space)="
+                        $event.preventDefault(); toggleTransactionCount.click()
+                      "
+                      [attr.aria-pressed]="showCount"
                       (click)="this.showCount = !this.showCount"
                       [class]="this.showCount ? '' : 'inactive'"
                     >
@@ -211,6 +220,13 @@
                     >
                       <ng-template [ngIf]="feeData.fee <= 400">
                         <li
+                          #selectFeeLevel
+                          tabindex="0"
+                          role="button"
+                          (keydown.enter)="selectFeeLevel.click()"
+                          (keydown.space)="
+                            $event.preventDefault(); selectFeeLevel.click()
+                          "
                           (click)="filterFeeIndex = feeData.fee"
                           [class]="
                             filterFeeIndex > feeData.fee ? 'inactive' : ''
@@ -255,8 +271,9 @@
               [height]="500"
               [left]="65"
               [right]="showCount ? 50 : 10"
-              [data]="mempoolStats && mempoolStats.length ? mempoolStats : null"
+              [data]="mempoolStats"
               [isLoading]="isLoading"
+              [error]="statsError"
             ></app-mempool-graph>
           </div>
         </div>
@@ -274,6 +291,7 @@
               <button
                 class="btn p-0 ps-2"
                 style="margin: 0 0 4px 0px"
+                [disabled]="!!statsError || !mempoolStats?.length"
                 (click)="onSaveChart('incoming')"
                 aria-label="Download transaction bytes chart"
               >
@@ -309,6 +327,7 @@
               [data]="mempoolTransactionsPerSecondData"
               [outlierCappingEnabled]="outlierCappingEnabled"
               [isLoading]="isLoading"
+              [error]="statsError"
             ></app-incoming-transactions-graph>
           </div>
         </div>

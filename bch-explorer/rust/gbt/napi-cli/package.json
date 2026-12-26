@@ -1,0 +1,8 @@
+{
+  "name": "bch-gbt-build-toolchain",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "@napi-rs/cli": "3.10.12"
+  }
+}

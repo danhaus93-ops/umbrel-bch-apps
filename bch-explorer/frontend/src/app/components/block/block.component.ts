@@ -1,3 +1,6 @@
+import { ComponentTimers } from '@app/shared/component-timers';
+import { Subscription as LifecycleSubscription } from 'rxjs';
+import type { AfterViewInit } from '@angular/core';
 import {
   Component,
   OnInit,
@@ -14,6 +17,7 @@ import {
   switchMap,
   tap,
   throttleTime,
+  filter,
   catchError,
   map,
   shareReplay,
@@ -71,7 +75,11 @@ interface ComparisonStats {
     `,
   ],
 })
-export class BlockComponent implements OnInit, OnDestroy {
+export class BlockComponent implements OnInit, OnDestroy, AfterViewInit {
+  private readonly lifecycleTimers = new ComponentTimers();
+
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   network = '';
   block: BlockExtended;
   blockAudit: BlockAudit = undefined;
@@ -114,6 +122,7 @@ export class BlockComponent implements OnInit, OnDestroy {
   currentQueryParams: Params;
 
   transactionSubscription: Subscription;
+  private transactionPageSubscription?: Subscription;
   overviewSubscription: Subscription;
   canonicalSubscription: Subscription;
   keyNavigationSubscription: Subscription;
@@ -220,7 +229,10 @@ export class BlockComponent implements OnInit, OnDestroy {
               this.fees = block.extras.reward / 100000000;
             }
           }
-        } else if (block.height === this.block?.height) {
+        } else if (
+          block.height === this.block?.height &&
+          block.id !== this.block?.id
+        ) {
           this.block.stale = true;
           this.block.canonical = block.id;
           this.fetchCanonicalBlock();
@@ -332,6 +344,7 @@ export class BlockComponent implements OnInit, OnDestroy {
         }
         this.updateAuditAvailableFromBlockHeight(block.height);
         this.block = block;
+        this.blockHash = block.id;
         if (block.extras) {
           block.extras.minFee = this.getMinBlockFee(block);
           block.extras.maxFee = this.getMaxBlockFee(block);
@@ -339,10 +352,18 @@ export class BlockComponent implements OnInit, OnDestroy {
         this.blockHeight = block.height;
         this.lastBlockHeight = this.blockHeight;
         this.nextBlockHeight = block.height + 1;
-        this.specialEventLabel =
-          specialBlocks[block.height]?.labelEvent ?? null;
-        this.specialEventDescription =
-          specialBlocks[block.height]?.labelEventCompleted ?? null;
+        const specialBlock = specialBlocks[block.height];
+        const activeNetwork =
+          this.stateService.network ||
+          this.stateService.env.ROOT_NETWORK ||
+          'mainnet';
+        const isSpecialBlock = specialBlock?.networks.includes(activeNetwork);
+        this.specialEventLabel = isSpecialBlock
+          ? specialBlock.labelEvent
+          : null;
+        this.specialEventDescription = isSpecialBlock
+          ? specialBlock.labelEventCompleted
+          : null;
         this.setNextAndPreviousBlockLink();
 
         this.seoService.setTitle(
@@ -377,14 +398,19 @@ export class BlockComponent implements OnInit, OnDestroy {
 
     this.transactionSubscription = this.block$
       .pipe(
-        switchMap((block) =>
-          this.electrsApiService.getBlockTransactions$(block.id).pipe(
+        switchMap((block) => {
+          this.transactionPageSubscription?.unsubscribe();
+          this.transactionsError = null;
+          return this.electrsApiService.getBlockTransactions$(block.id).pipe(
             catchError((err) => {
-              this.transactionsError = err;
+              if (this.block?.id === block.id) {
+                this.transactionsError = err;
+              }
               return of([]);
-            })
-          )
-        )
+            }),
+            filter(() => this.block?.id === block.id)
+          );
+        })
       )
       .subscribe(
         (transactions: Transaction[]) => {
@@ -528,23 +554,25 @@ export class BlockComponent implements OnInit, OnDestroy {
     );
 
     // Handle fragment scrolling with header offset
-    this.route.fragment.subscribe((fragment) => {
-      if (fragment) {
-        setTimeout(() => {
-          const element = document.getElementById(fragment);
-          if (element) {
-            const headerOffset = 70;
-            const elementPosition = element.getBoundingClientRect().top;
-            const offsetPosition =
-              elementPosition + window.pageYOffset - headerOffset;
-            window.scrollTo({
-              top: offsetPosition,
-              behavior: 'smooth',
-            });
-          }
-        }, 100); // Small delay to ensure DOM is updated
-      }
-    });
+    this.lifecycleSubscriptions.add(
+      this.route.fragment.subscribe((fragment) => {
+        if (fragment) {
+          this.lifecycleTimers.schedule(() => {
+            const element = document.getElementById(fragment);
+            if (element) {
+              const headerOffset = 70;
+              const elementPosition = element.getBoundingClientRect().top;
+              const offsetPosition =
+                elementPosition + window.pageYOffset - headerOffset;
+              window.scrollTo({
+                top: offsetPosition,
+                behavior: 'smooth',
+              });
+            }
+          }, 100); // Small delay to ensure DOM is updated
+        }
+      })
+    );
 
     this.keyNavigationSubscription = this.stateService.keyNavigation$.subscribe(
       (event) => {
@@ -610,8 +638,13 @@ export class BlockComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.lifecycleTimers.destroy();
+
+    this.lifecycleSubscriptions.unsubscribe();
+
     this.stateService.markBlock$.next({});
     this.transactionSubscription?.unsubscribe();
+    this.transactionPageSubscription?.unsubscribe();
     this.overviewSubscription?.unsubscribe();
     this.canonicalSubscription?.unsubscribe();
     this.keyNavigationSubscription?.unsubscribe();
@@ -982,6 +1015,31 @@ export class BlockComponent implements OnInit, OnDestroy {
     this.cd.markForCheck();
   }
 
+  get graphReferenceTransactions(): TransactionStripped[] | null {
+    if (this.block?.stale && !this.showAudit) {
+      const a = this.staleTransactions || [];
+      const b = this.canonicalTransactions || [];
+      return this.block.size >= (this.canonicalBlock?.size || 0) ? a : b;
+    }
+    return this.blockAudit?.transactions || this.strippedTransactions || null;
+  }
+
+  get graphBlockLimit(): number | null {
+    const own = this.block
+      ? this.stateService.getBlockLimit(this.block)
+      : this.stateService.networkBlockSize;
+    if (
+      own === null ||
+      (this.block?.stale &&
+        this.canonicalBlock &&
+        this.stateService.getBlockLimit(this.canonicalBlock) === null)
+    )
+      return null;
+    return this.block?.stale && this.canonicalBlock
+      ? Math.max(own, this.stateService.getBlockLimit(this.canonicalBlock))
+      : own;
+  }
+
   setupBlockGraphs(): void {
     if (
       this.block?.stale &&
@@ -1070,13 +1128,18 @@ export class BlockComponent implements OnInit, OnDestroy {
     // Scroll to target with header offset
     this.scrollToTopTarget(target);
 
-    this.electrsApiService
-      .getBlockTransactions$(this.block.id, start)
+    this.transactionPageSubscription?.unsubscribe();
+    const blockId = this.block.id;
+    this.transactionPageSubscription = this.electrsApiService
+      .getBlockTransactions$(blockId, start)
       .pipe(
         catchError((err) => {
-          this.transactionsError = err;
+          if (this.block?.id === blockId) {
+            this.transactionsError = err;
+          }
           return of([]);
-        })
+        }),
+        filter(() => this.block?.id === blockId)
       )
       .subscribe((transactions) => {
         this.transactions = transactions;
@@ -1084,7 +1147,7 @@ export class BlockComponent implements OnInit, OnDestroy {
 
         if (delay) {
           // Scroll to target with delay
-          setTimeout(() => {
+          this.lifecycleTimers.schedule(() => {
             this.scrollToTopTarget(target);
           }, delay);
         } else {

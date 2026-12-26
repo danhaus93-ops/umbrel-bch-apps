@@ -12,8 +12,8 @@ export interface OptimizedMempoolStats {
 export interface DifficultyAdjustment {
   scheduleOffsetSeconds: number;
   difficultyDriftPercent: number;
-  currentBits: string;
-  nextBits: string;
+  currentBits: string; // Recorded tip header bits.
+  nextBits: string; // Child prediction assuming one target interval after the tip.
   timeAvg: number;
 }
 
@@ -137,11 +137,7 @@ export interface BlockExtension {
     height: number;
     hash: string;
     status:
-      | 'invalid'
-      | 'active'
-      | 'valid-fork'
-      | 'valid-headers'
-      | 'headers-only';
+      'invalid' | 'active' | 'valid-fork' | 'valid-headers' | 'headers-only';
     prevhash: string;
   }[];
 }
@@ -290,14 +286,36 @@ export interface ChainTip {
   hash: string;
   branchlen: number;
   status:
-    | 'invalid'
-    | 'active'
-    | 'valid-fork'
-    | 'valid-headers'
-    | 'headers-only';
+    'invalid' | 'active' | 'valid-fork' | 'valid-headers' | 'headers-only';
 }
 
 export interface StaleTip extends ChainTip {
+  sharedTransactions?: number;
+  resolvedBy?: {
+    id: string;
+    height: number;
+    timestamp: number;
+    pool?: { slug: string; name: string };
+  };
   stale: BlockExtended;
   canonical: BlockExtended;
+}
+
+export interface StaleHistoryEntry {
+  stale: BlockExtended;
+  canonical: BlockExtended | null;
+}
+
+export interface StaleHistoryPage {
+  entries: StaleHistoryEntry[];
+  nextCursor: string | null;
+}
+
+/** Per-bucket averages; subsidy is scheduled issuance, in satoshis. */
+export interface HistoricalBlockFees {
+  avgHeight: number;
+  timestamp: number;
+  avgFees: number;
+  avgSubsidySats: number;
+  USD: number | null;
 }

@@ -82,9 +82,30 @@ class BlocksSummariesRepository {
     return undefined;
   }
 
+  public async $getMissingSummaries(
+    minHeight: number,
+    maxHeight: number,
+    cursor?: { height: number; hash: string }
+  ): Promise<{ height: number; hash: string; stale: boolean }[]> {
+    const params: (number | string)[] = [minHeight, maxHeight];
+    let after = '';
+    if (cursor) {
+      after = ' AND (b.height < ? OR (b.height = ? AND b.hash < ?))';
+      params.push(cursor.height, cursor.height, cursor.hash);
+    }
+    const [rows]: any[] = await DB.query(
+      `SELECT b.height, b.hash, b.stale FROM blocks b
+      LEFT JOIN blocks_summaries bs FORCE INDEX (id_version) ON bs.id = b.hash AND bs.version >= 1
+      WHERE b.stale = 0 AND b.height BETWEEN ? AND ? AND bs.id IS NULL ${after}
+      ORDER BY b.height DESC, b.hash DESC LIMIT 1000`,
+      params
+    );
+    return rows;
+  }
+
   public async $getIndexedSummariesId(): Promise<string[]> {
     try {
-      const [rows] = (await DB.query(`SELECT id from blocks_summaries`)) as RowDataPacket[][];
+      const [rows] = (await DB.query(`SELECT id from blocks_summaries WHERE version >= 1`)) as RowDataPacket[][];
       return rows.map((row) => row.id);
     } catch (e) {
       logger.err(`Cannot get block summaries id list. Reason: ` + (e instanceof Error ? e.message : e));
@@ -230,6 +251,44 @@ class BlocksSummariesRepository {
       logger.err(`Cannot check if block summary is indexed. Reason: ` + (e instanceof Error ? e.message : e));
     }
     return false;
+  }
+
+  /** @asyncSafe */
+  public async $getTipIndexed(): Promise<number | null> {
+    if (!Common.blocksSummariesIndexingEnabled()) {
+      return null;
+    }
+    try {
+      const [row]: any[] = await DB.query(
+        'SELECT bs.height as tip FROM blocks_summaries bs FORCE INDEX (height) STRAIGHT_JOIN blocks b ON bs.id = b.hash WHERE bs.version >= 1 AND b.stale = 0 ORDER BY bs.height DESC LIMIT 1'
+      );
+
+      if (row !== null && row.length > 0) {
+        return row[0].tip;
+      }
+    } catch (e) {
+      logger.err(`Cannot get latest block summary. Reason: ` + (e instanceof Error ? e.message : e));
+    }
+    return null;
+  }
+
+  public async $getSummariesBetweenHeights(
+    startHeight: number,
+    latestHeight: number
+  ): Promise<{ height: number; transactions: string; timestamp: number }[]> {
+    try {
+      const [rows]: any[] = await DB.query(
+        `SELECT bs.height, bs.transactions, UNIX_TIMESTAMP(b.blockTimestamp) as timestamp FROM blocks_summaries bs JOIN blocks b ON bs.id = b.hash WHERE bs.height <= ? AND bs.height > ? AND b.stale = 0 AND bs.version >= 1 ORDER BY height DESC`,
+        [startHeight, latestHeight]
+      );
+
+      return rows;
+    } catch (e) {
+      logger.err(
+        `Cannot get blocks between ${startHeight} and ${latestHeight}. Reason: ` + (e instanceof Error ? e.message : e)
+      );
+      throw e;
+    }
   }
 }
 

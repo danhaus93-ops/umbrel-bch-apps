@@ -1,0 +1,71 @@
+@if (valid()) {
+  <div class="byte-panel">
+    <div class="byte-scroll">
+      <table class="byte-grid">
+        <thead>
+          <tr>
+            <th scope="col" i18n>Offset</th>
+            <th scope="col" i18n>Hex</th>
+            <th scope="col">ASCII</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows(); track row.offset) {
+            <tr>
+              <td>{{ row.offset }}</td>
+              <td>
+                <span class="hex-cells">
+                  @for (byte of row.bytes; track $index) {
+                    <span [class]="'byte-' + byte.category">{{
+                      byte.hex
+                    }}</span>
+                  }
+                </span>
+              </td>
+              <td class="ascii-cells">
+                @for (byte of row.bytes; track $index) {
+                  <span [class]="'byte-' + byte.category">{{
+                    byte.ascii
+                  }}</span>
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <div class="byte-copy">
+      <app-clipboard
+        [class]="'btn btn-secondary btn-sm px-2 py-1'"
+        [text]="hex()"
+        [button]="true"
+        size="small"
+      />
+    </div>
+    @if (pages() > 1) {
+      <div class="byte-toolbar">
+        <button
+          type="button"
+          class="btn btn-sm btn-secondary"
+          [disabled]="page() === 0"
+          (click)="page.set(page() - 1)"
+          i18n
+        >
+          Previous
+        </button>
+        <span>{{ page() + 1 }} / {{ pages() }}</span>
+        <button
+          type="button"
+          class="btn btn-sm btn-secondary"
+          [disabled]="page() + 1 === pages()"
+          (click)="page.set(page() + 1)"
+          i18n
+        >
+          Next
+        </button>
+      </div>
+    }
+  </div>
+} @else {
+  <span i18n>Script bytes unavailable</span>
+}

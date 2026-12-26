@@ -1,3 +1,4 @@
+import { ComponentTimers } from '@app/shared/component-timers';
 import {
   Component,
   OnInit,
@@ -50,6 +51,14 @@ import {
 import { ActivatedRoute, Router } from '@angular/router';
 import { SighashFlag } from '@app/shared/transaction.utils';
 
+export interface TransactionBlockGroupHeader {
+  id: string;
+  hash?: string;
+  height?: number;
+  confirmed: boolean;
+  count: number;
+}
+
 @Component({
   selector: 'app-transactions-list',
   templateUrl: './transactions-list.component.html',
@@ -58,6 +67,9 @@ import { SighashFlag } from '@app/shared/transaction.utils';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
+  private readonly lifecycleTimers = new ComponentTimers();
+  private destroyed = false;
+
   network = '';
   showMoreIncrement = 1000;
   private bcmrMetadataSubject = new BehaviorSubject<Map<string, BcmrMetadata>>(
@@ -65,6 +77,8 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
   ); // key is the category (token id)
 
   @Input() transactions: Transaction[];
+  @Input() blockGroupHeaders?: ReadonlyMap<string, TransactionBlockGroupHeader>;
+  @Input() partialBlockGroupId?: string;
   @Input() cached: boolean = false;
   @Input() showConfirmations = false;
   @Input() transactionPage = false;
@@ -95,8 +109,9 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
   showFullScript: { [vinIndex: number]: boolean } = {};
   showFullScriptPubkeyAsm: { [voutIndex: number]: boolean } = {};
   showFullScriptPubkeyHex: { [voutIndex: number]: boolean } = {};
-  showFullOpReturnData: { [voutIndex: number]: boolean } = {};
-  showFullOpReturnPreview: { [voutIndex: number]: boolean } = {};
+  showFullOpReturnData: Record<string, boolean> = {};
+  readonly viewBytesLabel = $localize`View bytes`;
+  showFullOpReturnPreview: Record<string, boolean> = {};
   similarityMatches: Map<
     string,
     Map<string, { score: number; match: AddressMatch; group: number }>
@@ -180,28 +195,38 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
                   batch
                 );
               })
+            ).pipe(
+              map((results) =>
+                results
+                  .flat(1)
+                  .map((outspend, i) => [txIds[i], outspend] as const)
+              ),
+              catchError(() => of([]))
             );
-          } else {
-            return of([]);
           }
+          return of([]);
         }),
-        tap((batchedOutspends: Outspend[][][]) => {
-          // flatten batched results back into a single array
-          const outspends = batchedOutspends.flat(1);
-          if (!this.transactions) {
+        tap((outspends) => {
+          if (!this.transactions || !outspends.length) {
             return;
           }
-          const transactions = this.transactions.filter((tx) => !tx._outspends);
-          outspends.forEach((outspend, i) => {
-            transactions[i]._outspends = outspend;
-          });
+          const byTxid = new Map<string, Outspend[]>(outspends);
+          for (const tx of this.transactions) {
+            if (!tx._outspends && byTxid.has(tx.txid)) {
+              tx._outspends = byTxid.get(tx.txid);
+            }
+          }
           this.ref.markForCheck();
         })
       ),
       this.stateService.utxoSpent$.pipe(
         tap((utxoSpent) => {
+          const outspends = this.transactions?.[0]?._outspends;
+          if (!outspends) {
+            return;
+          }
           for (const i in utxoSpent) {
-            this.transactions[0]._outspends[i] = {
+            outspends[i] = {
               spent: true,
               txid: utxoSpent[i].txid,
               vin: utxoSpent[i].vin,
@@ -265,7 +290,7 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
         (this.outputIndex || 0) + 3
       );
       if ((this.inputIndex || this.outputIndex) && !changes.transactions) {
-        setTimeout(() => {
+        this.lifecycleTimers.schedule(() => {
           const assetBoxElements =
             document.getElementsByClassName('text-start');
           if (assetBoxElements && assetBoxElements[0]) {
@@ -821,14 +846,17 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
       !this.showFullScriptPubkeyHex[voutIndex];
   }
 
-  toggleShowFullOpReturnData(voutIndex: number): void {
-    this.showFullOpReturnData[voutIndex] =
-      !this.showFullOpReturnData[voutIndex];
+  toggleShowFullOpReturnData(txid: string, voutIndex: number): void {
+    const key = `${txid}-vout-${voutIndex}`;
+    this.showFullOpReturnData[key] = !this.showFullOpReturnData[key];
   }
 
-  toggleShowFullOpReturnPreview(voutIndex: number): void {
-    this.showFullOpReturnPreview[voutIndex] =
-      !this.showFullOpReturnPreview[voutIndex];
+  toggleShowFullOpReturnPreview(txid: string, voutIndex: number): void {
+    this.toggleScriptBytes(txid + '-vout-' + voutIndex);
+  }
+
+  toggleScriptBytes(key: string): void {
+    this.showFullOpReturnPreview[key] = !this.showFullOpReturnPreview[key];
   }
 
   showSigInfo(txIndex: number, vindex: number, sig: SigInfo): void {
@@ -895,11 +923,12 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
     index: number
   ): void {
     const key = `${txIndex}-${type}-${index}`;
-    if (this.showTokenCopied[key]) return;
+    if (this.destroyed || this.showTokenCopied[key]) return;
     navigator.clipboard.writeText(tokenId).then(() => {
+      if (this.destroyed) return;
       this.showTokenCopied[key] = true;
       this.ref.markForCheck();
-      setTimeout(() => {
+      this.lifecycleTimers.schedule(() => {
         this.showTokenCopied[key] = false;
         this.ref.markForCheck();
       }, 1000);
@@ -907,6 +936,10 @@ export class TransactionsListComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
+    this.lifecycleTimers.destroy();
+
+    this.queryParamsSubscription?.unsubscribe();
     this.outspendsSubscription.unsubscribe();
     this.currencyChangeSubscription?.unsubscribe();
     this.networkSubscription.unsubscribe();

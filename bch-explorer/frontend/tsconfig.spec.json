@@ -2,14 +2,15 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "outDir": "./out-tsc/spec",
-    "types": ["node"],
+    "types": ["node", "@angular/localize"],
+    "typeRoots": ["./node_modules/@types", "./node_modules"],
     "paths": {
-      "@app/*": ["src/app/*"],
-      "@components/*": ["src/app/components/*"],
-      "@environments/*": ["src/environments/*"],
-      "@interfaces/*": ["src/app/interfaces/*"]
+      "@app/*": ["./src/app/*"],
+      "@components/*": ["./src/app/components/*"],
+      "@environments/*": ["./src/environments/*"],
+      "@interfaces/*": ["./src/app/interfaces/*"]
     }
   },
   "exclude": ["./cypress.config.ts", "node_modules", "dist", "cypress"],
-  "include": ["src/**/*.spec.ts", "src/**/*.d.ts"]
+  "include": ["./src/**/*.spec.ts", "./src/**/*.d.ts"]
 }

@@ -5,7 +5,6 @@ import {
   provideHttpClient,
   withInterceptorsFromDi,
 } from '@angular/common/http';
-import { BrowserAnimationsModule } from '@angular/platform-browser/animations';
 import { RouterModule } from '@angular/router';
 import { ZONE_SERVICE } from '@app/injection-tokens';
 import { App } from '@app/app';
@@ -23,6 +22,7 @@ import { ZoneService } from '@app/services/zone-shim.service';
 import { SharedModule } from '@app/shared/shared.module';
 import { StorageService } from '@app/services/storage.service';
 import { HttpCacheInterceptor } from '@app/services/http-cache.interceptor';
+import { GuardianChallengeInterceptor } from '@app/services/guardian-challenge.interceptor';
 import { LanguageService } from '@app/services/language.service';
 import { ThemeService } from '@app/services/theme.service';
 import { TimeService } from '@app/services/time.service';
@@ -59,6 +59,11 @@ const providers = [
   ServicesApiServices,
   PreloadService,
   { provide: HTTP_INTERCEPTORS, useClass: HttpCacheInterceptor, multi: true },
+  {
+    provide: HTTP_INTERCEPTORS,
+    useClass: GuardianChallengeInterceptor,
+    multi: true,
+  },
   { provide: ZONE_SERVICE, useClass: ZoneService },
 ];
 
@@ -67,7 +72,6 @@ const providers = [
   bootstrap: [App],
   imports: [
     BrowserModule,
-    BrowserAnimationsModule,
     SharedModule,
     RouterModule.forRoot(routes, {
       initialNavigation: 'enabledNonBlocking',

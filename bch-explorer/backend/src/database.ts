@@ -15,6 +15,7 @@ class DB {
     }
   }
   private pool: Pool | null = null;
+  private shuttingDown = false;
   private poolConfig: PoolOptions = {
     port: config.DATABASE.PORT,
     database: config.DATABASE.DATABASE,
@@ -22,6 +23,7 @@ class DB {
     password: config.DATABASE.PASSWORD,
     connectionLimit: config.DATABASE.POOL_SIZE,
     supportBigNumbers: true,
+    jsonStrings: true,
     timezone: '+00:00',
   };
 
@@ -86,7 +88,7 @@ class DB {
       });
     } else {
       try {
-        const pool = await this.getPool();
+        const pool = connection || (await this.getPool());
         return pool.query(query, params);
       } catch (e) {
         if (errorLogLevel !== 'silent') {
@@ -99,6 +101,53 @@ class DB {
         }
         throw e;
       }
+    }
+  }
+
+  public async $transaction<T>(work: (connection: PoolConnection) => Promise<T>, timeout = 0): Promise<T> {
+    let connection: PoolConnection | undefined;
+    let expired = false;
+    let timer: NodeJS.Timeout | undefined;
+    const run = async () => {
+      connection = await (await this.getPool()).getConnection();
+      // Pool acquisition may finish after the deadline. No transaction has started.
+      if (expired) {
+        connection.release();
+        throw new Error('Transaction expired while waiting for a connection');
+      }
+      try {
+        await connection.beginTransaction();
+        const result = await work(connection);
+        if (!expired) {
+          await connection.commit();
+        }
+        return result;
+      } catch (error) {
+        if (!expired) {
+          await connection.rollback();
+        }
+        throw error;
+      } finally {
+        if (!expired) {
+          connection.release();
+        }
+      }
+    };
+    if (timeout <= 0) {
+      return run();
+    }
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        expired = true;
+        // Never return a connection with an outstanding statement to the pool.
+        connection?.destroy();
+        reject(new Error(`Database transaction exceeded its ${timeout} ms deadline`));
+      }, timeout);
+    });
+    try {
+      return await Promise.race([run(), deadline]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -199,6 +248,7 @@ class DB {
   }
 
   private async getPool(): Promise<Pool> {
+    if (this.shuttingDown) throw new Error('Database is shutting down');
     if (this.pool === null) {
       this.pool = createPool(this.poolConfig);
       this.pool.on('connection', function (newConnection: PoolConnection) {
@@ -208,11 +258,13 @@ class DB {
     return this.pool;
   }
 
-  /**
-   * Close the database connection pool
-   * This should only be called when the application is shutting down
-   * or at the end of test suites
-   */
+  /** Permanently stop pool acquisition before closing application connections. */
+  public async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    await this.close();
+  }
+
+  /** Close the current pool, allowing tests to open a fresh pool later. */
   public async close(): Promise<void> {
     if (this.pool !== null) {
       await this.pool.end();

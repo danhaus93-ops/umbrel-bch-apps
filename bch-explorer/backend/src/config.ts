@@ -1,3 +1,5 @@
+// Load the deployment-selected JSON synchronously before exporting the config.
+// eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-var-requires
 const configFromFile = require(
   process.env.EXPLORER_CONFIG_FILE ? process.env.EXPLORER_CONFIG_FILE : '../explorer-config.json'
 );
@@ -23,6 +25,7 @@ interface IConfig {
     INDEXING_BLOCKS_AMOUNT: number;
     BLOCKS_SUMMARIES_INDEXING: boolean;
     GOGGLES_INDEXING: boolean;
+    BLOCK_SUMMARIES_PREVOUT_CACHE: boolean;
     USE_SECOND_NODE_FOR_MINFEE: boolean;
     EXTERNAL_ASSETS: string[];
     EXTERNAL_MAX_RETRY: number;
@@ -41,6 +44,12 @@ interface IConfig {
     DISK_CACHE_BLOCK_INTERVAL: number;
     PRICE_UPDATES_PER_HOUR: number;
     MAX_TRACKED_ADDRESSES: number;
+    MAX_BUFFERED_AMOUNT: number;
+    MAX_MESSAGE_SIZE: number;
+    MAX_TRACKED_TXS: number;
+    MSG_RATE_LIMIT: number;
+    MSG_RATE_WINDOW: number;
+    MAX_OUTSPENDS_OUTPUTS: number;
   };
   ELECTRUM: {
     HOST: string;
@@ -154,6 +163,7 @@ const defaults: IConfig = {
     INDEXING_BLOCKS_AMOUNT: 11000, // 0 = disable indexing, -1 = index all blocks
     BLOCKS_SUMMARIES_INDEXING: false,
     GOGGLES_INDEXING: false,
+    BLOCK_SUMMARIES_PREVOUT_CACHE: false,
     USE_SECOND_NODE_FOR_MINFEE: false,
     EXTERNAL_ASSETS: [],
     EXTERNAL_MAX_RETRY: 1,
@@ -161,10 +171,10 @@ const defaults: IConfig = {
     USER_AGENT: 'explorer',
     STDOUT_LOG_MIN_PRIORITY: 'debug',
     AUTOMATIC_POOLS_UPDATE: false,
-    POOLS_JSON_URL: 'https://gitlab.melroy.org/bitcoincash/mining-pools/-/raw/main/pools-v2.json',
-    POOLS_JSON_TREE_URL: 'https://gitlab.melroy.org/api/v4/projects/199/repository/tree',
+    POOLS_JSON_URL: 'https://raw.githubusercontent.com/BitcoinCash1/mining-pools/main/pools-v2.json',
+    POOLS_JSON_TREE_URL: 'https://api.github.com/repos/BitcoinCash1/mining-pools/git/trees/main',
     POOLS_UPDATE_DELAY: 604800, // in seconds, default is one week
-    POOLS_SOURCE: 'gitlab',
+    POOLS_SOURCE: 'github',
     AUDIT: false,
     RUST_GBT: true,
     LIMIT_GBT: false,
@@ -172,6 +182,13 @@ const defaults: IConfig = {
     DISK_CACHE_BLOCK_INTERVAL: 6,
     PRICE_UPDATES_PER_HOUR: 1,
     MAX_TRACKED_ADDRESSES: 1,
+    MAX_BUFFERED_AMOUNT: 15_000_000,
+    MAX_MESSAGE_SIZE: 100_000,
+    MAX_TRACKED_TXS: 500,
+    MSG_RATE_LIMIT: 200,
+    MSG_RATE_WINDOW: 10_000,
+    // Public request budget; zero keeps large BCH transactions unrestricted.
+    MAX_OUTSPENDS_OUTPUTS: 0,
   },
   ELECTRUM: {
     HOST: '127.0.0.1',
@@ -302,7 +319,7 @@ class Config implements IConfig {
   }
 
   merge = (...objects: object[]): IConfig => {
-    // @ts-ignore
+    // @ts-expect-error -- The merged defaults provide the complete config shape.
     return objects.reduce((prev, next) => {
       Object.keys(prev).forEach((key) => {
         Object.assign(next[key], prev[key]);

@@ -112,6 +112,12 @@ input[type="checkbox"].form-control {
   --active-bg: #{$active-bg};
   --hover-bg: #{$hover-bg};
   --fg: #{$fg};
+
+  --script-byte-nul: #a0a9ba;
+  --script-byte-printable: #67d5f0;
+  --script-byte-whitespace: #78dc9c;
+  --script-byte-control: #efa1de;
+  --script-byte-non-ascii: #f2c56d;
   --nav-bg: #{$nav-bg};
   --nav-icon: #fff;
   --nav-shadow: #000;

@@ -230,6 +230,39 @@ td.amount.large {
   }
 }
 
+.token-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem 0.5rem;
+  min-width: 0;
+  white-space: normal;
+
+  app-token-nft {
+    flex-shrink: 0;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  @media (min-width: 992px) {
+    // Use a small part of the amount column's empty left edge before wrapping.
+    width: calc(100% + 2rem);
+
+    // Inputs lose another column to signature data. Give that space back, but
+    // cap it below the width at which long commitments could overlap amounts.
+    .table-tx-vin & {
+      width: min(calc(100% + 2.5rem), 280px);
+    }
+  }
+}
+
+@media (max-width: 576px) {
+  .token-amount {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .extra-info {
   display: none;
   @media (min-width: 576px) {
@@ -437,4 +470,45 @@ h2 {
   box-shadow: 0 0.5rem 1rem -0.5rem #000;
   z-index: 1000;
   opacity: 0.95;
+}
+
+.transaction-block-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.45rem;
+  padding-block: 0.85rem 0.4rem;
+  margin: 0;
+  scroll-margin-top: 8rem;
+  font-size: 1rem;
+
+  small {
+    font-size: 0.8rem;
+    font-weight: normal;
+    margin-inline-start: 0.25rem;
+  }
+}
+
+.transaction-block-cube {
+  width: 1rem;
+  height: 1rem;
+  background: var(--secondary);
+  box-shadow:
+    -2px -2px var(--block-top),
+    inset 0 -2px var(--primary);
+  margin-inline-end: 0.2rem;
+
+  &.pending {
+    box-shadow: -2px -2px var(--block-top);
+  }
+}
+
+.script-byte-button {
+  border: 0;
+  color: var(--fg);
+
+  &:focus-visible {
+    outline: 2px solid var(--fg);
+    outline-offset: 2px;
+  }
 }

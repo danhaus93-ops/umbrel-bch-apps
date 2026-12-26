@@ -1,3 +1,4 @@
+import { parseNonnegativeInteger } from '../../utils/api';
 import { Application, Request, Response } from 'express';
 import config from '../../config';
 import logger from '../../logger';
@@ -12,6 +13,7 @@ import { handleError } from '../../utils/api';
 import { getAsertAnchorHeight } from '../difficulty-adjustment';
 
 class MiningRoutes {
+  private static readonly MAX_REWARD_BLOCKS = 52_560;
   private static readonly VALID_INTERVALS = ['24h', '3d', '1w', '1m', '3m', '6m', '1y', '2y', '3y', '4y', 'all'];
 
   public initRoutes(app: Application) {
@@ -30,6 +32,10 @@ class MiningRoutes {
       .get(config.EXPLORER.API_URL_PREFIX + 'mining/blocks/fees', this.$getBlockFeesTimespan)
       .get(config.EXPLORER.API_URL_PREFIX + 'mining/blocks/rewards/:interval', this.$getHistoricalBlockRewards)
       .get(config.EXPLORER.API_URL_PREFIX + 'mining/blocks/fee-rates/:interval', this.$getHistoricalBlockFeeRates)
+      .get(
+        config.EXPLORER.API_URL_PREFIX + 'mining/blocks/fee-rates/:interval/precise',
+        this.$getHistoricalBlockFeeRatesPrecise
+      )
       .get(config.EXPLORER.API_URL_PREFIX + 'mining/blocks/sizes/:interval', this.$getHistoricalBlockSize)
       .get(config.EXPLORER.API_URL_PREFIX + 'mining/blocks/timestamps/:interval', this.$getHistoricalBlockTimeDiffs)
       .get(config.EXPLORER.API_URL_PREFIX + 'mining/blocks/tx-counts/:interval', this.$getHistoricalBlockTxCounts)
@@ -95,10 +101,17 @@ class MiningRoutes {
   private async $getPool(req: Request, res: Response): Promise<void> {
     try {
       const stats = await mining.$getPoolStat(req.params.slug);
-      res.header('Pragma', 'public');
-      res.header('Cache-control', 'public');
-      res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
-      res.json(stats);
+      if (stats.cacheable) {
+        res.header('Pragma', 'public');
+        res.header('Cache-control', 'public');
+        res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
+      } else {
+        // A failed RPC lookup must not outlive recovery in browser or proxy caches.
+        res.header('Cache-control', 'no-store');
+        res.removeHeader('Expires');
+        res.removeHeader('Pragma');
+      }
+      res.json(stats.value);
     } catch (e) {
       if (e instanceof Error && e.message.indexOf('This mining pool does not exist') > -1) {
         handleError(req, res, 404, e.message);
@@ -109,11 +122,13 @@ class MiningRoutes {
   }
 
   private async $getPoolBlocks(req: Request, res: Response) {
+    const height = req.params.height === undefined ? undefined : MiningRoutes.parseBlockHeight(req.params.height);
+    if (height === null) {
+      handleError(req, res, 400, 'Invalid block height');
+      return;
+    }
     try {
-      const poolBlocks = await BlocksRepository.$getBlocksByPool(
-        req.params.slug,
-        req.params.height === undefined ? undefined : parseInt(req.params.height, 10)
-      );
+      const poolBlocks = await BlocksRepository.$getBlocksByPool(req.params.slug, height);
       res.header('Pragma', 'public');
       res.header('Cache-control', 'public');
       res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
@@ -159,11 +174,15 @@ class MiningRoutes {
     try {
       const stats = await mining.$getPoolsStats(interval);
       const blockCount = await BlocksRepository.$blockCount(null, null);
-      res.header('Pragma', 'public');
-      res.header('Cache-control', 'public');
+      if (stats.cacheable) {
+        res.header('Pragma', 'public');
+        res.header('Cache-control', 'public');
+        res.setHeader('Expires', new Date(Date.now() + MiningRoutes.getExpiresMsForInterval(interval)).toUTCString());
+      } else {
+        res.header('Cache-control', 'no-store');
+      }
       res.header('X-total-count', blockCount.toString());
-      res.setHeader('Expires', new Date(Date.now() + MiningRoutes.getExpiresMsForInterval(interval)).toUTCString());
-      res.json(stats);
+      res.json(stats.value);
     } catch (e) {
       handleError(req, res, 500, 'Failed to get pools');
     }
@@ -261,16 +280,13 @@ class MiningRoutes {
 
   private async $getBlockFeesTimespan(req: Request, res: Response) {
     try {
-      if (!parseInt(req.query.from as string, 10) || !parseInt(req.query.to as string, 10)) {
-        throw new Error('Invalid timestamp range');
+      const from = parseNonnegativeInteger(req.query.from, 253402300799);
+      const to = parseNonnegativeInteger(req.query.to, 253402300799);
+      if (from === null || to === null || from > to) {
+        handleError(req, res, 400, 'Invalid timestamp range');
+        return;
       }
-      if (parseInt(req.query.from as string, 10) > parseInt(req.query.to as string, 10)) {
-        throw new Error('from must be less than to');
-      }
-      const blockFees = await mining.$getBlockFeesTimespan(
-        parseInt(req.query.from as string, 10),
-        parseInt(req.query.to as string, 10)
-      );
+      const blockFees = await mining.$getBlockFeesTimespan(from, to);
       res.header('Pragma', 'public');
       res.header('Cache-control', 'public');
       res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
@@ -315,6 +331,25 @@ class MiningRoutes {
       res.json(blockFeeRates);
     } catch (e) {
       handleError(req, res, 500, 'Failed to get historical block fee rates');
+    }
+  }
+
+  private async $getHistoricalBlockFeeRatesPrecise(req: Request, res: Response) {
+    const interval = req.params.interval;
+    if (!MiningRoutes.validateInterval(req, res)) {
+      return;
+    }
+
+    try {
+      const blockFeeRates = await mining.$getHistoricalBlockFeeRates(interval, true);
+      const blockCount = await BlocksRepository.$blockCount(null, null);
+      res.header('Pragma', 'public');
+      res.header('Cache-control', 'public');
+      res.header('X-total-count', blockCount.toString());
+      res.setHeader('Expires', new Date(Date.now() + MiningRoutes.getExpiresMsForInterval(interval)).toUTCString());
+      res.json(blockFeeRates);
+    } catch (e) {
+      handleError(req, res, 500, 'Failed to get precise historical block fee rates');
     }
   }
 
@@ -429,8 +464,13 @@ class MiningRoutes {
   }
 
   private async $getRewardStats(req: Request, res: Response) {
+    const blockCount = parseNonnegativeInteger(req.params.blockCount, MiningRoutes.MAX_REWARD_BLOCKS);
+    if (!blockCount) {
+      handleError(req, res, 400, `Block count must be an integer from 1 through ${MiningRoutes.MAX_REWARD_BLOCKS}`);
+      return;
+    }
     try {
-      const response = await mining.$getRewardStats(parseInt(req.params.blockCount, 10));
+      const response = await mining.$getRewardStats(blockCount);
       res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
       res.json(response);
     } catch (e) {
@@ -484,7 +524,8 @@ class MiningRoutes {
       const nowPlus1day = Math.floor(Date.now() / 1000) + 60 * 60 * 24;
       // Prevent non-integers that are not seconds
       if (!/^[1-9][0-9]*$/.test(req.params.timestamp) || timestamp > nowPlus1day) {
-        throw new Error(`Invalid timestamp, value must be Unix seconds`);
+        handleError(req, res, 400, 'Invalid timestamp, value must be Unix seconds');
+        return;
       }
       const result = await BlocksRepository.$getBlockHeightFromTimestamp(timestamp);
       res.header('Pragma', 'public');
@@ -496,12 +537,19 @@ class MiningRoutes {
     }
   }
 
+  private static parseBlockHeight(height: string): number | null {
+    return height.length <= 10 ? parseNonnegativeInteger(height) : null;
+  }
+
   private async $getBlockAuditScores(req: Request, res: Response) {
+    const requestedHeight =
+      req.params.height === undefined ? undefined : MiningRoutes.parseBlockHeight(req.params.height);
+    if (requestedHeight === null) {
+      handleError(req, res, 400, 'Invalid block height');
+      return;
+    }
     try {
-      let height = req.params.height === undefined ? undefined : parseInt(req.params.height, 10);
-      if (height == null) {
-        height = await BlocksRepository.$mostRecentBlockHeight();
-      }
+      const height = requestedHeight ?? (await BlocksRepository.$mostRecentBlockHeight());
       res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
       res.json(await BlocksAuditsRepository.$getBlockAuditScores(height, height - 15));
     } catch (e) {
@@ -567,8 +615,30 @@ class MiningRoutes {
         return;
       }
 
-      // Get ASERT blocks data
-      const asertBlocks = await mining.$getAsertBlocks(blockHeight);
+      // Optional inclusive Unix-second bounds preserve existing height-only callers.
+      // Reject arrays, partial numbers and timestamps beyond year 9999.
+      const bounds = [req.query.fromTimestamp, req.query.toTimestamp];
+      if (
+        bounds.some(
+          (value) =>
+            value !== undefined &&
+            (typeof value !== 'string' ||
+              !/^\d+$/.test(value) ||
+              !Number.isSafeInteger(Number(value)) ||
+              Number(value) > 253402300799)
+        )
+      ) {
+        handleError(req, res, 400, 'Invalid timestamp parameter');
+        return;
+      }
+      const fromTimestamp = req.query.fromTimestamp === undefined ? undefined : Number(req.query.fromTimestamp);
+      const toTimestamp = req.query.toTimestamp === undefined ? undefined : Number(req.query.toTimestamp);
+      if (fromTimestamp !== undefined && toTimestamp !== undefined && fromTimestamp > toTimestamp) {
+        handleError(req, res, 400, 'fromTimestamp must not exceed toTimestamp');
+        return;
+      }
+      // Get ASERT history; filter timestamps before downsampling the selected range.
+      const asertBlocks = await mining.$getAsertBlocks(blockHeight, fromTimestamp, toTimestamp);
 
       // Set cache headers
       res.header('Pragma', 'public');

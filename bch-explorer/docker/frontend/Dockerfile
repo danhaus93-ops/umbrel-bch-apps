@@ -1,7 +1,10 @@
 # Re-authored for PUBLIC base images.
-# Original builder base: registry.melroy.org/melroy/docker-images/debian-pnpm:24.15.0-trixie (dead registry)
-# Node.js 24.24.0: the December 9 2026 security release, pinned by digest
-FROM node:24.24.0-trixie@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5 AS builder
+# Original builder base: registry.melroy.org/melroy/docker-images/debian-pnpm:26.13.1-trixie
+# (its registry can't be reached from GitHub).
+# Node.js 26.15.1: newer than the December 9 2026 security release (26.15.0; upstream's
+# 26.13.1 is older), pinned by digest
+# (built on the machine's own processor: the web page is the same for all of them)
+FROM --platform=$BUILDPLATFORM node:26.15.1-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21 AS builder
 
 ARG commitHash
 ENV DOCKER_COMMIT_HASH=${commitHash}
@@ -9,8 +12,8 @@ ENV CYPRESS_INSTALL_BINARY=0
 ENV NODE_ENV=production
 ENV SKIP_SYNC=1
 
-# pnpm 11.1.3 comes from the repo's "packageManager" field via corepack
-RUN corepack enable
+# pnpm as package.json asks for it (Node 26 no longer brings corepack)
+RUN npm install -g pnpm@12.21.0
 
 WORKDIR /build
 COPY . .
@@ -19,15 +22,15 @@ RUN cp explorer-frontend-config.sample.json explorer-frontend-config.json
 RUN pnpm install
 RUN pnpm build
 
-FROM nginx:1.29.4-alpine
+FROM nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 
 WORKDIR /patch
 
-COPY --from=builder /build/entrypoint.sh .
-COPY --from=builder /build/wait-for .
+COPY entrypoint.sh .
+COPY wait-for .
 COPY --from=builder /build/dist/explorer /var/www/explorer
-COPY --from=builder /build/nginx.conf /etc/nginx/
-COPY --from=builder /build/nginx-explorer.conf /etc/nginx/conf.d/
+COPY nginx.conf /etc/nginx/
+COPY nginx-explorer.conf /etc/nginx/conf.d/
 
 RUN chmod +x /patch/entrypoint.sh
 RUN chmod +x /patch/wait-for

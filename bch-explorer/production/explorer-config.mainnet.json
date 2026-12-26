@@ -15,7 +15,7 @@
     "GOGGLES_INDEXING": true,
     "AUTOMATIC_POOLS_UPDATE": true,
     "POOLS_UPDATE_DELAY": 3600,
-    "POOLS_SOURCE": "gitlab",
+    "POOLS_SOURCE": "github",
     "AUDIT": true,
     "RUST_GBT": true,
     "USE_SECOND_NODE_FOR_MINFEE": true,
@@ -24,7 +24,7 @@
     "PRICE_UPDATES_PER_HOUR": 12,
     "MAX_TRACKED_ADDRESSES": 10
   },
-  "SYSLOG" : {
+  "SYSLOG": {
     "MIN_PRIORITY": "debug"
   },
   "CORE_RPC": {

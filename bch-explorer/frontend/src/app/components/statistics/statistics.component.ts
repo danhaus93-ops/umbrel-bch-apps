@@ -1,15 +1,24 @@
+import { loadStatistics$ } from '@app/shared/statistics-stream';
+import { Subject, combineLatest } from 'rxjs';
 import {
   Component,
   OnInit,
+  OnDestroy,
   LOCALE_ID,
   Inject,
   ViewChild,
   ElementRef,
+  ChangeDetectorRef,
 } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { UntypedFormGroup, UntypedFormBuilder } from '@angular/forms';
-import { of, merge } from 'rxjs';
-import { switchMap } from 'rxjs/operators';
+import {
+  switchMap,
+  startWith,
+  distinctUntilChanged,
+  takeUntil,
+  filter,
+} from 'rxjs/operators';
 
 import { OptimizedMempoolStats } from '@interfaces/node-api.interface';
 import { WebsocketService } from '@app/services/websocket.service';
@@ -28,7 +37,9 @@ import { IncomingTransactionsGraphComponent } from '@components/incoming-transac
   styleUrls: ['./statistics.component.scss'],
   standalone: false,
 })
-export class StatisticsComponent implements OnInit {
+export class StatisticsComponent implements OnInit, OnDestroy {
+  private readonly destroy$ = new Subject<void>();
+  statsError: unknown;
   @ViewChild('mempoolgraph') mempoolGraph: MempoolGraphComponent;
   @ViewChild('incominggraph') incomingGraph: IncomingTransactionsGraphComponent;
 
@@ -63,7 +74,8 @@ export class StatisticsComponent implements OnInit {
     private apiService: ApiService,
     public stateService: StateService,
     private seoService: SeoService,
-    private storageService: StorageService
+    private storageService: StorageService,
+    private cdr: ChangeDetectorRef // Injected to manually trigger UI updates
   ) {}
 
   ngOnInit() {
@@ -75,9 +87,14 @@ export class StatisticsComponent implements OnInit {
     this.seoService.setDescription(
       $localize`See mempool size (in MB) and transactions per second (in B/s) visualized over time.`
     );
-    this.stateService.networkChanged$.subscribe(
-      (network) => (this.network = network)
-    );
+
+    this.stateService.networkChanged$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe((network) => {
+        this.network = network;
+        this.cdr.markForCheck();
+      });
+
     this.graphWindowPreference = this.storageService.getValue(
       'graphWindowPreference'
     )
@@ -90,93 +107,94 @@ export class StatisticsComponent implements OnInit {
       dateSpan: this.graphWindowPreference,
     });
 
-    this.route.fragment.subscribe((fragment) => {
-      if (
-        [
-          '2h',
-          '24h',
-          '3d',
-          '1w',
-          '1m',
-          '3m',
-          '6m',
-          '1y',
-          '2y',
-          '3y',
-          '4y',
-          'all',
-        ].indexOf(fragment) > -1
-      ) {
-        this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
-          emitEvent: false,
-        });
-      } else {
-        this.radioGroupForm.controls['dateSpan'].setValue('2h', {
-          emitEvent: false,
-        });
+    // 1. Listen for URL fragments and update the form state (allows API trigger)
+    this.route.fragment.pipe(takeUntil(this.destroy$)).subscribe((fragment) => {
+      const validSpans = [
+        '2h',
+        '24h',
+        '3d',
+        '1w',
+        '1m',
+        '3m',
+        '6m',
+        '1y',
+        '2y',
+        '3y',
+        '4y',
+        'all',
+      ];
+      const targetSpan = validSpans.includes(fragment) ? fragment : '2h';
+
+      if (this.radioGroupForm.controls['dateSpan'].value !== targetSpan) {
+        this.radioGroupForm.controls['dateSpan'].setValue(targetSpan);
       }
     });
 
-    merge(of(''), this.radioGroupForm.controls['dateSpan'].valueChanges)
+    combineLatest([
+      this.radioGroupForm.controls['dateSpan'].valueChanges.pipe(
+        startWith(this.radioGroupForm.controls['dateSpan'].value),
+        distinctUntilChanged()
+      ),
+      this.stateService.connectionState$.pipe(
+        distinctUntilChanged(),
+        filter((state, index) => index === 0 || state === 2)
+      ),
+    ])
       .pipe(
         switchMap(() => {
-          this.timespan = this.radioGroupForm.controls['dateSpan'].value;
-          this.isLoading = true;
-          if (this.radioGroupForm.controls['dateSpan'].value === '2h') {
-            this.websocketService.want(['blocks', 'live-2h-chart']);
-            return this.apiService.list2HStatistics$();
-          }
-          this.websocketService.want(['blocks']);
-          if (this.radioGroupForm.controls['dateSpan'].value === '24h') {
-            return this.apiService.list24HStatistics$();
-          }
-          if (this.radioGroupForm.controls['dateSpan'].value === '3d') {
-            return this.apiService.list3DStatistics$();
-          }
-          if (this.radioGroupForm.controls['dateSpan'].value === '1w') {
-            return this.apiService.list1WStatistics$();
-          }
-          if (this.radioGroupForm.controls['dateSpan'].value === '1m') {
-            return this.apiService.list1MStatistics$();
-          }
-          if (this.radioGroupForm.controls['dateSpan'].value === '3m') {
-            return this.apiService.list3MStatistics$();
-          }
-          if (this.radioGroupForm.controls['dateSpan'].value === '6m') {
-            return this.apiService.list6MStatistics$();
-          }
-          if (this.radioGroupForm.controls['dateSpan'].value === '1y') {
-            return this.apiService.list1YStatistics$();
-          }
-          if (this.radioGroupForm.controls['dateSpan'].value === '2y') {
-            return this.apiService.list2YStatistics$();
-          }
-          if (this.radioGroupForm.controls['dateSpan'].value === '3y') {
-            return this.apiService.list3YStatistics$();
-          }
-          if (this.radioGroupForm.controls['dateSpan'].value === '4y') {
-            return this.apiService.list4YStatistics$();
-          }
-          if (this.radioGroupForm.controls['dateSpan'].value === 'all') {
-            return this.apiService.listAllTimeStatistics$();
-          }
-          return this.apiService.list2HStatistics$();
-        })
+          const timespan = this.radioGroupForm.controls['dateSpan'].value;
+          this.timespan = timespan;
+          this.websocketService.want(
+            timespan === '2h' ? ['blocks', 'live-2h-chart'] : ['blocks']
+          );
+          return loadStatistics$(
+            () => this.requestStatistics(timespan),
+            timespan === '2h' ? this.stateService.live2Chart$ : undefined
+          );
+        }),
+        takeUntil(this.destroy$)
       )
-      .subscribe((mempoolStats: any) => {
-        this.mempoolStats = mempoolStats;
-        this.handleNewMempoolData(this.mempoolStats.concat([]));
-        this.isLoading = false;
+      .subscribe(({ data, error, loading }) => {
+        this.mempoolStats = data?.map((sample) => ({ ...sample })) ?? [];
+        this.statsError = error;
+        this.isLoading = loading;
+        this.handleNewMempoolData([...this.mempoolStats]);
+        this.cdr.markForCheck();
       });
+  }
 
-    this.stateService.live2Chart$.subscribe((mempoolStats) => {
-      this.mempoolStats.unshift(mempoolStats);
-      this.mempoolStats = this.mempoolStats.slice(
-        0,
-        this.mempoolStats.length - 1
-      );
-      this.handleNewMempoolData(this.mempoolStats.concat([]));
-    });
+  private requestStatistics(timespan: string) {
+    switch (timespan) {
+      case '24h':
+        return this.apiService.list24HStatistics$();
+      case '3d':
+        return this.apiService.list3DStatistics$();
+      case '1w':
+        return this.apiService.list1WStatistics$();
+      case '1m':
+        return this.apiService.list1MStatistics$();
+      case '3m':
+        return this.apiService.list3MStatistics$();
+      case '6m':
+        return this.apiService.list6MStatistics$();
+      case '1y':
+        return this.apiService.list1YStatistics$();
+      case '2y':
+        return this.apiService.list2YStatistics$();
+      case '3y':
+        return this.apiService.list3YStatistics$();
+      case '4y':
+        return this.apiService.list4YStatistics$();
+      case 'all':
+        return this.apiService.listAllTimeStatistics$();
+      default:
+        return this.apiService.list2HStatistics$();
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
   }
 
   handleNewMempoolData(mempoolStats: OptimizedMempoolStats[]) {

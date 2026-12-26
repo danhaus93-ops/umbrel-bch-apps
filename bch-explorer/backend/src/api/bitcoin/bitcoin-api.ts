@@ -1,4 +1,5 @@
-import { AbstractBitcoinApi } from './bitcoin-api-abstract-factory';
+import { AddressMempoolSummary, AddressPageMetadata, AddressCountPage } from './address-pagination';
+import { AbstractBitcoinApi, BlockTransactionFetchOptions } from './bitcoin-api-abstract-factory';
 import { IBitcoinApi, SubmitPackageResult, TestMempoolAcceptResult } from './bitcoin-api.interface';
 import { IPublicApi } from './public-api.interface';
 import blocks from '../blocks';
@@ -6,6 +7,13 @@ import mempool from '../mempool';
 import { VerboseTransactionExtended } from '../../mempool.interfaces';
 import transactionUtils from '../transaction-utils';
 import { Common } from '../common';
+
+import { PrevoutCache, PrevoutResolver } from './prevout-cache';
+import type { Client } from '../../rpc-api';
+import shutdown from '../../utils/shutdown';
+
+// In regtest, eight cut outspends latency while limiting the impact on other RPCs under saturation.
+const OUTSPENDS_BATCH_SIZE = 8;
 
 class BitcoinApi implements AbstractBitcoinApi {
   private rawMempoolCache: IBitcoinApi.RawMempool | null = null;
@@ -68,8 +76,9 @@ class BitcoinApi implements AbstractBitcoinApi {
         }
         return this.$convertTransaction(transaction, addPrevout, lazyPrevouts);
       })
-      .catch((e: Error) => {
-        if (e.message.startsWith('The genesis block coinbase')) {
+      .catch((e: unknown) => {
+        const message = (e as { message?: unknown } | null)?.message;
+        if (typeof message === 'string' && message.startsWith('The genesis block coinbase')) {
           return this.$returnCoinbaseTransaction();
         }
         throw e;
@@ -124,21 +133,37 @@ class BitcoinApi implements AbstractBitcoinApi {
     return this.bitcoindClient.getBlock(hash, 1).then((rpcBlock: IBitcoinApi.Block) => rpcBlock.tx);
   }
 
-  async $getTxsForBlock(hash: string): Promise<IPublicApi.VerboseTransaction[]> {
+  async $getTxsForBlock(
+    hash: string,
+    _fallbackToCore = false,
+    options: BlockTransactionFetchOptions = {}
+  ): Promise<IPublicApi.VerboseTransaction[]> {
     // This is using the convertTransaction with requires verbosity 2 + patterns
     const verboseBlock: IBitcoinApi.VerboseBlock = await this.bitcoindClient.getBlock(hash, 2, true);
+    const cache =
+      options.reusePrevouts === true && verboseBlock.confirmations !== -1
+        ? new PrevoutCache(
+            verboseBlock,
+            async (id) => this.$getRawTransaction(id, false, false) as Promise<IPublicApi.VerboseTransaction>
+          )
+        : undefined;
+    const resolver = cache?.eligible ? cache.resolve : undefined;
     const transactions: IPublicApi.VerboseTransaction[] = [];
-    for (const tx of verboseBlock.tx) {
-      const converted = await this.$convertTransaction(tx, true, false, verboseBlock.confirmations === -1);
-      converted.status = {
-        confirmed: true,
-        block_height: verboseBlock.height,
-        block_hash: hash,
-        block_time: verboseBlock.time,
-      };
-      transactions.push(converted);
+    try {
+      for (const tx of verboseBlock.tx) {
+        const converted = await this.$convertTransaction(tx, true, false, verboseBlock.confirmations === -1, resolver);
+        converted.status = {
+          confirmed: true,
+          block_height: verboseBlock.height,
+          block_hash: hash,
+          block_time: verboseBlock.time,
+        };
+        transactions.push(converted);
+      }
+      return transactions;
+    } finally {
+      cache?.clear();
     }
-    return transactions;
   }
 
   $getRawBlock(hash: string): Promise<Buffer> {
@@ -160,6 +185,35 @@ class BitcoinApi implements AbstractBitcoinApi {
     }
 
     return this.bitcoindClient.getBlock(hash).then((block: IBitcoinApi.Block) => BitcoinApi.convertBlock(block));
+  }
+
+  async $getAddressMempoolSummary(_target: string, _scriptHash = false): Promise<AddressMempoolSummary> {
+    throw Object.assign(new Error('Address mempool summary requires Electrum'), { status: 405 });
+  }
+
+  async $getAddressSummary(
+    _target: string,
+    _scriptHash = false
+  ): Promise<{ address: string; confirmedBalance: number; pendingBalance: number; electrum: true }> {
+    throw Object.assign(new Error('Address pagination requires Electrum'), { status: 405 });
+  }
+
+  async $getAddressPage(
+    _target: string,
+    _scriptHash = false,
+    _cursor?: string,
+    _signal?: AbortSignal
+  ): Promise<AddressPageMetadata & { transactions: IPublicApi.VerboseTransaction[] }> {
+    throw Object.assign(new Error('Address pagination requires Electrum'), { status: 405 });
+  }
+
+  async $getAddressCount(
+    _target: string,
+    _scriptHash = false,
+    _cursor?: string,
+    _signal?: AbortSignal
+  ): Promise<AddressCountPage> {
+    throw Object.assign(new Error('Address pagination requires Electrum'), { status: 405 });
   }
 
   $getAddress(address: string): Promise<IPublicApi.Address> {
@@ -243,28 +297,50 @@ class BitcoinApi implements AbstractBitcoinApi {
     return this.bitcoindClient.submitPackage(rawTransactions, allowhighfees);
   }
 
-  async $getOutspends(txId: string): Promise<IPublicApi.Outspend[]> {
-    const outSpends: IPublicApi.Outspend[] = [];
+  /**
+   * Return the spent status of each output in transaction order.
+   * @param maxOutputs - Remaining request budget, checked before any output lookup.
+   * @throws If the transaction exceeds the budget or any required RPC fails.
+   */
+  async $getOutspends(txId: string, maxOutputs = Infinity): Promise<IPublicApi.Outspend[]> {
     const tx = (await this.$getRawTransaction(txId, false, false)) as IPublicApi.Transaction;
-    for (let i = 0; i < tx.vout.length; i++) {
-      if (tx.status && tx.status.block_height === 0) {
-        outSpends.push({
-          spent: false,
-        });
-      } else {
-        const txOut = await this.bitcoindClient.getTxOut(txId, i);
-        outSpends.push({
-          spent: txOut === null,
-        });
+    const outputCount = tx.vout.length;
+    if (outputCount > maxOutputs) {
+      throw new Error('Too many outputs requested');
+    }
+    if (tx.status?.block_height === 0) {
+      return Array.from({ length: outputCount }, () => ({ spent: false }));
+    }
+
+    const client: Pick<Client, 'getTxOut' | 'batch'> = this.bitcoindClient;
+    const outSpends: IPublicApi.Outspend[] = [];
+    for (let start = 0; start < outputCount; start += OUTSPENDS_BATCH_SIZE) {
+      const length = Math.min(OUTSPENDS_BATCH_SIZE, outputCount - start);
+      if (length === 1) {
+        const txOut = await client.getTxOut(txId, start);
+        outSpends.push({ spent: txOut === null });
+        continue;
+      }
+
+      const calls = Array.from({ length }, (_, i) => ({ method: 'gettxout', params: [txId, start + i] }));
+      // BCHN runs the output lookups serially within the batch.
+      const outcomes = await client.batch(calls, { timeoutPerCall: true, signal: shutdown.signal });
+      for (const outcome of outcomes) {
+        if (!outcome.ok) {
+          throw outcome.error;
+        }
+        outSpends.push({ spent: outcome.result === null });
       }
     }
     return outSpends;
   }
 
-  async $getBatchedOutspends(txId: string[]): Promise<IPublicApi.Outspend[][]> {
+  async $getBatchedOutspends(txId: string[], maxOutputs = Infinity): Promise<IPublicApi.Outspend[][]> {
     const outspends: IPublicApi.Outspend[][] = [];
+    let remainingOutputs = maxOutputs;
     for (const tx of txId) {
-      const outspend = await this.$getOutspends(tx);
+      const outspend = await this.$getOutspends(tx, remainingOutputs);
+      remainingOutputs -= outspend.length;
       outspends.push(outspend);
     }
     return outspends;
@@ -301,7 +377,8 @@ class BitcoinApi implements AbstractBitcoinApi {
     transaction: IBitcoinApi.VerboseTransaction,
     addPrevout: boolean,
     lazyPrevouts = false,
-    allowMissingPrevouts = false
+    allowMissingPrevouts = false,
+    prevoutResolver?: PrevoutResolver
   ): Promise<IPublicApi.VerboseTransaction> {
     let publicTransaction: IPublicApi.VerboseTransaction = {
       txid: transaction.txid,
@@ -314,51 +391,38 @@ class BitcoinApi implements AbstractBitcoinApi {
       status: { confirmed: false },
     };
 
-    publicTransaction.vin = transaction.vin.map(
-      (vin): IPublicApi.VerboseVin => ({
-        txid: vin.txid || '',
-        vout: vin.vout || 0,
-        value: vin.value ? Math.round(vin.value * 100000000) : null,
-        is_coinbase: !!vin.coinbase,
-        prevout: null,
-        scriptsig: (vin.scriptSig && vin.scriptSig.hex) || vin.coinbase || '',
-        scriptsig_asm: vin.scriptSig
-          ? transactionUtils.convertScriptSigAsm(vin.scriptSig.hex)
-          : vin.coinbase
-            ? transactionUtils.convertScriptSigAsm(vin.coinbase)
-            : '',
-        inner_redeemscript_asm: vin.scriptSig?.redeemScript ? vin.scriptSig.redeemScript.asm : '',
-        scriptsig_byte_code_pattern: vin.scriptSig?.byteCodePattern?.pattern || '',
-        scriptsig_byte_code: vin.scriptSig?.byteCodePattern?.data || [],
-        scriptpubkey: (vin.scriptPubKey && vin.scriptPubKey.hex) || '',
-        scriptpubkey_address: vin.scriptPubKey && vin.scriptPubKey.address ? vin.scriptPubKey.address : '',
-        scriptpubkey_asm: vin.scriptPubKey?.asm ? transactionUtils.convertScriptSigAsm(vin.scriptPubKey.hex) : '', // TODO: Why would you call convertScriptSigAsm, if you already have the asm?
-        scriptpubkey_type: vin.scriptPubKey ? this.translateScriptPubKeyType(vin.scriptPubKey.type) : '',
-        scriptpubkey_byte_code_pattern: vin.scriptPubKey?.byteCodePattern?.pattern || '',
-        scriptpubkey_byte_code: vin.scriptPubKey?.byteCodePattern?.data || [],
-        sequence: vin.sequence,
-        ...(vin.tokenData?.category !== undefined && { token_category: vin.tokenData.category }),
-        ...(vin.tokenData?.amount !== undefined && { token_amount: vin.tokenData.amount }),
-        ...(vin.tokenData?.nft?.capability !== undefined && { token_nft_capability: vin.tokenData.nft.capability }),
-        ...(vin.tokenData?.nft?.commitment !== undefined && { token_nft_commitment: vin.tokenData.nft.commitment }),
-      })
-    );
+    publicTransaction.vin = transaction.vin.map((vin): IPublicApi.VerboseVin => ({
+      txid: vin.txid || '',
+      vout: vin.vout || 0,
+      value: vin.value ? Math.round(vin.value * 100000000) : null,
+      is_coinbase: !!vin.coinbase,
+      prevout: null,
+      scriptsig: (vin.scriptSig && vin.scriptSig.hex) || vin.coinbase || '',
+      scriptsig_asm: vin.scriptSig
+        ? transactionUtils.convertScriptSigAsm(vin.scriptSig.hex)
+        : vin.coinbase
+          ? transactionUtils.convertScriptSigAsm(vin.coinbase)
+          : '',
+      inner_redeemscript_asm: vin.scriptSig?.redeemScript ? vin.scriptSig.redeemScript.asm : '',
+      scriptsig_byte_code_pattern: vin.scriptSig?.byteCodePattern?.pattern || '',
+      scriptsig_byte_code: vin.scriptSig?.byteCodePattern?.data || [],
+      scriptpubkey: (vin.scriptPubKey && vin.scriptPubKey.hex) || '',
+      scriptpubkey_address: vin.scriptPubKey && vin.scriptPubKey.address ? vin.scriptPubKey.address : '',
+      scriptpubkey_asm:
+        vin.scriptPubKey?.asm && typeof vin.scriptPubKey.hex === 'string'
+          ? transactionUtils.convertScriptSigAsm(vin.scriptPubKey.hex)
+          : '', // Decode hex to preserve the API opcode names and explicit push-data markers.
+      scriptpubkey_type: vin.scriptPubKey ? this.translateScriptPubKeyType(vin.scriptPubKey.type) : '',
+      scriptpubkey_byte_code_pattern: vin.scriptPubKey?.byteCodePattern?.pattern || '',
+      scriptpubkey_byte_code: vin.scriptPubKey?.byteCodePattern?.data || [],
+      sequence: vin.sequence,
+      ...(vin.tokenData?.category !== undefined && { token_category: vin.tokenData.category }),
+      ...(vin.tokenData?.amount !== undefined && { token_amount: vin.tokenData.amount }),
+      ...(vin.tokenData?.nft?.capability !== undefined && { token_nft_capability: vin.tokenData.nft.capability }),
+      ...(vin.tokenData?.nft?.commitment !== undefined && { token_nft_commitment: vin.tokenData.nft.commitment }),
+    }));
 
-    publicTransaction.vout = transaction.vout.map(
-      (vout): IPublicApi.VerboseVout => ({
-        value: Math.round(vout.value * 100000000),
-        scriptpubkey: vout.scriptPubKey.hex,
-        scriptpubkey_address: vout.scriptPubKey && vout.scriptPubKey.addresses ? vout.scriptPubKey.addresses[0] : '',
-        scriptpubkey_asm: vout.scriptPubKey.asm ? transactionUtils.convertScriptSigAsm(vout.scriptPubKey.hex) : '', // TODO: Why would you call convertScriptSigAsm, if you already have the asm?
-        scriptpubkey_type: this.translateScriptPubKeyType(vout.scriptPubKey.type),
-        scriptpubkey_byte_code_pattern: vout.scriptPubKey?.byteCodePattern?.pattern || '',
-        scriptpubkey_byte_code: vout.scriptPubKey?.byteCodePattern?.data || [],
-        ...(vout.tokenData?.category !== undefined && { token_category: vout.tokenData.category }),
-        ...(vout.tokenData?.amount !== undefined && { token_amount: vout.tokenData.amount }),
-        ...(vout.tokenData?.nft?.capability !== undefined && { token_nft_capability: vout.tokenData.nft.capability }),
-        ...(vout.tokenData?.nft?.commitment !== undefined && { token_nft_commitment: vout.tokenData.nft.commitment }),
-      })
-    );
+    publicTransaction.vout = transaction.vout.map((vout) => this.convertOutput(vout));
 
     if (transaction.confirmations) {
       publicTransaction.status = {
@@ -371,7 +435,12 @@ class BitcoinApi implements AbstractBitcoinApi {
 
     if (addPrevout) {
       try {
-        publicTransaction = await this.$calculateFeeFromInputs(publicTransaction, false, lazyPrevouts);
+        publicTransaction = await this.$calculateFeeFromInputs(
+          publicTransaction,
+          transaction.vin,
+          lazyPrevouts,
+          prevoutResolver
+        );
       } catch (e) {
         if (!allowMissingPrevouts) {
           throw e;
@@ -382,6 +451,73 @@ class BitcoinApi implements AbstractBitcoinApi {
     }
 
     return publicTransaction;
+  }
+
+  private convertOutput(
+    output: Pick<IBitcoinApi.VerboseVout, 'value' | 'scriptPubKey' | 'tokenData'>
+  ): IPublicApi.VerboseVout {
+    return {
+      value: Math.round(output.value * 100000000),
+      scriptpubkey: output.scriptPubKey.hex,
+      scriptpubkey_address:
+        output.scriptPubKey && output.scriptPubKey.addresses ? output.scriptPubKey.addresses[0] : '',
+      scriptpubkey_asm: output.scriptPubKey.asm ? transactionUtils.convertScriptSigAsm(output.scriptPubKey.hex) : '', // Decode hex to preserve the API opcode names and explicit push-data markers.
+      scriptpubkey_type: this.translateScriptPubKeyType(output.scriptPubKey.type),
+      scriptpubkey_byte_code_pattern: output.scriptPubKey?.byteCodePattern?.pattern || '',
+      scriptpubkey_byte_code: [...(output.scriptPubKey?.byteCodePattern?.data || [])],
+      ...(output.tokenData?.category !== undefined && { token_category: output.tokenData.category }),
+      ...(output.tokenData?.amount !== undefined && { token_amount: output.tokenData.amount }),
+      ...(output.tokenData?.nft?.capability !== undefined && { token_nft_capability: output.tokenData.nft.capability }),
+      ...(output.tokenData?.nft?.commitment !== undefined && { token_nft_commitment: output.tokenData.nft.commitment }),
+    };
+  }
+
+  private getInlinePrevout(vin: IBitcoinApi.VerboseVin): IPublicApi.VerboseVout | null {
+    const script = vin.scriptPubKey;
+    const pattern = script?.byteCodePattern;
+    // Check raw metadata before conversion defaults can conceal missing fields.
+    if (
+      vin.coinbase ||
+      typeof vin.value !== 'number' ||
+      !Number.isFinite(vin.value) ||
+      vin.value < 0 ||
+      !script ||
+      typeof script.hex !== 'string' ||
+      typeof script.asm !== 'string' ||
+      typeof script.type !== 'string' ||
+      !pattern ||
+      typeof pattern.pattern !== 'string' ||
+      !Array.isArray(pattern.data) ||
+      !pattern.data.every((data) => typeof data === 'string')
+    ) {
+      return null;
+    }
+    // Bare multisig vout addresses cannot be recovered from vin's singular address.
+    const addressTypes = ['pubkey', 'pubkeyhash', 'scripthash', 'script'];
+    const addresslessTypes = ['nonstandard', 'nulldata', 'anchor'];
+    if (
+      (!addressTypes.includes(script.type) && !addresslessTypes.includes(script.type)) ||
+      (addressTypes.includes(script.type) && (typeof script.address !== 'string' || script.address.length === 0)) ||
+      (script.address !== undefined && typeof script.address !== 'string')
+    ) {
+      return null;
+    }
+    const token = vin.tokenData;
+    if (
+      token !== undefined &&
+      (!token ||
+        typeof token.category !== 'string' ||
+        typeof token.amount !== 'string' ||
+        (token.nft !== undefined &&
+          (!token.nft || typeof token.nft.capability !== 'string' || typeof token.nft.commitment !== 'string')))
+    ) {
+      return null;
+    }
+    return this.convertOutput({
+      value: vin.value,
+      scriptPubKey: { ...script, addresses: script.address ? [script.address] : undefined },
+      tokenData: token,
+    });
   }
 
   private translateScriptPubKeyType(outputType: string): string {
@@ -469,9 +605,13 @@ class BitcoinApi implements AbstractBitcoinApi {
 
   private async $calculateFeeFromInputs(
     transaction: IPublicApi.VerboseTransaction,
-    addPrevout: boolean,
-    lazyPrevouts: boolean
+    rawInputs: IBitcoinApi.VerboseVin[],
+    lazyPrevouts: boolean,
+    prevoutResolver?: PrevoutResolver
   ): Promise<IPublicApi.VerboseTransaction> {
+    if (transaction.vin.length === 0) {
+      throw new Error('Transaction ' + transaction.txid + ' has no inputs');
+    }
     if (transaction.vin[0].is_coinbase) {
       transaction.fee = 0;
       return transaction;
@@ -483,14 +623,15 @@ class BitcoinApi implements AbstractBitcoinApi {
         transaction.vin[i].lazy = true;
         continue;
       }
-      const innerTx = (await this.$getRawTransaction(
-        transaction.vin[i].txid,
-        false,
-        false
-      )) as IPublicApi.VerboseTransaction;
-      transaction.vin[i].prevout = innerTx.vout[transaction.vin[i].vout];
-      transactionUtils.addInnerScriptsToVin(transaction.vin[i]);
-      totalIn += innerTx.vout[transaction.vin[i].vout].value;
+      const vin = transaction.vin[i];
+      const prevout =
+        this.getInlinePrevout(rawInputs[i]) ??
+        (prevoutResolver
+          ? await prevoutResolver(vin.txid, vin.vout)
+          : ((await this.$getRawTransaction(vin.txid, false, false)) as IPublicApi.VerboseTransaction).vout[vin.vout]);
+      vin.prevout = prevout;
+      transactionUtils.addInnerScriptsToVin(vin);
+      totalIn += prevout.value;
     }
     if (lazyPrevouts && transaction.vin.length > 12) {
       transaction.fee = -1;

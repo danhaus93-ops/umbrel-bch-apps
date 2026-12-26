@@ -16,6 +16,7 @@ import {
 } from '@app/shared/graphs.utils';
 import { formatNumber } from '@angular/common';
 import { StateService } from '@app/services/state.service';
+import { EChartsInitOpts } from 'echarts/types/dist/echarts';
 const OUTLIERS_MEDIAN_MULTIPLIER = 4;
 
 @Component({
@@ -45,9 +46,10 @@ export class IncomingTransactionsGraphComponent implements OnInit, OnChanges {
   @Input() windowPreferenceOverride: string;
   @Input() outlierCappingEnabled: boolean = false;
   @Input() isLoading: boolean;
+  @Input() error: unknown;
 
   mempoolStatsChartOption: EChartsOption = {};
-  mempoolStatsChartInitOption = {
+  mempoolStatsChartInitOption: EChartsInitOpts = {
     renderer: 'svg',
   };
   windowPreference: string;
@@ -62,13 +64,27 @@ export class IncomingTransactionsGraphComponent implements OnInit, OnChanges {
   ) {}
 
   ngOnInit() {
-    if (this.data) {
+    if (this.data && !this.error && !this.isLoading) {
       this.mountChart();
     }
   }
 
   ngOnChanges(): void {
-    if (!this.data) {
+    if (this.isLoading) return;
+    if (!this.data?.series?.[0]?.length || this.error) {
+      this.mempoolStatsChartOption = {
+        title: {
+          text: this.error
+            ? $localize`Error loading data.`
+            : $localize`No data to display yet. Try again later.`,
+          left: 'center',
+          top: 'center',
+          textStyle: { color: 'grey', fontSize: 15 },
+        },
+        series: [],
+        xAxis: [],
+        yAxis: [],
+      };
       return;
     }
     this.windowPreference =
@@ -110,10 +126,9 @@ export class IncomingTransactionsGraphComponent implements OnInit, OnChanges {
     //update const variables that are not changed
     const ma: number[][] = [];
     let sum = 0;
-    let i = 0;
 
     //calculate the centered moving average
-    for (i = 0; i < data.length; i++) {
+    for (let i = 0; i < data.length; i++) {
       sum += data[i][1];
       if (i >= windowSize) {
         sum -= data[i - windowSize][1];
@@ -272,7 +287,7 @@ export class IncomingTransactionsGraphComponent implements OnInit, OnChanges {
             this.template === 'advanced'
               ? 'tx-wrapper-tooltip-chart-advanced'
               : ''
-          }" 
+          }"
                   style="width: ${
                     this.windowPreference === '2h' || this.template === 'widget'
                       ? '125px'
@@ -303,7 +318,7 @@ export class IncomingTransactionsGraphComponent implements OnInit, OnChanges {
       ],
       yAxis: {
         max: (value): number => {
-          let cappedMax = value.max;
+          let cappedMax = Number.isFinite(value.max) ? value.max : 0;
           if (
             this.outlierCappingEnabled &&
             value.max >= this.medianBytesPerSecond * OUTLIERS_MEDIAN_MULTIPLIER

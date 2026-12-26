@@ -34,7 +34,7 @@ class CoinbaseApi implements PriceFeed {
         if (priceHistory[price[0]] === undefined) {
           priceHistory[price[0]] = priceUpdater.getEmptyPricesObj();
         }
-        priceHistory[price[0]][currency] = price[4];
+        priceHistory[price[0]][currency] = price[3];
       }
     }
 
