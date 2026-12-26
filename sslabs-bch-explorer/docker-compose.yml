@@ -9,7 +9,7 @@ services:
 
   # ---- Frontend (Angular served by nginx) ----
   web:
-    image: ghcr.io/danhaus93-ops/bch-explorer-frontend:5aaa85f134724d4ba8337f5e55d74ef03229787f@sha256:b37c3c72a4ebbe4ac395e8710de5160e028c675b3c65d1d0eb33509182a80af0
+    image: ghcr.io/danhaus93-ops/bch-explorer-frontend:070385ec4ba008ce103395c490eb2c4470037998@sha256:b4568c2e3d777b37d9d4407ecd79e71fa850f7ca18b7f7c66a1d033b4ef5663c
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 1m
@@ -24,7 +24,7 @@ services:
 
   # ---- Backend (Node API + indexer, includes Rust gbt) ----
   api:
-    image: ghcr.io/danhaus93-ops/bch-explorer-backend:5aaa85f134724d4ba8337f5e55d74ef03229787f@sha256:c0981241d0fd851391d409412b1fdd00c1e922ef4cae79a23b96a7e0820a803d
+    image: ghcr.io/danhaus93-ops/bch-explorer-backend:070385ec4ba008ce103395c490eb2c4470037998@sha256:85a67ea75fa8ad391551fe9e16b72cc64242c4eb04f4ef8198eda839a97f73ab
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 1m

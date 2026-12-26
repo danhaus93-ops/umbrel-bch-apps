@@ -5,7 +5,7 @@
   "lonestrike-sv2-pool": {"digest": "sha256:f5b0794aebb26e6c4b62016ba4fe3d348e5f15df9ca5d0b0e26dfc832d0cb458", "tags": ["6a1504ba826fc4e2ea05066d5dffc068a5cbcf90", "latest"]},
   "bchn-sv2-bridge": {"digest": "sha256:676905d7a5aef4eff09b6ab68893e7ad7ca336cac460f9c18b1e396494f42159", "tags": ["82ec2fcd533088b0086c986829d8e075332133c2", "latest"]},
   "fulcrum-info": {"digest": "sha256:de8942c62e72c6d7c8f4988f3c5d45e58cfb34c901f3babc5bbfb81ccf10fd46", "tags": ["de5bab336c06fddf5c5a4acd71f303c865c46413", "latest"]},
-  "bch-explorer-frontend": {"digest": "sha256:b37c3c72a4ebbe4ac395e8710de5160e028c675b3c65d1d0eb33509182a80af0", "tags": ["5aaa85f134724d4ba8337f5e55d74ef03229787f", "latest"]},
-  "bch-explorer-backend": {"digest": "sha256:c0981241d0fd851391d409412b1fdd00c1e922ef4cae79a23b96a7e0820a803d", "tags": ["5aaa85f134724d4ba8337f5e55d74ef03229787f", "latest"]},
+  "bch-explorer-frontend": {"digest": "sha256:b4568c2e3d777b37d9d4407ecd79e71fa850f7ca18b7f7c66a1d033b4ef5663c", "tags": ["070385ec4ba008ce103395c490eb2c4470037998", "latest"]},
+  "bch-explorer-backend": {"digest": "sha256:85a67ea75fa8ad391551fe9e16b72cc64242c4eb04f4ef8198eda839a97f73ab", "tags": ["070385ec4ba008ce103395c490eb2c4470037998", "latest"]},
   "bitcoin-cash-node": {"digest": "sha256:3f57f32451ac269127b6b7a4246d508c5f34f7392de4eb1507c7573d079ca000", "tags": ["9da1eca284412e9e83d1b972fa68e60f2f1831e8", "v29.2.0"]}
 }
