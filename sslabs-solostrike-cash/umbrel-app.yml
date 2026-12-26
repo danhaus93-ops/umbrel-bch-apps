@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.31"
+version: "1.5.32"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,15 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.32: What a block takes (LoneStrike 3.9.49). The rental card shows how hard
+  a block is on every screen now; on shorter ones, like a phone's browser, the
+  number was missing in five of the six looks. And the card in Steampunk has a
+  new name: Make It Rain.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.31: What a block is worth, in your own money (LoneStrike 3.9.47). The
   Hunt, Bitcoin Cash Network, The Reckoning, the ticker and the rental card say
   it now; until this version LoneStrike Cash only knew the BCH. The currency
