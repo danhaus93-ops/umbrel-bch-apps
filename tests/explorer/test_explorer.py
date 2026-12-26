@@ -254,8 +254,9 @@ try:
     open(f'{W}/fulcrum.conf', 'w').write(f'datadir = /tmp/f\nbitcoind = {TAG}-node:18443\nrpcuser = explorer\nrpcpassword = test\ntcp = 0.0.0.0:50021\npeering = false\nannounce = false\n')
     start('fulcrum', FULCRUM, 'sh', '-c', 'mkdir -p /tmp/f && exec Fulcrum /conf/fulcrum.conf', opts=('-v', f'{W}/fulcrum.conf:/conf/fulcrum.conf:ro'))
     until('Fulcrum is up to date', lambda: re.search(rf'height {tip()}, up-to-date', logs('fulcrum', 400)), 300)
-    data = f'{TAG}-mysql'; d('volume', 'create', data)
-    database = lambda image: (start('db', image, opts=('-v', f'{data}:/var/lib/mysql', '-e', 'MYSQL_DATABASE=explorer', '-e', 'MYSQL_USER=explorer', '-e', 'MYSQL_PASSWORD=test', '-e', 'MYSQL_ROOT_PASSWORD=testroot', '-e', 'MARIADB_AUTO_UPGRADE=1')), until('the database answers', lambda: sql('SELECT 1') == [['1']], 180))
+    # its files belong to user 1000 and it runs as that, as in both apps: it upgrades itself without being root
+    data = f'{TAG}-mysql'; d('volume', 'create', data); d('run', '--rm', '-u', '0', '-v', f'{data}:/d', '--entrypoint', 'chown', A.old_db or DB_IMAGE, '1000:1000', '/d')
+    database = lambda image: (start('db', image, opts=('--user', '1000:1000', '-v', f'{data}:/var/lib/mysql:nocopy', '-e', 'MYSQL_DATABASE=explorer', '-e', 'MYSQL_USER=explorer', '-e', 'MYSQL_PASSWORD=test', '-e', 'MYSQL_ROOT_PASSWORD=testroot', '-e', 'MARIADB_AUTO_UPGRADE=1')), until('the database answers', lambda: sql('SELECT 1') == [['1']], 180))
     database(A.old_db or DB_IMAGE)
     start('pools', A.backend, '-e', POOLS, opts=('--user', '1000:1000', '-v', f'{W}/pools:/srv:ro', '--entrypoint', 'node'))
     new_list = open(f'{ROOT}/pools-v2.json').read(); known = {p['id']: p for p in json.loads(new_list)}
