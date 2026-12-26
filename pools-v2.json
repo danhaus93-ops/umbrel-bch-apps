@@ -1590,10 +1590,10 @@
   },
   {
     "id": 208,
-    "name": "SoloFury",
+    "name": "LoneStrike Cash",
     "addresses": [],
-    "tags": ["SoloFury BCH", "SoloFury"],
-    "link": "https://solofury.com"
+    "tags": ["/LoneStrike Cash/"],
+    "link": "https://github.com/danhaus93-ops/umbrel-bch-apps"
   },
   {
     "id": 209,
@@ -1659,10 +1659,10 @@
   },
   {
     "id": 217,
-    "name": "LoneStrike Cash",
+    "name": "SoloFury",
     "addresses": [],
-    "tags": ["/LoneStrike Cash/"],
-    "link": "https://github.com/danhaus93-ops/umbrel-bch-apps"
+    "tags": ["SoloFury BCH", "SoloFury"],
+    "link": "https://solofury.com"
   },
   {
     "id": 218,

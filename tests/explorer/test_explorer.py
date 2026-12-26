@@ -7,12 +7,14 @@
      do), with mining pools' names in the coinbase, payments, an OP_RETURN and a CashToken.
   2. The new version (--backend) starts on that same database and cache, as an update
      does. Its database changes go through, every block and every number stays, and the
-     new list of mining pools is taken over: every block has the pool that list says,
-     LoneStrike Cash's too, although its number on the list is another one now.
+     new list of mining pools is taken over: every block has the pool that list says.
+     With --old-takes-list the old version reads that list first, as it does within a week
+     of its being on master, and has to get along with it as well.
   3. It goes on from there: new blocks, a transaction in the mempool, an address looked
      up through Fulcrum, the pools' ranking.
-  4. Its pages (--frontend) in Chrome, on a phone and on a computer: they show that chain,
-     in the LoneStrike look, without an error, and ask nothing of other servers on their own.
+  4. Its pages (--frontend) in Chrome, on a phone and on a computer, and with --webkit in
+     Safari's engine, on an iPhone: they show that chain, in the LoneStrike look, without
+     an error, and ask nothing of other servers on their own.
      --shots DIR keeps pictures, of the old version's pages too (--old-frontend).
 
 The same checks run without an old version (a fresh install).
@@ -24,7 +26,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--backend', required=True); ap.add_argument('--frontend', required=True)
 ap.add_argument('--old-backend', default=''); ap.add_argument('--old-frontend', default='')
 ap.add_argument('--db', default=''); ap.add_argument('--old-db', default='')
-ap.add_argument('--no-pages', action='store_true', help='without Chrome')
+ap.add_argument('--no-pages', action='store_true', help='without a browser')
+ap.add_argument('--webkit', action='store_true', help="the pages in Safari's engine too, as an iPhone (Playwright's WebKit)")
 ap.add_argument('--old-takes-list', action='store_true', help='the old version reads the new list of pools first, as it does within a week')
 ap.add_argument('--shots', default=''); ap.add_argument('--chrome', default='/usr/bin/google-chrome')
 A = ap.parse_args()
@@ -186,9 +189,10 @@ def pages(frontend, label, look, block, txs, addr, pool):
     base = 'http://127.0.0.1:28080'
     until('the front end answers', lambda: urllib.request.urlopen(base, timeout=5).status == 200, 60)
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path=A.chrome, args=['--no-sandbox'])
-        for (w, h, dev) in ((390, 844, 'phone'), (1440, 900, 'computer')):
-            ctx = b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=1.5 if w < 500 else 1); away = {}
+        for (w, h, dev) in ((390, 844, 'phone'), (1440, 900, 'computer')) + (((390, 664, 'iphone'),) if A.webkit else ()):
+            if dev == 'iphone': b = p.webkit.launch(); ctx = b.new_context(**p.devices['iPhone 13'])
+            else: b = p.chromium.launch(executable_path=A.chrome, args=['--no-sandbox']); ctx = b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=1.5 if w < 500 else 1)
+            away = {}
             for name, path, says in (('dashboard', '/', str(tip())), ('blocks', '/blocks', str(tip())), ('block', f'/block/{block}', block[-6:]), ('tx', f'/tx/{txs["pay"]}', txs['pay'][:6]), ('token', f'/tx/{txs["token"]}', txs['token'][:6]),
                                      ('mining', '/mining', 'LoneStrike Cash'), ('pool', f'/mining/pool/{pool}', 'LoneStrike Cash'), ('about', '/about', 'AGPL'), ('address', f'/address/{addr.split(":")[1]}', 'BCH')):
                 pg = ctx.new_page(); errs, bad = [], []
@@ -214,12 +218,12 @@ def pages(frontend, label, look, block, txs, addr, pool):
             # a token's name and icon come from public registries (the app's description says so); nothing else does
             print(f'  ({label}, {dev}: asked elsewhere: { {k: sorted(v) for k, v in away.items()} })')
             if look: check(f'{dev}: nothing asked of other servers, except for a token\'s name', not set(away) - {'token'}, {k: sorted(v) for k, v in away.items()})
-            ctx.close()
-        b.close()
+            ctx.close(); b.close()
     stop('web')
 
 
 tip = lambda: rpc('getblockcount')
+memory = lambda: ', '.join(f"{n} {d('stats', '--no-stream', '--format', '{{.MemUsage}}', f'{TAG}-{n}', ok=False).split(' /')[0]}" for n in ('api', 'db'))
 try:
     d('network', 'create', NET)
     for x in ('cache', 'pools'): os.makedirs(f'{W}/{x}'); os.chmod(f'{W}/{x}', 0o777)
@@ -255,7 +259,7 @@ try:
     database(A.old_db or DB_IMAGE)
     start('pools', A.backend, '-e', POOLS, opts=('--user', '1000:1000', '-v', f'{W}/pools:/srv:ro', '--entrypoint', 'node'))
     new_list = open(f'{ROOT}/pools-v2.json').read(); known = {p['id']: p for p in json.loads(new_list)}
-    mine_id = next(i for i, p in known.items() if p['name'] == 'LoneStrike Cash')
+    newcomer = next(['SoloFury', str(i)] for i, p in known.items() if p['name'] == 'SoloFury')      # one the old list does not have
 
     before = None
     if A.old_backend:
@@ -268,11 +272,11 @@ try:
         wrong, count = owned(json.loads(r.stdout or new_list)); print('  ', count); check('every block has the pool the old list says', not wrong and count['LoneStrike Cash'] > 25, wrong[:5])
         was = int(sql("SELECT number FROM state WHERE name = 'schema_version'")[0][0]); print('   database version', was)
         if A.old_takes_list:
-            stop('api'); pools_list(new_list); backend(A.old_backend); until('the old version takes the new list', lambda: [r for r in sql('SELECT name, unique_id FROM pools') if r == ['LoneStrike Cash', str(mine_id)]], 240, 2); time.sleep(15)
-            wrong, count = owned(json.loads(new_list)); print('  ', count); check('it takes the new list too: every block has the pool that one says', not wrong and count['SoloFury'] > 20, wrong[:5])
+            stop('api'); pools_list(new_list); backend(A.old_backend); until('the old version takes the new list', lambda: newcomer in sql('SELECT name, unique_id FROM pools'), 240, 2); time.sleep(15)
+            wrong, count = owned(json.loads(new_list)); print('  ', count); check('it takes the new list too: every block has the pool that one says', not wrong and count['SoloFury'] > 20 and count['LoneStrike Cash'] > 25, wrong[:5])
             indexed(tip(), 240); before = sql(BLOCKS)
         if A.old_frontend: pages(A.old_frontend, 'before', False, lone[1], txs, addr, 'lonestrikecash')
-        stop('api')
+        print('   memory:', memory()); t = time.time(); stop('api'); print(f'   stopped after {time.time() - t:.0f} s')
         if A.old_db and A.old_db != DB_IMAGE: stop('db'); database(DB_IMAGE); check('the newer database opens the old one\'s data', len(sql(BLOCKS)) == len(before))
 
     print('the new version' + (', on the same data:' if A.old_backend else ':'))
@@ -282,7 +286,7 @@ try:
     indexed(tip(), 1200)
     want = int(re.search(r'currentVersion = (\d+)', open(f'{ROOT}/bch-explorer/backend/src/api/database-migration.ts').read()).group(1))
     until("the database's own version", lambda: int(sql("SELECT number FROM state WHERE name = 'schema_version'")[0][0]) == want, 120); check(f'its database is at version {want}', True)
-    until('the new list of pools is in', lambda: [r for r in sql('SELECT name, unique_id FROM pools') if r == ['LoneStrike Cash', str(mine_id)]], 120, 2); time.sleep(12)
+    until('the new list of pools is in', lambda: newcomer in sql('SELECT name, unique_id FROM pools'), 120, 2); time.sleep(12)
     if before is not None: after = sql(BLOCKS); check('every block and every number is as it was', after[:len(before)] == before, next(((a, b) for a, b in zip(before, after) if a != b), (len(before), len(after))))
     wrong, count = owned(json.loads(new_list)); print('  ', count)
     check('every block has the pool the new list says', not wrong, wrong[:5]); check("LoneStrike Cash's blocks are its own, and pools the old list did not know have theirs", count.get('LoneStrike Cash', 0) > 25 and count.get('SoloFury', 0) > 20 and count.get('DwarfMiner', 0) > 10, count)
@@ -301,7 +305,7 @@ try:
     text = logs('api', 4000); errs = [l for l in text.split('\n') if re.search(r'\bERR\b|\bCRIT\b|Unhandled|ER_[A-Z_]+', l)]; odd = [l for l in errs if not re.search(r'price|fiat|kraken|coinbase|bitfinex|gemini|bitflyer|exchange|services|bchexplorer\.cash|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|timeout', l, re.I)]
     check('nothing went wrong in its log', not odd, '\n'.join(odd[:6])); check('its database logged no error', not re.search(r'\[ERROR\]', logs('db', 2000)), [l for l in logs('db', 2000).split('\n') if '[ERROR]' in l][:3])
     print('its pages:'); pages(A.frontend, 'now', True, lone[1], txs, addr, 'lonestrikecash')
-    code = d('exec', f'{TAG}-api', 'cat', '/proc/1/comm'); t0 = time.time(); d('stop', '-t', '60', f'{TAG}-api'); check('it stops when asked to', time.time() - t0 < 45, f'{time.time() - t0:.0f} s, process {code}')
+    print('   memory:', memory()); code = d('exec', f'{TAG}-api', 'cat', '/proc/1/comm'); t0 = time.time(); d('stop', '-t', '60', f'{TAG}-api'); took = time.time() - t0; check(f'it stops when asked to ({took:.0f} s)', took < 45, f'process {code}')
 finally:
     for n in ('web', 'api', 'pools', 'fulcrum', 'db', 'node'): d('rm', '-f', f'{TAG}-{n}', ok=False)
     d('volume', 'rm', f'{TAG}-mysql', ok=False); d('network', 'rm', NET, ok=False); shutil.rmtree(W, ignore_errors=True)

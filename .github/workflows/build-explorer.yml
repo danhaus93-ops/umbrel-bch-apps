@@ -86,7 +86,9 @@ jobs:
           - { arch: arm64, runner: ubuntu-24.04-arm }      # Raspberry Pi and the like; no Chrome there, so without the pages
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }         # the test reads master's list of pools: what users have now
+        with: { fetch-depth: 0 }         # the tests read master's list of pools: what users have now
+      - name: Every mining pool keeps its number on the list
+        run: python3 tests/explorer/test_pool_numbers.py
       - uses: docker/setup-buildx-action@v3
       - name: Assemble build contexts
         working-directory: bch-explorer
@@ -126,6 +128,9 @@ jobs:
       - name: The images built from this change start, on Node.js 26.15.0 or newer
         run: bash scripts/smoke_explorer.sh test/bch-explorer-backend:local test/bch-explorer-frontend:local 26.15.0
       - run: pip install playwright pillow
+      - name: Safari's engine
+        if: matrix.arch == 'amd64'
+        run: playwright install --with-deps webkit
       # An update as users get it, on a chain with pools, payments and a CashToken: the
       # community app's database, then the App Store app's (an older MariaDB 11.8)
       - name: From the version users have to this one, with a real node
@@ -133,7 +138,7 @@ jobs:
           set -euo pipefail
           pinned() { git show origin/master:sslabs-bch-explorer/docker-compose.yml | grep -oE "image: *ghcr.io/danhaus93-ops/$1:[^ ]+" | head -1 | sed 's/^image: *//'; }
           python3 -u tests/explorer/test_explorer.py --backend test/bch-explorer-backend:local --frontend test/bch-explorer-frontend:local \
-            --old-backend "$(pinned bch-explorer-backend)" --old-frontend "$(pinned bch-explorer-frontend)" --shots "$RUNNER_TEMP/shots" ${{ matrix.arch == 'arm64' && '--no-pages' || '' }}
+            --old-backend "$(pinned bch-explorer-backend)" --old-frontend "$(pinned bch-explorer-frontend)" --shots "$RUNNER_TEMP/shots" ${{ matrix.arch == 'arm64' && '--no-pages' || '--webkit' }}
       - name: The same on the App Store app's database
         if: matrix.arch == 'amd64'
         run: |
@@ -150,11 +155,11 @@ jobs:
           python3 - "$RUNNER_TEMP/shots" <<'PY'
           import base64, glob, io, sys, os
           from PIL import Image
-          for dev, wide, cols in (('phone', 300, 5), ('computer', 620, 3)):
+          for dev, wide, cols in (('phone', 300, 5), ('computer', 620, 3), ('iphone', 300, 5)):
               for label in ('now', 'before'):
                   fs = [f for f in (f'{sys.argv[1]}/{label}-{n}-{dev}.png' for n in ('dashboard', 'blocks', 'block', 'tx', 'token', 'mining', 'pool', 'about', 'address')) if os.path.exists(f)]
                   if not fs: continue
-                  ims = [Image.open(f).convert('RGB') for f in fs]; ims = [i.resize((wide, i.height * wide // i.width)) for i in ims]; ims = [i.crop((0, 0, wide, min(i.height, 760 if dev == 'phone' else 400))) for i in ims]
+                  ims = [Image.open(f).convert('RGB') for f in fs]; ims = [i.resize((wide, i.height * wide // i.width)) for i in ims]; ims = [i.crop((0, 0, wide, min(i.height, 400 if dev == 'computer' else 760))) for i in ims]
                   h = max(i.height for i in ims); rows = -(-len(ims) // cols); S = Image.new('RGB', (wide * cols, h * rows), '#333')
                   for k, i in enumerate(ims): S.paste(i, ((k % cols) * wide, (k // cols) * h))
                   b = io.BytesIO(); S.save(b, 'JPEG', quality=74); t = base64.b64encode(b.getvalue()).decode()
