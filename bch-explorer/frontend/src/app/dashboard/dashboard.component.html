@@ -101,6 +101,8 @@
               [left]="50"
               [right]="20"
               [data]="mempoolStats?.bytesPerSecond"
+              [isLoading]="mempoolStats.loading"
+              [error]="mempoolStats.error"
               [windowPreferenceOverride]="'2h'"
             ></app-incoming-transactions-graph>
           </div>
@@ -211,9 +213,9 @@
                       role="progressbar"
                       [ngStyle]="{
                         width:
-                          (block.size / stateService.env.MIN_BLOCK_SIZE_UNITS) *
-                            100 +
-                          '%',
+                          stateService.getBlockFullness(block) === null
+                            ? null
+                            : stateService.getBlockFullness(block) + '%',
                       }"
                     >
                       &nbsp;

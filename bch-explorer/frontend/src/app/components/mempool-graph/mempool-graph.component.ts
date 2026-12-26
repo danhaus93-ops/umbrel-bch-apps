@@ -20,6 +20,7 @@ import {
   formatterXAxis,
   formatterXAxisLabel,
 } from '@app/shared/graphs.utils';
+import { EChartsInitOpts } from 'echarts/types/dist/echarts';
 
 @Component({
   selector: 'app-mempool-graph',
@@ -50,10 +51,11 @@ export class MempoolGraphComponent implements OnInit, OnChanges {
   @Input() showZoom = true;
   @Input() windowPreferenceOverride: string;
   @Input() isLoading: boolean;
+  @Input() error: unknown;
 
   mempoolSizeFeesData: any;
   mempoolSizeFeesOptions: EChartsOption;
-  mempoolSizeFeesInitOptions = {
+  mempoolSizeFeesInitOptions: EChartsInitOpts = {
     renderer: 'svg',
   };
   windowPreference: string;
@@ -81,7 +83,21 @@ export class MempoolGraphComponent implements OnInit, OnChanges {
   }
 
   ngOnChanges(): void {
-    if (!this.data) {
+    if (this.isLoading) return;
+    if (!this.data?.length || this.error) {
+      this.mempoolSizeFeesOptions = {
+        title: {
+          text: this.error
+            ? $localize`Error loading data.`
+            : $localize`No data to display yet. Try again later.`,
+          left: 'center',
+          top: 'center',
+          textStyle: { color: 'grey', fontSize: 15 },
+        },
+        series: [],
+        xAxis: [],
+        yAxis: [],
+      };
       return;
     }
     this.isWidget = this.template === 'widget';
@@ -312,7 +328,7 @@ export class MempoolGraphComponent implements OnInit, OnChanges {
             const progressPercentageSum =
               (totalValueArray[index] / totalValue) * 100;
             let activeItemClass = '';
-            let hoverActive = 0;
+            let hoverActive: number;
             if (this.inverted) {
               hoverActive = Math.abs(
                 this.feeLevelsOrdered.length -

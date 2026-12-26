@@ -45,8 +45,8 @@ export class ServerHealthComponent implements OnInit {
       map((hosts) => {
         const subpath = window.location.pathname.slice(0, -11);
         for (const host of hosts) {
-          let statusUrl = '';
-          let linkHost = '';
+          let statusUrl: string;
+          let linkHost: string;
           if (host.socket) {
             statusUrl =
               'https://' + window.location.hostname + subpath + '/status';
@@ -202,5 +202,9 @@ export class ServerHealthComponent implements OnInit {
 
     const hue = (index / (sortedVersions.length - 1)) * 120;
     return `hsl(${hue}, 70%, 35%)`;
+  }
+
+  ngOnDestroy(): void {
+    if (this.interval !== undefined) window.clearInterval(this.interval);
   }
 }

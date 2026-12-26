@@ -1,3 +1,4 @@
+import { Subscription as LifecycleSubscription } from 'rxjs';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -8,7 +9,7 @@ import {
   OnInit,
   HostBinding,
 } from '@angular/core';
-import { EChartsOption } from '@app/graphs/echarts';
+import { EChartsOption, echarts } from '@app/graphs/echarts';
 import { Observable } from 'rxjs';
 import {
   delay,
@@ -31,6 +32,7 @@ import { MiningService } from '@app/services/mining.service';
 import { download } from '@app/shared/graphs.utils';
 import { ActivatedRoute } from '@angular/router';
 import { StateService } from '@app/services/state.service';
+import { EChartsInitOpts } from 'echarts/types/dist/echarts';
 
 interface Hashrate {
   timestamp: number;
@@ -57,6 +59,8 @@ interface Hashrate {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class HashrateChartPoolsComponent implements OnInit {
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   @Input() right: number | string = 45;
   @Input() left: number | string = 25;
 
@@ -65,7 +69,7 @@ export class HashrateChartPoolsComponent implements OnInit {
 
   hashrates: Hashrate[];
   chartOptions: EChartsOption = {};
-  chartInitOptions = {
+  chartInitOptions: EChartsInitOpts = {
     renderer: 'svg',
   };
 
@@ -108,15 +112,18 @@ export class HashrateChartPoolsComponent implements OnInit {
       this.miningWindowPreference
     );
 
-    this.route.fragment.subscribe((fragment) => {
-      if (
-        ['1m', '3m', '6m', '1y', '2y', '3y', '4y', 'all'].indexOf(fragment) > -1
-      ) {
-        this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
-          emitEvent: false,
-        });
-      }
-    });
+    this.lifecycleSubscriptions.add(
+      this.route.fragment.subscribe((fragment) => {
+        if (
+          ['1m', '3m', '6m', '1y', '2y', '3y', '4y', 'all'].indexOf(fragment) >
+          -1
+        ) {
+          this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
+            emitEvent: false,
+          });
+        }
+      })
+    );
 
     this.hashrateObservable$ = this.radioGroupForm
       .get('dateSpan')
@@ -276,9 +283,9 @@ export class HashrateChartPoolsComponent implements OnInit {
           data.sort((a, b) => b.data[1] - a.data[1]);
           for (const pool of data) {
             if (pool.data[1] > 0) {
-              tooltip += `${pool.marker} ${
+              tooltip += `${pool.marker} ${echarts.format.encodeHTML(
                 pool.seriesName
-              }: ${pool.data[1].toFixed(2)}%<br>`;
+              )}: ${pool.data[1].toFixed(2)}%<br>`;
             }
           }
           return tooltip;
@@ -377,5 +384,9 @@ export class HashrateChartPoolsComponent implements OnInit {
     this.chartOptions.grid.bottom = prevBottom;
     this.chartOptions.backgroundColor = 'none';
     this.chartInstance.setOption(this.chartOptions);
+  }
+
+  ngOnDestroy(): void {
+    this.lifecycleSubscriptions.unsubscribe();
   }
 }

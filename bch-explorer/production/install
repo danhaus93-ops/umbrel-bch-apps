@@ -778,6 +778,7 @@ if [ "${TOR_INSTALL}" = ON ];then
         FreeBSD)
             echo net.inet.ip.random_id=1 >> /etc/sysctl.conf
             sysctl net.inet.ip.random_id=1
+            osSudo "${ROOT_USER}" sysrc tor_enable=YES
         ;;
     esac
 
@@ -1085,6 +1086,7 @@ echo "[*] Adding MySQL configuration"
 case $OS in
 
     FreeBSD)
+        osSudo "${ROOT_USER}" sysrc mysql_dbdir="${MYSQL_HOME}"
         osSudo "${ROOT_USER}" service mysql-server onestart
     ;;
     Debian)
@@ -1114,6 +1116,8 @@ grant all on explorer_scalenet.* to '${EXPLORER_SCALENET_USER}'@'localhost' iden
 _EOF_
 
 echo "[*] save MySQL credentials"
+(umask 077; touch "${EXPLORER_MYSQL_CREDENTIALS}")
+chmod 600 "${EXPLORER_MYSQL_CREDENTIALS}"
 cat > "${EXPLORER_MYSQL_CREDENTIALS}" << _EOF_
 declare -x EXPLORER_MAINNET_USER="${EXPLORER_MAINNET_USER}"
 declare -x EXPLORER_MAINNET_PASS="${EXPLORER_MAINNET_PASS}"
@@ -1132,18 +1136,19 @@ chown "${EXPLORER_USER}:${EXPLORER_GROUP}" "${EXPLORER_MYSQL_CREDENTIALS}"
 
 echo "[*] Adding Nginx configuration"
 osSudo "${ROOT_USER}" install -c -o "${ROOT_USER}" -g "${ROOT_GROUP}" -m 644 "${EXPLORER_HOME}/${EXPLORER_REPO_NAME}/production/nginx/nginx.conf" "${NGINX_CONFIGURATION}"
-ln -s "${EXPLORER_HOME}/mempool" "${NGINX_ETC_FOLDER}/mempool"
+osSudo "${ROOT_USER}" ln -s "${EXPLORER_HOME}/${EXPLORER_REPO_NAME}" "${NGINX_ETC_FOLDER}/explorer"
 osSudo "${ROOT_USER}" sed -i.orig "s!__NGINX_USER__!${NGINX_USER}!" "${NGINX_CONFIGURATION}"
 osSudo "${ROOT_USER}" sed -i.orig "s!__NGINX_ETC_FOLDER__!${NGINX_ETC_FOLDER}!" "${NGINX_CONFIGURATION}"
 
-#if [ "${TOR_INSTALL}" = ON ];then
-#    echo "[*] Read tor v3 onion hostnames"
-#
-#    NGINX_EXPLORER_ONION=$(cat "${TOR_RESOURCES}/mempool/hostname")
-#    osSudo "${ROOT_USER}" sed -i.orig "s!__NGINX_EXPLORER_ONION__!${NGINX_EXPLORER_ONION%.onion}!" "${NGINX_CONFIGURATION}"
-#
-#
-#fi
+NGINX_EXPLORER_ONION=''
+if [ "${TOR_INSTALL}" = ON ];then
+    if ! NGINX_EXPLORER_ONION=$(osSudo "${ROOT_USER}" cat "${TOR_RESOURCES}/${EXPLORER_TOR_HS}/hostname" 2>/dev/null) ||
+       ! printf '%s\n' "${NGINX_EXPLORER_ONION}" | LC_ALL=C grep -Eq '^[a-z2-7]{56}[.]onion$'; then
+        echo "[*] WARNING: Tor did not provide a valid v3 hostname; omitting Onion-Location"
+        NGINX_EXPLORER_ONION=''
+    fi
+fi
+osSudo "${ROOT_USER}" sed -i.orig "s!__NGINX_EXPLORER_ONION__!${NGINX_EXPLORER_ONION%.onion}!" "${NGINX_CONFIGURATION}"
 
 ##### OS systemd
 
@@ -1174,14 +1179,12 @@ nginx_enable="YES"
 #nginx_mempool_configfile="/mempool/mempool.space/nginx/nginx.conf"
 
 mysql_enable="YES"
-mysql_dbdir="/mysql"
 mysql_args="--innodb-buffer-pool-size=8G --bind-address 127.0.0.1"
 
 kld_list="nvidia"
 nvidia_xorg_enable="YES"
 
 dbus_enable="YES"
-tor_enable="YES"
 bitcoin_enable="YES"
 postfix_enable="YES"
 EOF
@@ -1189,7 +1192,7 @@ EOF
 
     Debian)
         osSudo "${ROOT_USER}" systemctl daemon-reload
-        if [ "${TOR_ENABLE}" = ON ];then
+        if [ "${TOR_INSTALL}" = ON ];then
             osSudo "${ROOT_USER}" systemctl enable tor.service
         fi
         if [ "${BITCOIN_MAINNET_ENABLE}" = ON ];then

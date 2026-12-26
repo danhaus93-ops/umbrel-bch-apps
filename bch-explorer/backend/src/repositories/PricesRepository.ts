@@ -1,3 +1,4 @@
+import type { ResultSetHeader } from 'mysql2';
 import DB from '../database';
 import logger from '../logger';
 import config from '../config';
@@ -164,6 +165,11 @@ export const MAX_PRICES = {
   ZAR: 10000000000,
 };
 
+type Currency = Exclude<keyof ApiPrice, 'time'>;
+export type StoredWeeklyPrice = { time: number } & Record<Currency, string | null>;
+
+const PRICE_CURRENCIES = Object.keys(MAX_PRICES) as Currency[];
+
 class PricesRepository {
   public async $savePrices(time: number, prices: ApiPrice): Promise<void> {
     if (prices.USD === -1) {
@@ -324,17 +330,65 @@ class PricesRepository {
     return oldestRow[0] ? oldestRow[0].time : 0;
   }
 
-  public async $getPricesTimes(): Promise<number[]> {
+  public async $getPricesTimes(): Promise<Set<number>> {
     const [times] = await DB.query(`
       SELECT UNIX_TIMESTAMP(time) AS time
       FROM prices
       WHERE USD != -1
-      ORDER BY time
     `);
     if (!Array.isArray(times)) {
-      return [];
+      return new Set();
     }
-    return times.map((time) => time.time);
+    return new Set(times.map((time) => Number(time.time)));
+  }
+
+  /** Read only candidate weeks, preserving the database representation for guarded updates. */
+  public async $getWeeklyPriceRows(times: number[]): Promise<StoredWeeklyPrice[]> {
+    if (!times.length) return [];
+    const columns = PRICE_CURRENCIES.map((currency) => `CAST(${currency} AS CHAR) AS ${currency}`);
+    // MariaDB can miscompare TIMESTAMP values against multiple FROM_UNIXTIME results in IN.
+    const placeholders = times.map(() => 'CAST(FROM_UNIXTIME(?) AS DATETIME)');
+    const [rows] = await DB.query(
+      `SELECT UNIX_TIMESTAMP(time) AS time, ${columns.join(', ')}
+       FROM prices WHERE time IN (${placeholders.join(', ')}) AND USD > 0`,
+      times
+    );
+    return rows as StoredWeeklyPrice[];
+  }
+
+  public async $repairWeeklyPrice(
+    row: StoredWeeklyPrice,
+    openings: Map<Currency, number>,
+    directCurrencies: ReadonlySet<Currency>
+  ): Promise<boolean> {
+    const changes = new Map(openings);
+    if (changes.has('USD')) {
+      const derived = PRICE_CURRENCIES.filter(
+        (currency) => !directCurrencies.has(currency) && Number(row[currency]) > 0
+      );
+
+      if (derived.length && !config.FIAT_PRICE.API_KEY) {
+        changes.delete('USD');
+      } else {
+        for (const currency of derived) {
+          changes.set(currency, -1);
+        }
+      }
+    }
+    const updates = [...changes].filter(([currency]) => PRICE_CURRENCIES.includes(currency));
+    if (!updates.length) return false;
+
+    const assignments = updates.map(([currency]) => `${currency} = ?`);
+    // Match the exact representation read above. USD corrections depend on which derived
+    // values existed at read time, so include all currency columns in that guard.
+    const guarded = changes.has('USD') ? PRICE_CURRENCIES : updates.map(([currency]) => currency);
+    const conditions = guarded.map((currency) => `CAST(${currency} AS CHAR) <=> ?`);
+    const [result] = await DB.query(
+      `UPDATE prices SET ${assignments.join(', ')}
+       WHERE time = FROM_UNIXTIME(?) AND ${conditions.join(' AND ')}`,
+      [...updates.map(([, price]) => price), row.time, ...guarded.map((currency) => row[currency])]
+    );
+    return (result as ResultSetHeader).affectedRows > 0;
   }
 
   public async $getPricesTimesWithMissingFields(): Promise<

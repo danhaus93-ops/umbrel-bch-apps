@@ -1,5 +1,8 @@
+import { CHIPNET_FIRST_SHORT_BLOCK } from '../utils/block-timing';
+import { PoolConnection } from 'mysql2/promise';
+import poolStatisticsCache from '../api/mining/pool-statistics-cache';
 import bitcoinApi from '../api/bitcoin/bitcoin-api-factory';
-import { BlockExtended, BlockExtension, BlockPrice } from '../mempool.interfaces';
+import { AuditScore, BlockExtended, BlockExtension, BlockPrice } from '../mempool.interfaces';
 import DB from '../database';
 import logger from '../logger';
 import { Common } from '../api/common';
@@ -15,6 +18,12 @@ import blocks from '../api/blocks';
 import BlocksAuditsRepository from './BlocksAuditsRepository';
 import { parseDATUMTemplateCreator } from '../utils/bitcoin-script';
 import poolsUpdater from '../tasks/pools-updater';
+import {
+  encodeStaleHistoryCursor,
+  STALE_HISTORY_PAGE_SIZE,
+  StaleHistoryCursor,
+  StaleHistoryPage,
+} from '../api/stale-history';
 
 interface DatabaseBlock {
   index_version: number;
@@ -110,10 +119,79 @@ const BLOCK_DB_FIELDS = `
 class BlocksRepository {
   static version = 1;
 
+  /** Bounded database history. No live chain-tip status or historical RPC enrichment. */
+  public async $getStaleHistory(cursor?: StaleHistoryCursor): Promise<StaleHistoryPage> {
+    // InnoDB appends the hash primary key to stale_height, including the tie-breaker.
+    const params: (number | string)[] = [];
+    let before = '';
+    if (cursor) {
+      before = ' AND (height < ? OR (height = ? AND hash < ?))';
+      params.push(cursor.height, cursor.height, cursor.hash);
+    }
+    params.push(STALE_HISTORY_PAGE_SIZE + 1);
+    const canonicalFields = BLOCK_DB_FIELDS.trim()
+      .split(',')
+      .map((field) => {
+        const expression = field.trim();
+        const alias = expression.match(/\s+AS\s+(\w+)$/i);
+        const name = alias ? alias[1] : expression.split('.').pop();
+        return (
+          expression
+            .replace(/\s+AS\s+\w+$/i, '')
+            .replace(/\bblocks\./g, 'canonical.')
+            .replace(/\bpools\./g, 'canonical_pools.') + ` AS canonical_${name}`
+        );
+      })
+      .join(', ');
+    const [rows] = await DB.query<RowDataPacket[]>(
+      `
+      SELECT ${BLOCK_DB_FIELDS}, ${canonicalFields}
+      FROM (
+        SELECT hash, height FROM blocks FORCE INDEX (stale_height)
+        WHERE stale = 1${before}
+        ORDER BY height DESC, hash DESC LIMIT ?
+      ) history
+      JOIN blocks ON blocks.hash = history.hash
+      LEFT JOIN pools ON pools.id = blocks.pool_id
+      -- Canonical flags can briefly overlap while a reorg is indexed. Leave ambiguous pairs null.
+      LEFT JOIN blocks canonical ON canonical.hash = (
+        SELECT MIN(candidate.hash) FROM blocks candidate FORCE INDEX (stale_height)
+        WHERE candidate.stale = 0 AND candidate.height = history.height
+        HAVING COUNT(*) = 1
+      )
+      LEFT JOIN pools canonical_pools ON canonical_pools.id = canonical.pool_id
+      ORDER BY history.height DESC, history.hash DESC`,
+      params
+    );
+    const entries: StaleHistoryPage['entries'] = [];
+    for (const row of rows.slice(0, STALE_HISTORY_PAGE_SIZE)) {
+      const canonical = Object.fromEntries(
+        Object.entries(row)
+          .filter(([key]) => key.startsWith('canonical_'))
+          .map(([key, value]) => [key.slice('canonical_'.length), value])
+      );
+      entries.push({
+        stale: await this.formatDbBlockIntoExtendedBlock(row as unknown as DatabaseBlock, false),
+        canonical: canonical.id
+          ? await this.formatDbBlockIntoExtendedBlock(canonical as unknown as DatabaseBlock, false)
+          : null,
+      });
+    }
+    const last = entries[entries.length - 1]?.stale;
+    return {
+      entries,
+      nextCursor:
+        rows.length > STALE_HISTORY_PAGE_SIZE && last
+          ? encodeStaleHistoryCursor({ height: last.height, hash: last.id })
+          : null,
+    };
+  }
+
   /**
    * Save indexed block data in the database
    */
   public async $saveBlockInDatabase(block: BlockExtended) {
+    const attributionSha = poolsUpdater.getAttributionSha(block.extras.pool);
     const truncatedCoinbaseSignature = block?.extras?.coinbaseSignature?.substring(0, 500);
     const truncatedCoinbaseSignatureAscii = block?.extras?.coinbaseSignatureAscii?.substring(0, 500);
 
@@ -195,7 +273,7 @@ class BlocksRepository {
         block.extras.feePercentiles ? JSON.stringify(block.extras.feePercentiles) : null,
         block.extras.medianFeeAmt,
         truncatedCoinbaseSignatureAscii,
-        poolsUpdater.currentSha,
+        attributionSha,
         BlocksRepository.version,
         block.stale ? 1 : 0,
         block_size,
@@ -204,6 +282,8 @@ class BlocksRepository {
       ];
 
       await DB.query(query, params);
+      poolsUpdater.trackIndexedBlock(block.id, attributionSha);
+      await poolStatisticsCache.invalidate();
     } catch (e: any) {
       if (e.errno === 1062) {
         // ER_DUP_ENTRY - This scenario is possible upon node backend restart or if a stale block is reconnected
@@ -301,12 +381,12 @@ class BlocksRepository {
         [minHeight, maxHeight]
       );
 
-      const indexedBlockHeights: number[] = [];
+      const indexedBlockHeights = new Set<number>();
       rows.forEach((row: any) => {
-        indexedBlockHeights.push(row.height);
+        indexedBlockHeights.add(row.height);
       });
       const seekedBlocks: number[] = Array.from(Array(maxHeight - minHeight + 1).keys(), (n) => n + minHeight);
-      const missingBlocksHeights = seekedBlocks.filter((x) => indexedBlockHeights.indexOf(x) === -1);
+      const missingBlocksHeights = seekedBlocks.filter((x) => !indexedBlockHeights.has(x));
 
       return missingBlocksHeights;
     } catch (e) {
@@ -320,10 +400,12 @@ class BlocksRepository {
    */
   public async $countEmptyBlocks(poolId: number | null, interval: string | null = null): Promise<any> {
     interval = Common.getSqlInterval(interval);
+    // Match the overview's date access path, allowing scans when the range is broad.
+    const useTimestampIndex = interval !== null && poolId === null;
 
     const params: any[] = [];
-    let query = `SELECT count(height) as count, pools.id as poolId
-      FROM blocks
+    let query = `SELECT count(*) as count, pools.id as poolId
+      FROM blocks ${useTimestampIndex ? 'USE INDEX (blockTimestamp)' : ''}
       JOIN pools on pools.id = blocks.pool_id
       WHERE tx_count = 1 AND stale = 0`;
 
@@ -360,6 +442,24 @@ class BlocksRepository {
     }
   }
 
+  public async $poolStatisticsCounts(poolId: number): Promise<any> {
+    const [rows]: any[] = await DB.query(
+      `SELECT COUNT(*) AS allCount, SUM(reward) AS totalReward,
+      COALESCE(SUM(blockTimestamp BETWEEN DATE_SUB(NOW(), INTERVAL 24 HOUR) AND NOW()), 0) AS dayCount,
+      COALESCE(SUM(blockTimestamp BETWEEN DATE_SUB(NOW(), INTERVAL 1 WEEK) AND NOW()), 0) AS weekCount
+      FROM blocks FORCE INDEX (pool_statistics) WHERE pool_id = ? AND stale = 0`,
+      [poolId]
+    );
+    return rows[0];
+  }
+
+  public async $networkStatisticsCounts(): Promise<any> {
+    const [rows]: any[] = await DB.query(`SELECT COUNT(*) AS weekCount,
+      COALESCE(SUM(blockTimestamp BETWEEN DATE_SUB(NOW(), INTERVAL 24 HOUR) AND NOW()), 0) AS dayCount
+      FROM blocks WHERE stale = 0 AND blockTimestamp BETWEEN DATE_SUB(NOW(), INTERVAL 1 WEEK) AND NOW()`);
+    return rows[0];
+  }
+
   /**
    * Get blocks count for a period
    */
@@ -367,7 +467,7 @@ class BlocksRepository {
     interval = Common.getSqlInterval(interval);
 
     const params: any[] = [];
-    let query = `SELECT count(height) as blockCount
+    let query = `SELECT count(*) as blockCount
       FROM blocks
       WHERE stale = 0`;
 
@@ -399,7 +499,7 @@ class BlocksRepository {
   public async $blockCountBetweenTimestamp(poolId: number | null, from: number, to: number): Promise<number> {
     const params: any[] = [];
     let query = `SELECT
-      count(height) as blockCount,
+      count(*) as blockCount,
       max(height) as lastBlockHeight
       FROM blocks
       WHERE stale = 0`;
@@ -427,7 +527,7 @@ class BlocksRepository {
    */
   public async $blockCountBetweenHeight(startHeight: number, endHeight: number): Promise<number> {
     const params: any[] = [];
-    const query = `SELECT count(height) as blockCount
+    const query = `SELECT count(*) as blockCount
       FROM blocks
       WHERE height <= ${startHeight} AND height >= ${endHeight} AND stale = 0`;
 
@@ -527,7 +627,7 @@ class BlocksRepository {
     const params: any[] = [];
     let query = `
       SELECT ${BLOCK_DB_FIELDS}
-      FROM blocks
+      FROM blocks FORCE INDEX (pool_stale_height)
       JOIN pools ON blocks.pool_id = pools.id
       WHERE pool_id = ? AND stale = 0`;
     params.push(pool.id);
@@ -543,9 +643,14 @@ class BlocksRepository {
     try {
       const [rows]: any[] = await DB.query(query, params);
 
+      const audits = config.EXPLORER.AUDIT
+        ? await BlocksAuditsRepository.$getBlockAuditScoresByHashes(rows.map((row) => row.id))
+        : new Map<string, AuditScore>();
       const blocks: BlockExtended[] = [];
       for (const block of rows) {
-        blocks.push(await this.formatDbBlockIntoExtendedBlock(block as DatabaseBlock));
+        blocks.push(
+          await this.formatDbBlockIntoExtendedBlock(block as DatabaseBlock, true, audits.get(block.id) ?? null)
+        );
       }
 
       return blocks;
@@ -558,7 +663,7 @@ class BlocksRepository {
   /**
    * Get one block by height
    */
-  public async $getBlockByHeight(height: number): Promise<BlockExtended | null> {
+  public async $getBlockByHeight(height: number, enrich = true): Promise<BlockExtended | null> {
     try {
       const [rows]: any[] = await DB.query(
         `
@@ -573,7 +678,7 @@ class BlocksRepository {
         return null;
       }
 
-      return await this.formatDbBlockIntoExtendedBlock(rows[0] as DatabaseBlock);
+      return await this.formatDbBlockIntoExtendedBlock(rows[0] as DatabaseBlock, enrich);
     } catch (e) {
       logger.err(`Cannot get indexed block ${height}. Reason: ` + (e instanceof Error ? e.message : e));
       throw e;
@@ -608,7 +713,7 @@ class BlocksRepository {
   /**
    * Return blocks difficulty
    */
-  public async $getBlocksDifficulty(): Promise<object[]> {
+  public async $getBlocksDifficulty(): Promise<{ time: number; height: number; difficulty: number; bits: number }[]> {
     try {
       const [rows]: any[] = await DB.query(
         `SELECT UNIX_TIMESTAMP(blockTimestamp) as time, height, difficulty, bits FROM blocks WHERE stale = 0 ORDER BY height ASC`
@@ -774,9 +879,19 @@ class BlocksRepository {
     timespan?: { from: number; to: number }
   ): Promise<any> {
     try {
+      // Scheduled subsidy, not actual coinbase payout (which may be underclaimed).
+      const lastLongHeight = CHIPNET_FIRST_SHORT_BLOCK - 1;
+      const shortBlock =
+        config.EXPLORER.NETWORK === 'chipnet' ? `blocks.height >= ${CHIPNET_FIRST_SHORT_BLOCK}` : 'FALSE';
+      const ticks = `IF(${shortBlock}, ${lastLongHeight * 600} + (blocks.height - ${lastLongHeight}) * 60, blocks.height * 600)`;
+      // Mirror the policy helper: round ticks up to 600-tick chunks before selecting the era.
+      // Calculate each block's integer subsidy before averaging, including mixed-era buckets.
+      const halvings = `FLOOR(FLOOR((${ticks} + 599) / 600) / 210000)`;
+      const subsidy = `IF(${halvings} >= 64, 0, FLOOR(FLOOR(5000000000 / POW(2, ${halvings})) * IF(${shortBlock}, 60, 600) / 600))`;
       let query = `SELECT
         CAST(AVG(blocks.height) as INT) as avgHeight,
         CAST(AVG(UNIX_TIMESTAMP(blockTimestamp)) as INT) as timestamp,
+        AVG(${subsidy}) + 0e0 as avgSubsidySats,
         CAST(AVG(fees) as INT) as avgFees,
         prices.USD
         FROM blocks
@@ -834,18 +949,23 @@ class BlocksRepository {
   /**
    * Get the historical averaged block fee rate percentiles
    */
-  public async $getHistoricalBlockFeeRates(div: number, interval: string | null): Promise<any> {
+  public async $getHistoricalBlockFeeRates(div: number, interval: string | null, precise = false): Promise<any> {
     try {
+      const averageFee = (index: number): string =>
+        precise
+          ? `ROUND(AVG(JSON_EXTRACT(fee_span, '$[${index}]')), 3)`
+          : `CAST(AVG(JSON_EXTRACT(fee_span, '$[${index}]')) as INT)`;
+
       let query = `SELECT
         CAST(AVG(height) as INT) as avgHeight,
         CAST(AVG(UNIX_TIMESTAMP(blockTimestamp)) as INT) as timestamp,
-        CAST(AVG(JSON_EXTRACT(fee_span, '$[0]')) as INT) as avgFee_0,
-        CAST(AVG(JSON_EXTRACT(fee_span, '$[1]')) as INT) as avgFee_10,
-        CAST(AVG(JSON_EXTRACT(fee_span, '$[2]')) as INT) as avgFee_25,
-        CAST(AVG(JSON_EXTRACT(fee_span, '$[3]')) as INT) as avgFee_50,
-        CAST(AVG(JSON_EXTRACT(fee_span, '$[4]')) as INT) as avgFee_75,
-        CAST(AVG(JSON_EXTRACT(fee_span, '$[5]')) as INT) as avgFee_90,
-        CAST(AVG(JSON_EXTRACT(fee_span, '$[6]')) as INT) as avgFee_100
+        ${averageFee(0)} as avgFee_0,
+        ${averageFee(1)} as avgFee_10,
+        ${averageFee(2)} as avgFee_25,
+        ${averageFee(3)} as avgFee_50,
+        ${averageFee(4)} as avgFee_75,
+        ${averageFee(5)} as avgFee_90,
+        ${averageFee(6)} as avgFee_100
       FROM blocks
       WHERE stale = 0`;
 
@@ -856,7 +976,17 @@ class BlocksRepository {
       query += ` GROUP BY UNIX_TIMESTAMP(blockTimestamp) DIV ${div}`;
 
       const [rows]: any = await DB.query(query);
-      return rows;
+      // mysql2 can return SQL DECIMAL results as strings. Keep the public API numeric.
+      if (!precise) {
+        return rows;
+      }
+      return rows.map((row) => {
+        const numericRow = { ...row };
+        for (const [key, value] of Object.entries(row)) {
+          numericRow[key] = value === null ? null : Number(value);
+        }
+        return numericRow;
+      });
     } catch (e) {
       logger.err('Cannot generate block fee rates history. Reason: ' + (e instanceof Error ? e.message : e));
       throw e;
@@ -1006,12 +1136,12 @@ class BlocksRepository {
 
   /**
    * Get a list of blocks that have been indexed
-   * (includes stale blocks)
+   * Only canonical blocks are used for block summary indexing.
    */
   public async $getIndexedBlocks(): Promise<{ height: number; hash: string; stale: boolean }[]> {
     try {
       const [rows] = (await DB.query(
-        `SELECT height, hash, stale FROM blocks ORDER BY height DESC`
+        `SELECT height, hash, stale FROM blocks WHERE stale = 0 ORDER BY height DESC`
       )) as RowDataPacket[][];
       return rows as { height: number; hash: string; stale: boolean }[];
     } catch (e) {
@@ -1041,19 +1171,22 @@ class BlocksRepository {
   }
 
   /**
-   * Get all blocks which have not be linked to a price yet
+   * Get canonical blocks needing a price, or canonical blocks at explicit retry heights.
    */
-  public async $getBlocksWithoutPrice(): Promise<object[]> {
+  public async $getBlocksWithoutPrice(heights?: number[]): Promise<object[]> {
+    if (heights && !heights.length) return [];
     try {
-      const [rows]: any[] = await DB.query(`
+      const [rows]: any[] = await DB.query(
+        `
         SELECT UNIX_TIMESTAMP(blocks.blockTimestamp) as timestamp, blocks.height
         FROM blocks
         LEFT JOIN blocks_prices ON blocks.height = blocks_prices.height
         LEFT JOIN prices ON blocks_prices.price_id = prices.id
-        WHERE blocks_prices.height IS NULL
-          OR prices.id IS NULL
+        WHERE blocks.stale = 0 AND ${heights ? `blocks.height IN (${heights.map(() => '?').join(',')})` : '(blocks_prices.height IS NULL OR prices.id IS NULL)'}
         ORDER BY blocks.height
-      `);
+      `,
+        heights || []
+      );
       return rows;
     } catch (e) {
       logger.err('Cannot get blocks height and timestamp from the db. Reason: ' + (e instanceof Error ? e.message : e));
@@ -1064,7 +1197,7 @@ class BlocksRepository {
   /**
    * Save block price by batch
    */
-  public async $saveBlockPrices(blockPrices: BlockPrice[]): Promise<void> {
+  public async $saveBlockPrices(blockPrices: BlockPrice[]): Promise<boolean> {
     try {
       let query = `INSERT INTO blocks_prices(height, price_id) VALUES`;
       for (const price of blockPrices) {
@@ -1073,6 +1206,7 @@ class BlocksRepository {
       query = query.slice(0, -1);
       query += ` ON DUPLICATE KEY UPDATE price_id = VALUES(price_id)`;
       await DB.query(query);
+      return true;
     } catch (e: any) {
       if (e.errno === 1062) {
         // ER_DUP_ENTRY - This scenario is possible upon node backend restart
@@ -1088,13 +1222,17 @@ class BlocksRepository {
           }] into db. Reason: ` + (e instanceof Error ? e.message : e)
         );
       }
+      return false;
     }
   }
 
   /**
-   * Get all indexed blocsk with missing coinstatsindex data
+   * Get all indexed blocks with missing coinstatsindex data
    */
-  public async $getBlocksMissingCoinStatsIndex(maxHeight: number, minHeight: number): Promise<any> {
+  public async $getBlocksMissingCoinStatsIndex(
+    maxHeight: number,
+    minHeight: number
+  ): Promise<{ height: number; hash: string }[]> {
     try {
       const [blocks] = await DB.query(`
         SELECT height, hash
@@ -1102,7 +1240,7 @@ class BlocksRepository {
         WHERE height >= ${minHeight} AND height <= ${maxHeight} AND
           (utxoset_size IS NULL OR total_input_amt IS NULL) AND stale = 0
       `);
-      return blocks;
+      return blocks as { height: number; hash: string }[];
     } catch (e) {
       logger.err(`Cannot get blocks with missing coinstatsindex. Reason: ` + (e instanceof Error ? e.message : e));
       return [];
@@ -1175,14 +1313,22 @@ class BlocksRepository {
    * @param id
    * @param poolId
    */
-  public async $savePool(id: string, poolId: number): Promise<void> {
+  public async $savePool(
+    id: string,
+    poolId: number,
+    connection?: PoolConnection,
+    definitionHash = poolsUpdater.currentSha
+  ): Promise<void> {
     try {
       await DB.query(
         `
         UPDATE blocks SET pool_id = ?, definition_hash = ?
         WHERE hash = ?`,
-        [poolId, poolsUpdater.currentSha, id]
+        [poolId, definitionHash, id],
+        'debug',
+        connection
       );
+      if (!connection) await poolStatisticsCache.invalidate();
     } catch (e) {
       logger.err(`Cannot update block pool. Reason: ` + (e instanceof Error ? e.message : e));
       throw e;
@@ -1232,6 +1378,7 @@ class BlocksRepository {
         WHERE height = ? AND hash != ?`,
         [height, hash ?? '']
       );
+      await poolStatisticsCache.invalidate();
     } catch (e) {
       logger.err(`Cannot set canonical block at height. Reason: ` + (e instanceof Error ? e.message : e));
       throw e;
@@ -1244,7 +1391,11 @@ class BlocksRepository {
    *
    * @param dbBlk
    */
-  private async formatDbBlockIntoExtendedBlock(dbBlk: DatabaseBlock): Promise<BlockExtended> {
+  private async formatDbBlockIntoExtendedBlock(
+    dbBlk: DatabaseBlock,
+    enrich = true,
+    prefetchedAudit?: AuditScore | null
+  ): Promise<BlockExtended> {
     const blk: Partial<BlockExtended> = {};
     const extras: Partial<BlockExtension> = {};
 
@@ -1292,21 +1443,23 @@ class BlocksRepository {
     extras.totalOutputAmt = dbBlk.totalOutputAmt;
     extras.medianFeeAmt = dbBlk.medianFeeAmt;
     extras.feePercentiles = JSON.parse(dbBlk.feePercentiles);
-    ((extras.header = dbBlk.header), (extras.utxoSetChange = dbBlk.utxoSetChange));
+    extras.header = dbBlk.header;
+    extras.utxoSetChange = dbBlk.utxoSetChange;
     extras.utxoSetSize = dbBlk.utxoSetSize;
     extras.totalInputAmt = dbBlk.totalInputAmt;
     extras.firstSeen = dbBlk.firstSeen;
 
     // Re-org can happen after indexing so we need to always get the
     // latest state from core
-    extras.orphans = chainTips.getOrphanedBlocksAtHeight(dbBlk.height);
+    extras.orphans = enrich ? chainTips.getOrphanedBlocksAtHeight(dbBlk.height) : [];
 
     // Match rate is not part of the blocks table, but it is part of APIs so we must include it
     extras.matchRate = null;
     extras.expectedFees = null;
     extras.expectedSize = null;
-    if (config.EXPLORER.AUDIT) {
-      const auditScore = await BlocksAuditsRepository.$getBlockAuditScore(dbBlk.id);
+    if (enrich && config.EXPLORER.AUDIT) {
+      const auditScore =
+        prefetchedAudit === undefined ? await BlocksAuditsRepository.$getBlockAuditScore(dbBlk.id) : prefetchedAudit;
       if (auditScore) {
         extras.matchRate = auditScore.matchRate;
         extras.expectedFees = auditScore.expectedFees;
@@ -1316,7 +1469,11 @@ class BlocksRepository {
 
     // If we're missing block summary related field, check if we can populate them on the fly now
     // This is for example triggered upon re-org
-    if (Common.blocksSummariesIndexingEnabled() && (extras.medianFeeAmt === null || extras.feePercentiles === null)) {
+    if (
+      enrich &&
+      Common.blocksSummariesIndexingEnabled() &&
+      (extras.medianFeeAmt === null || extras.feePercentiles === null)
+    ) {
       extras.feePercentiles = await BlocksSummariesRepository.$getFeePercentilesByBlockId(dbBlk.id);
       if (extras.feePercentiles === null) {
         const summaryVersion = 0;
@@ -1349,16 +1506,25 @@ class BlocksRepository {
    */
   public async $getMinimalBlocksBetweenHeights(
     fromHeight: number,
-    toHeight: number
+    toHeight: number,
+    fromTimestamp?: number,
+    toTimestamp?: number
   ): Promise<{ height: number; timestamp: number }[]> {
     try {
       const query = `
         SELECT height, UNIX_TIMESTAMP(blockTimestamp) as timestamp
         FROM blocks
         WHERE height >= ? AND height <= ? AND stale = 0
+        ${fromTimestamp === undefined ? '' : 'AND blockTimestamp >= FROM_UNIXTIME(?)'}
+        ${toTimestamp === undefined ? '' : 'AND blockTimestamp <= FROM_UNIXTIME(?)'}
         ORDER BY height ASC
       `;
-      const [rows]: any[] = await DB.query(query, [fromHeight, toHeight]);
+      const [rows]: any[] = await DB.query(query, [
+        fromHeight,
+        toHeight,
+        ...(fromTimestamp === undefined ? [] : [fromTimestamp]),
+        ...(toTimestamp === undefined ? [] : [toTimestamp]),
+      ]);
       return rows;
     } catch (e) {
       logger.err(

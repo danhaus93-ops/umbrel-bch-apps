@@ -1,3 +1,4 @@
+import { Subscription as LifecycleSubscription } from 'rxjs';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -22,6 +23,8 @@ import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pip
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ClockComponent implements OnInit {
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   hideStats: boolean = false;
   mode: 'mempool' | 'mined' = 'mined';
   blockIndex: number;
@@ -54,11 +57,13 @@ export class ClockComponent implements OnInit {
     private relativeUrlPipe: RelativeUrlPipe,
     private cd: ChangeDetectorRef
   ) {
-    this.route.queryParams.subscribe((params) => {
-      this.hideStats = params && params['stats'] === 'false';
-      this.limitWidth = Number.parseInt(params['width']) || null;
-      this.limitHeight = Number.parseInt(params['height']) || null;
-    });
+    this.lifecycleSubscriptions.add(
+      this.route.queryParams.subscribe((params) => {
+        this.hideStats = params && params['stats'] === 'false';
+        this.limitWidth = Number.parseInt(params['width']) || null;
+        this.limitHeight = Number.parseInt(params['height']) || null;
+      })
+    );
   }
 
   ngOnInit(): void {
@@ -109,8 +114,10 @@ export class ClockComponent implements OnInit {
   }
 
   getStyleForBlock(block: BlockExtended) {
+    if (this.stateService.getBlockFullness(block) === null)
+      return { background: 'var(--secondary)' };
     const greenBackgroundHeight =
-      100 - (block.size / this.stateService.env.MIN_BLOCK_SIZE_UNITS) * 100;
+      100 - this.stateService.getBlockFullness(block);
 
     return {
       background: `repeating-linear-gradient(
@@ -147,5 +154,11 @@ export class ClockComponent implements OnInit {
       height: this.limitHeight ? `${this.limitHeight}px` : undefined,
     };
     this.cd.markForCheck();
+  }
+
+  ngOnDestroy(): void {
+    this.lifecycleSubscriptions.unsubscribe();
+    this.blocksSubscription?.unsubscribe();
+    this.pageSubscription?.unsubscribe();
   }
 }

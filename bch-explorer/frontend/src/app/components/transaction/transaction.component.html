@@ -45,8 +45,7 @@
           and
           <a [routerLink]="['/block/' | relativeUrl, duplicateTxBlocks[1]]">{{
             duplicateTxBlocks[1]
-          }}</a
-          >, due to a bug later mitigated by
+          }}</a>, due to a bug later mitigated by
           <a
             href="https://github.com/bitcoin/bips/blob/master/bip-0030.mediawiki"
             target="_blank"
@@ -218,7 +217,7 @@
                 <td i18n="transaction.locktime">Locktime</td>
                 <td [innerHTML]="'&lrm;' + (tx.locktime | number)"></td>
               </tr>
-              <tr *ngIf="sigops != null">
+              <tr *ngIf="sigops !== null && sigops !== undefined">
                 <td>
                   <ng-container i18n="transaction.sigops|Transaction Sigops"
                     >Sigops</ng-container

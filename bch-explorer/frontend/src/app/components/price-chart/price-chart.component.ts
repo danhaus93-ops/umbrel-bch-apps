@@ -1,3 +1,4 @@
+import { Subscription as LifecycleSubscription } from 'rxjs';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -20,6 +21,7 @@ import { ActivatedRoute } from '@angular/router';
 import { FiatShortenerPipe } from '@app/shared/pipes/fiat-shortener.pipe';
 import { FiatCurrencyPipe } from '@app/shared/pipes/fiat-currency.pipe';
 import { StateService } from '@app/services/state.service';
+import { EChartsInitOpts } from 'echarts/types/dist/echarts';
 
 @Component({
   selector: 'app-price-chart',
@@ -39,6 +41,8 @@ import { StateService } from '@app/services/state.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PriceChartComponent implements OnInit {
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   @Input() widget = false;
   @Input() height: number = 300;
   @Input() right: number | string = 45;
@@ -51,7 +55,7 @@ export class PriceChartComponent implements OnInit {
   scaleType: 'value' | 'log' = 'value';
 
   chartOptions: EChartsOption = {};
-  chartInitOptions = {
+  chartInitOptions: EChartsInitOpts = {
     renderer: 'svg',
   };
 
@@ -98,27 +102,29 @@ export class PriceChartComponent implements OnInit {
       this.miningWindowPreference
     );
 
-    this.route.fragment.subscribe((fragment) => {
-      if (
-        [
-          '24h',
-          '3d',
-          '1w',
-          '1m',
-          '3m',
-          '6m',
-          '1y',
-          '2y',
-          '3y',
-          '4y',
-          'all',
-        ].indexOf(fragment) > -1
-      ) {
-        this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
-          emitEvent: false,
-        });
-      }
-    });
+    this.lifecycleSubscriptions.add(
+      this.route.fragment.subscribe((fragment) => {
+        if (
+          [
+            '24h',
+            '3d',
+            '1w',
+            '1m',
+            '3m',
+            '6m',
+            '1y',
+            '2y',
+            '3y',
+            '4y',
+            'all',
+          ].indexOf(fragment) > -1
+        ) {
+          this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
+            emitEvent: false,
+          });
+        }
+      })
+    );
 
     this.priceObservable$ = combineLatest([
       this.radioGroupForm
@@ -319,11 +325,7 @@ export class PriceChartComponent implements OnInit {
                 axisLabel: {
                   color: 'rgb(110, 112, 121)',
                   formatter: function (val) {
-                    return this.fiatShortenerPipe.transform(
-                      val,
-                      null,
-                      this.currency
-                    );
+                    return this.fiatShortenerPipe.transform(val, this.currency);
                   }.bind(this),
                 },
                 splitLine: {
@@ -424,5 +426,9 @@ export class PriceChartComponent implements OnInit {
     this.chartOptions.grid.bottom = prevBottom;
     this.chartOptions.backgroundColor = 'none';
     this.chartInstance.setOption(this.chartOptions);
+  }
+
+  ngOnDestroy(): void {
+    this.lifecycleSubscriptions.unsubscribe();
   }
 }

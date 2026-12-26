@@ -8,17 +8,21 @@
       *browserOnly
       class="block-overview-canvas"
       [class.clickable]="!!hoverTx"
+      [style.visibility]="blockLimit ? null : 'hidden'"
       #blockCanvas
     ></canvas>
     @if (!disableSpinner) {
-      <div class="loader-wrapper" [class.hidden]="!isLoading && !unavailable">
+      <div
+        class="loader-wrapper"
+        [class.hidden]="!isLoading && !unavailable && !!blockLimit"
+      >
         <div
-          *ngIf="!unavailable"
+          *ngIf="!unavailable && !!blockLimit"
           class="spinner-border ms-3 loading"
           role="status"
         ></div>
         <div
-          *ngIf="!isLoading && unavailable"
+          *ngIf="!isLoading && (unavailable || !blockLimit)"
           class="ms-3"
           i18n="block.not-available"
         >
@@ -40,7 +44,7 @@
       *ngIf="webGlEnabled && showFilters && filtersAvailable"
       [excludeFilters]="excludeFilters"
       [cssWidth]="cssWidth"
-      (onFilterChanged)="setFilterFlags($event)"
+      (filterChanged)="setFilterFlags($event)"
     ></app-block-filters>
     <div *ngIf="!webGlEnabled" class="placeholder">
       <span i18n="webgl-disabled"

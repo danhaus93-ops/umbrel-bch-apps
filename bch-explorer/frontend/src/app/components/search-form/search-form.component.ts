@@ -1,3 +1,5 @@
+import { ComponentTimers } from '@app/shared/component-timers';
+import { Subscription as LifecycleSubscription } from 'rxjs';
 import {
   Component,
   OnInit,
@@ -36,7 +38,10 @@ import {
 import { ElectrsApiService } from '@app/services/backend-api.service';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
 import { ApiService } from '@app/services/api.service';
-import { normalizeBchAddress } from '@app/shared/address-utils';
+import {
+  isValidSearchAddress,
+  normalizeBchAddress,
+} from '@app/shared/address-utils';
 import { SearchResultsComponent } from '@components/search-form/search-results/search-results.component';
 import {
   Network,
@@ -54,6 +59,10 @@ import {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SearchFormComponent implements OnInit {
+  private readonly lifecycleTimers = new ComponentTimers();
+
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   @Input() hamburgerOpen = false;
   env: Env;
   network = '';
@@ -103,31 +112,40 @@ export class SearchFormComponent implements OnInit {
 
   ngOnInit(): void {
     this.env = this.stateService.env;
-    this.stateService.networkChanged$.subscribe((network) => {
-      this.network = network;
-      // TODO: Eventually change network type here from string to enum of consts
-      this.regexAddress = getRegex('address', (network as any) || 'mainnet');
-      this.regexBlockhash = getRegex(
-        'blockhash',
-        (network as any) || 'mainnet'
-      );
-    });
+    this.lifecycleSubscriptions.add(
+      this.stateService.networkChanged$.subscribe((network) => {
+        this.network = network;
+        // TODO: Eventually change network type here from string to enum of consts
+        this.regexAddress = getRegex('address', (network as any) || 'mainnet');
+        this.regexBlockhash = getRegex(
+          'blockhash',
+          (network as any) || 'mainnet'
+        );
+      })
+    );
 
-    this.router.events.subscribe((e: NavigationStart) => {
-      // Reset search focus when changing page
-      if (this.searchInput && e.type === EventType.NavigationStart) {
-        this.searchInput.nativeElement.blur();
-      }
-    });
+    this.lifecycleSubscriptions.add(
+      this.router.events.subscribe((e: NavigationStart) => {
+        // Reset search focus when changing page
+        if (this.searchInput && e.type === EventType.NavigationStart) {
+          this.searchInput.nativeElement.blur();
+        }
+      })
+    );
 
-    this.stateService.searchFocus$.subscribe(() => {
-      if (!this.searchInput) {
-        // Try again a bit later once the view is properly initialized
-        setTimeout(() => this.searchInput.nativeElement.focus(), 100);
-      } else if (this.searchInput) {
-        this.searchInput.nativeElement.focus();
-      }
-    });
+    this.lifecycleSubscriptions.add(
+      this.stateService.searchFocus$.subscribe(() => {
+        if (!this.searchInput) {
+          // Try again a bit later once the view is properly initialized
+          this.lifecycleTimers.schedule(
+            () => this.searchInput.nativeElement.focus(),
+            100
+          );
+        } else if (this.searchInput) {
+          this.searchInput.nativeElement.focus();
+        }
+      })
+    );
 
     this.searchForm = this.formBuilder.group({
       searchText: ['', Validators.required],
@@ -213,13 +231,16 @@ export class SearchFormComponent implements OnInit {
           !this.regexBlockhash.test(searchText);
         const matchesTokenCategory = matchesTxId;
         const matchesBlockHash = this.regexBlockhash.test(searchText);
+        const addressLike = !matchesTxId && this.regexAddress.test(searchText);
         const matchesAddress =
-          !matchesTxId && this.regexAddress.test(searchText);
+          addressLike && isValidSearchAddress(searchText, this.network);
         const publicKey = matchesAddress && searchText.startsWith('0');
         const otherNetworks = findOtherNetworks(
           searchText,
           (this.network as any) || 'mainnet',
           this.env
+        ).filter(({ address, network }) =>
+          isValidSearchAddress(address, network)
         );
         const pools = this.pools
           .filter((pool) =>
@@ -252,6 +273,7 @@ export class SearchFormComponent implements OnInit {
           tokenCategory: matchesTokenCategory,
           blockHash: matchesBlockHash,
           address: matchesAddress,
+          invalidAddress: addressLike && !matchesAddress,
           publicKey: publicKey,
           addresses:
             matchesAddress &&
@@ -271,7 +293,7 @@ export class SearchFormComponent implements OnInit {
   }
 
   itemSelected(): void {
-    setTimeout(() => this.search());
+    this.lifecycleTimers.schedule(() => this.search());
   }
 
   selectedResult(result: any): void {
@@ -316,6 +338,10 @@ export class SearchFormComponent implements OnInit {
         !this.regexTransaction.test(searchText) &&
         this.regexAddress.test(searchText)
       ) {
+        if (!isValidSearchAddress(searchText, this.network)) {
+          this.isSearching = false;
+          return;
+        }
         const normalizedAddress = normalizeBchAddress(searchText);
         this.navigate('/address/', normalizedAddress);
       } else if (this.regexBlockhash.test(searchText)) {
@@ -418,5 +444,11 @@ export class SearchFormComponent implements OnInit {
           }),
           catchError(() => of([]))
         );
+  }
+
+  ngOnDestroy(): void {
+    this.lifecycleTimers.destroy();
+
+    this.lifecycleSubscriptions.unsubscribe();
   }
 }

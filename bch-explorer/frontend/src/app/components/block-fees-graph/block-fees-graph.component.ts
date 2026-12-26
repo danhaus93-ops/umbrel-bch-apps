@@ -1,3 +1,10 @@
+import { Subscription as LifecycleSubscription } from 'rxjs';
+import {
+  FeeChartScale,
+  feeChartFragment,
+  parseFeeChartFragment,
+  scaleFeeChart,
+} from '@app/shared/fee-chart.utils';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -20,6 +27,7 @@ import { ActivatedRoute } from '@angular/router';
 import { FiatShortenerPipe } from '@app/shared/pipes/fiat-shortener.pipe';
 import { FiatCurrencyPipe } from '@app/shared/pipes/fiat-currency.pipe';
 import { StateService } from '@app/services/state.service';
+import { EChartsInitOpts } from 'echarts/types/dist/echarts';
 
 @Component({
   selector: 'app-block-fees-graph',
@@ -39,14 +47,21 @@ import { StateService } from '@app/services/state.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BlockFeesGraphComponent implements OnInit {
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   @Input() right: number | string = 45;
   @Input() left: number | string = 75;
+
+  scale: FeeChartScale = 'linear';
+  omittedLogPoints = 0;
+  positiveLogPoints = 0;
+  private rawChartData: any;
 
   miningWindowPreference: string;
   radioGroupForm: UntypedFormGroup;
 
   chartOptions: EChartsOption = {};
-  chartInitOptions = {
+  chartInitOptions: EChartsInitOpts = {
     renderer: 'svg',
   };
 
@@ -90,27 +105,18 @@ export class BlockFeesGraphComponent implements OnInit {
       this.miningWindowPreference
     );
 
-    this.route.fragment.subscribe((fragment) => {
-      if (
-        [
-          '24h',
-          '3d',
-          '1w',
-          '1m',
-          '3m',
-          '6m',
-          '1y',
-          '2y',
-          '3y',
-          '4y',
-          'all',
-        ].indexOf(fragment) > -1
-      ) {
-        this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
-          emitEvent: false,
-        });
-      }
-    });
+    this.lifecycleSubscriptions.add(
+      this.route.fragment.subscribe((fragment) => {
+        const parsed = parseFeeChartFragment(fragment);
+        if (
+          parsed.time &&
+          parsed.time !== this.radioGroupForm.controls['dateSpan'].value
+        ) {
+          this.radioGroupForm.controls['dateSpan'].setValue(parsed.time);
+        }
+        this.onScaleChange(parsed.scale);
+      })
+    );
 
     this.statsObservable$ = this.radioGroupForm
       .get('dateSpan')
@@ -130,7 +136,11 @@ export class BlockFeesGraphComponent implements OnInit {
                   val.avgHeight,
                 ]),
                 blockFeesFiat: response.body
-                  .filter((val) => val[this.currency] > 0)
+                  .filter(
+                    (val) =>
+                      Number.isFinite(val[this.currency]) &&
+                      val[this.currency] > 0
+                  )
                   .map((val) => [
                     val.timestamp * 1000,
                     (val.avgFees / 100000000) * val[this.currency],
@@ -151,6 +161,9 @@ export class BlockFeesGraphComponent implements OnInit {
   }
 
   prepareChartOptions(data) {
+    const showFiat =
+      !this.stateService.isAnyTestnet() && data.blockFeesFiat.length > 0;
+    this.rawChartData = data;
     let title: object;
     if (data.blockFees.length === 0) {
       title = {
@@ -211,15 +224,15 @@ export class BlockFeesGraphComponent implements OnInit {
           for (const tick of data) {
             if (tick.seriesIndex === 0) {
               tooltip += `${tick.marker} ${tick.seriesName}: ${formatNumber(
-                tick.data[1],
+                tick.data[3] ?? tick.data[1],
                 this.locale,
-                '1.3-3'
+                '1.0-8'
               )} BCH<br>`;
             } else if (tick.seriesIndex === 1) {
               tooltip += `${tick.marker} ${
                 tick.seriesName
               }: ${this.fiatCurrencyPipe.transform(
-                tick.data[1],
+                tick.data[3] ?? tick.data[1],
                 null,
                 this.currency
               )}<br>`;
@@ -290,11 +303,7 @@ export class BlockFeesGraphComponent implements OnInit {
                 axisLabel: {
                   color: 'rgb(110, 112, 121)',
                   formatter: function (val) {
-                    return this.fiatShortenerPipe.transform(
-                      val,
-                      null,
-                      this.currency
-                    );
+                    return this.fiatShortenerPipe.transform(val, this.currency);
                   }.bind(this),
                 },
                 splitLine: {
@@ -367,6 +376,20 @@ export class BlockFeesGraphComponent implements OnInit {
               },
             ],
     };
+    if (!showFiat) {
+      this.chartOptions['legend'] = undefined;
+      this.chartOptions['yAxis'] = (this.chartOptions['yAxis'] as any[])?.slice(
+        0,
+        1
+      );
+      this.chartOptions['series'] = (
+        this.chartOptions['series'] as any[]
+      )?.filter((series) => series.yAxisIndex !== 1);
+    }
+    const scaled = scaleFeeChart(this.chartOptions, this.scale);
+    this.chartOptions = scaled.options;
+    this.omittedLogPoints = scaled.omitted;
+    this.positiveLogPoints = scaled.positive;
   }
 
   onChartInit(ec) {
@@ -396,5 +419,25 @@ export class BlockFeesGraphComponent implements OnInit {
     this.chartOptions.grid.bottom = prevBottom;
     this.chartOptions.backgroundColor = 'none';
     this.chartInstance.setOption(this.chartOptions);
+  }
+
+  getFragment(changes: { time?: string; scale?: FeeChartScale } = {}): string {
+    return feeChartFragment(
+      this.radioGroupForm.controls['dateSpan'].value,
+      this.scale,
+      changes
+    );
+  }
+
+  onScaleChange(scale: FeeChartScale): void {
+    this.scale = scale;
+    if (this.rawChartData) {
+      this.prepareChartOptions(this.rawChartData);
+      this.chartInstance?.setOption(this.chartOptions, { notMerge: true });
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.lifecycleSubscriptions.unsubscribe();
   }
 }

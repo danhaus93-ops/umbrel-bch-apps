@@ -1,3 +1,5 @@
+import shutdown from '../../utils/shutdown';
+import poolStatisticsCache, { PoolStatisticsResult } from './pool-statistics-cache';
 import { BlockPrice, PoolInfo, PoolStats, RewardStats } from '../../mempool.interfaces';
 import BlocksRepository from '../../repositories/BlocksRepository';
 import PoolsRepository from '../../repositories/PoolsRepository';
@@ -16,6 +18,7 @@ import database from '../../database';
 import blocks from '../blocks';
 import valkeyCache from '../valkey-cache';
 import { getAsertAnchorHeight } from '../difficulty-adjustment';
+import type { IBitcoinApi } from '../bitcoin/bitcoin-api.interface';
 
 interface DifficultyBlock {
   timestamp: number;
@@ -187,9 +190,9 @@ class Mining {
   /**
    * Get historical block fee rates percentiles
    */
-  public async $getHistoricalBlockFeeRates(interval: string | null = null): Promise<any> {
+  public async $getHistoricalBlockFeeRates(interval: string | null = null, precise = false): Promise<any> {
     const shouldCache = this.shouldCache(interval);
-    const cacheKey = `mining:historical-block-fee-rates-${interval || 'all'}`;
+    const cacheKey = `mining:historical-block-fee-rates-${interval || 'all'}${precise ? '-precise' : ''}`;
 
     if (shouldCache) {
       try {
@@ -206,7 +209,8 @@ class Mining {
 
     const data = await BlocksRepository.$getHistoricalBlockFeeRates(
       this.getTimeRange(interval),
-      Common.getSqlInterval(interval)
+      Common.getSqlInterval(interval),
+      precise
     );
 
     if (shouldCache) {
@@ -389,7 +393,14 @@ class Mining {
   /**
    * Generate high level overview of the pool ranks and general stats
    */
-  public async $getPoolsStats(interval: string | null): Promise<object> {
+  public async $getPoolsStats(interval: string | null): Promise<PoolStatisticsResult> {
+    if (interval && ['24h', '3d', '1w', '1m'].includes(interval)) {
+      return poolStatisticsCache.getOverview(interval, () => this.computePoolsStats(interval));
+    }
+    return this.computePoolsStats(interval);
+  }
+
+  private async computePoolsStats(interval: string | null): Promise<PoolStatisticsResult> {
     const shouldCache = this.shouldCache(interval);
     const cacheKey = `mining:pools-stats-${interval || 'all'}`;
 
@@ -397,7 +408,7 @@ class Mining {
       try {
         const cachedData = await valkeyCache.$getCache(cacheKey);
         if (cachedData) {
-          return JSON.parse(cachedData);
+          return { value: JSON.parse(cachedData), cacheable: true };
         }
       } catch (e) {
         logger.warn(`Failed to retrieve pools stats from Valkey cache: ${e instanceof Error ? e.message : e}`);
@@ -438,16 +449,18 @@ class Mining {
     const totalBlock3d: number = await BlocksRepository.$blockCount(null, '3d');
     const totalBlock1w: number = await BlocksRepository.$blockCount(null, '1w');
 
+    let cacheable = true;
     try {
       poolsStatistics['lastEstimatedHashrate'] = await bitcoinClient.getNetworkHashPs(totalBlock24h);
       poolsStatistics['lastEstimatedHashrate3d'] = await bitcoinClient.getNetworkHashPs(totalBlock3d);
       poolsStatistics['lastEstimatedHashrate1w'] = await bitcoinClient.getNetworkHashPs(totalBlock1w);
     } catch (e) {
+      cacheable = false;
       poolsStatistics['lastEstimatedHashrate'] = 0;
       logger.debug('Bitcoin Cash Node is not available, using zeroed value for current hashrate', logger.tags.mining);
     }
 
-    if (shouldCache) {
+    if (shouldCache && cacheable) {
       try {
         await valkeyCache.$setCache(cacheKey, JSON.stringify(poolsStatistics), this.getCacheTTL(interval));
       } catch (e) {
@@ -455,54 +468,58 @@ class Mining {
       }
     }
 
-    return poolsStatistics;
+    return { value: poolsStatistics, cacheable };
   }
 
   /**
    * Get all mining pool stats for a pool
    */
-  public async $getPoolStat(slug: string): Promise<object> {
+  public async $getPoolStat(slug: string): Promise<PoolStatisticsResult> {
     const pool = await PoolsRepository.$getPool(slug);
     if (!pool) {
       throw new Error('This mining pool does not exist');
     }
 
-    const blockCount: number = await BlocksRepository.$blockCount(pool.id);
-    const totalBlock: number = await BlocksRepository.$blockCount(null, null);
+    return poolStatisticsCache.get(pool.id, async () => {
+      const poolCounts = await BlocksRepository.$poolStatisticsCounts(pool.id);
+      const networkCounts = await BlocksRepository.$networkStatisticsCounts();
+      const blockCount = Number(poolCounts.allCount);
+      const totalBlock = await BlocksRepository.$blockCount(null, null);
+      const blockCount24h = Number(poolCounts.dayCount);
+      const totalBlock24h = Number(networkCounts.dayCount);
+      const blockCount1w = Number(poolCounts.weekCount);
+      const totalBlock1w = Number(networkCounts.weekCount);
+      const avgHealth = await BlocksRepository.$getAvgBlockHealthPerPoolId(pool.id);
+      const totalReward = poolCounts.totalReward || 0;
 
-    const blockCount24h: number = await BlocksRepository.$blockCount(pool.id, '24h');
-    const totalBlock24h: number = await BlocksRepository.$blockCount(null, '24h');
+      let currentEstimatedHashrate = 0;
+      let cacheable = true;
+      try {
+        currentEstimatedHashrate = await bitcoinClient.getNetworkHashPs(totalBlock24h);
+      } catch (e) {
+        cacheable = false;
+        logger.debug('Bitcoin Cash Node is not available, using zeroed value for current hashrate', logger.tags.mining);
+      }
 
-    const blockCount1w: number = await BlocksRepository.$blockCount(pool.id, '1w');
-    const totalBlock1w: number = await BlocksRepository.$blockCount(null, '1w');
-
-    const avgHealth = await BlocksRepository.$getAvgBlockHealthPerPoolId(pool.id);
-    const totalReward = await BlocksRepository.$getTotalRewardForPoolId(pool.id);
-
-    let currentEstimatedHashrate = 0;
-    try {
-      currentEstimatedHashrate = await bitcoinClient.getNetworkHashPs(totalBlock24h);
-    } catch (e) {
-      logger.debug('Bitcoin Cash Node is not available, using zeroed value for current hashrate', logger.tags.mining);
-    }
-
-    return {
-      pool: pool,
-      blockCount: {
-        all: blockCount,
-        '24h': blockCount24h,
-        '1w': blockCount1w,
-      },
-      blockShare: {
-        all: blockCount / totalBlock,
-        '24h': blockCount24h / totalBlock24h,
-        '1w': blockCount1w / totalBlock1w,
-      },
-      estimatedHashrate: currentEstimatedHashrate * (blockCount24h / totalBlock24h),
-      reportedHashrate: null,
-      avgBlockHealth: avgHealth,
-      totalReward: totalReward,
-    };
+      const value = {
+        pool: pool,
+        blockCount: {
+          all: blockCount,
+          '24h': blockCount24h,
+          '1w': blockCount1w,
+        },
+        blockShare: {
+          all: blockCount / totalBlock,
+          '24h': blockCount24h / totalBlock24h,
+          '1w': blockCount1w / totalBlock1w,
+        },
+        estimatedHashrate: currentEstimatedHashrate * (blockCount24h / totalBlock24h),
+        reportedHashrate: null,
+        avgBlockHealth: avgHealth,
+        totalReward: totalReward,
+      };
+      return { value, cacheable };
+    });
   }
 
   /**
@@ -515,7 +532,7 @@ class Mining {
   /**
    * Generate weekly mining pool hashrate history
    */
-  public async $generatePoolHashrateHistory(): Promise<void> {
+  public async $generatePoolHashrateHistory(boundary?: DifficultyBlock | null): Promise<void> {
     const now = new Date();
 
     // Run only if:
@@ -530,7 +547,9 @@ class Mining {
     }
 
     try {
-      const oldestConsecutiveBlockTimestamp = 1000 * (await BlocksRepository.$getOldestConsecutiveBlock()).timestamp;
+      if (boundary === null) return;
+      const oldestConsecutiveBlockTimestamp =
+        1000 * (boundary === undefined ? await BlocksRepository.$getOldestConsecutiveBlock() : boundary)!.timestamp;
 
       const genesisData = await this.getGenesisData();
       const genesisTimestamp = genesisData.timestamp * 1000;
@@ -553,6 +572,7 @@ class Mining {
       loadingIndicators.setProgress('weekly-hashrate-indexing', 0);
 
       while (toTimestamp > genesisTimestamp && toTimestamp > oldestConsecutiveBlockTimestamp) {
+        if (shutdown.stopping) return;
         const fromTimestamp = toTimestamp - 604800000;
 
         // Skip already indexed weeks
@@ -657,7 +677,7 @@ class Mining {
   /**
    * Generate daily hashrate data
    */
-  public async $generateNetworkHashrateHistory(): Promise<void> {
+  public async $generateNetworkHashrateHistory(boundary?: DifficultyBlock | null): Promise<void> {
     // If a re-index was requested, truncate first
     if (this.reindexHashrateRequested === true) {
       logger.notice(`hashrates will now be re-indexed`);
@@ -674,7 +694,9 @@ class Mining {
       return;
     }
 
-    const oldestConsecutiveBlockTimestamp = 1000 * (await BlocksRepository.$getOldestConsecutiveBlock()).timestamp;
+    if (boundary === null) return;
+    const oldestConsecutiveBlockTimestamp =
+      1000 * (boundary === undefined ? await BlocksRepository.$getOldestConsecutiveBlock() : boundary)!.timestamp;
 
     try {
       const genesisData = await this.getGenesisData();
@@ -686,7 +708,11 @@ class Mining {
       let toTimestamp = Math.round(lastMidnight.getTime());
       const hashrates: any[] = [];
 
-      const totalDayIndexed = (await BlocksRepository.$blockCount(null, null)) / 144;
+      // The loop indexes every eligible day, including empty days and already indexed buckets.
+      const totalDayIndexed = Math.max(
+        0,
+        Math.ceil((toTimestamp - Math.max(genesisTimestamp, oldestConsecutiveBlockTimestamp)) / 86400000)
+      );
       let indexedThisRun = 0;
       let totalIndexed = 0;
       let newlyIndexed = 0;
@@ -697,6 +723,7 @@ class Mining {
       loadingIndicators.setProgress('daily-hashrate-indexing', 0);
 
       while (toTimestamp > genesisTimestamp && toTimestamp > oldestConsecutiveBlockTimestamp) {
+        if (shutdown.stopping) return;
         const fromTimestamp = toTimestamp - 86400000;
 
         // Skip already indexed days
@@ -825,6 +852,7 @@ class Mining {
       // Process daily hashrates from today back to genesis (but skip genesis itself)
       let currentDayTo = toTimestamp;
       while (currentDayTo > genesisTimestamp) {
+        if (shutdown.stopping) return;
         const currentDayFrom = currentDayTo - 86400000;
         dailyTotalProcessed++;
 
@@ -911,6 +939,7 @@ class Mining {
       // Process weekly hashrates from today back to genesis (but skip genesis itself)
       let currentWeekTo = toTimestamp;
       while (currentWeekTo > genesisTimestamp) {
+        if (shutdown.stopping) return;
         const currentWeekFrom = currentWeekTo - 604800000; // 7 days
         weeklyTotalProcessed++;
 
@@ -1009,7 +1038,7 @@ class Mining {
   /**
    * Index difficulty adjustments
    */
-  public async $indexDifficultyAdjustments(): Promise<void> {
+  public async $indexDifficultyAdjustments(): Promise<DifficultyBlock | null> {
     // If a re-index was requested, truncate first
     if (this.reindexDifficultyAdjustmentRequested === true) {
       logger.notice(`difficulty_adjustments will now be re-indexed`);
@@ -1024,7 +1053,7 @@ class Mining {
     }
 
     // gets {time, height, difficulty, bits} of blocks in ascending order of height
-    const blocks: any = await BlocksRepository.$getBlocksDifficulty();
+    const blocks = await BlocksRepository.$getBlocksDifficulty();
     const genesisData = await this.getGenesisData();
     let currentDifficulty = genesisData.difficulty;
     let currentBits = genesisData.bits;
@@ -1041,7 +1070,7 @@ class Mining {
 
     if (!blocks?.length) {
       // no blocks in database yet
-      return;
+      return null;
     }
 
     const oldestConsecutiveBlock = this.getOldestConsecutiveBlock(blocks);
@@ -1053,6 +1082,7 @@ class Mining {
     let timer = new Date().getTime() / 1000;
 
     for (const block of blocks) {
+      if (shutdown.stopping) return null;
       // skip until the first block after the oldest consecutive block
       if (block.height <= oldestConsecutiveBlock.height) {
         continue;
@@ -1096,25 +1126,35 @@ class Mining {
     } else {
       logger.debug(`Indexed ${totalIndexed} difficulty adjustments`, logger.tags.mining);
     }
+    // Difficulty rows use `time`; history generators share the boundary's `timestamp` contract.
+    return {
+      timestamp: oldestConsecutiveBlock.time,
+      height: oldestConsecutiveBlock.height,
+      difficulty: oldestConsecutiveBlock.difficulty,
+      bits: oldestConsecutiveBlock.bits,
+    };
   }
 
   /**
    * Create a link between blocks and the latest price at when they were mined
    */
-  public async $indexBlockPrices(): Promise<void> {
-    if (this.blocksPriceIndexingRunning === true) {
-      return;
+  public async $indexBlockPrices(heights?: number[]): Promise<number[]> {
+    if (shutdown.stopping || this.blocksPriceIndexingRunning === true) {
+      return [];
     }
     this.blocksPriceIndexingRunning = true;
 
+    const saved: number[] = [];
     let totalInserted = 0;
     try {
-      const prices: any[] = await PricesRepository.$getPricesTimesAndId();
-      const blocksWithoutPrices: any[] = await BlocksRepository.$getBlocksWithoutPrice();
+      const blocksWithoutPrices: any[] = await BlocksRepository.$getBlocksWithoutPrice(heights);
+      // An already reconciled chain needs no price-history transfer at all.
+      const prices = blocksWithoutPrices.length ? await PricesRepository.$getPricesTimesAndId() : [];
 
       const blocksPrices: BlockPrice[] = [];
 
       for (const block of blocksWithoutPrices) {
+        if (shutdown.stopping) break;
         // Quick optimisation, out mtgox feed only goes back to 2010-07-19 02:00:00, so skip the first 68951 blocks
         if (config.EXPLORER.NETWORK === 'mainnet' && block.height < 68951) {
           blocksPrices.push({
@@ -1123,36 +1163,49 @@ class Mining {
           });
           continue;
         }
-        for (const price of prices) {
-          if (block.timestamp < price.time) {
-            blocksPrices.push({
-              height: block.height,
-              priceId: price.id,
-            });
-            break;
+        // Prices are ordered by time. Find the first strictly later price without
+        // rescanning the full history for every block. Block timestamps need not
+        // increase with height, so each lookup searches independently.
+        let low = 0;
+        let high = prices.length;
+        while (low < high) {
+          const middle = low + Math.floor((high - low) / 2);
+          if (block.timestamp < prices[middle].time) {
+            high = middle;
+          } else {
+            low = middle + 1;
           }
+        }
+        if (low < prices.length) {
+          blocksPrices.push({ height: block.height, priceId: prices[low].id });
         }
 
         if (blocksPrices.length >= 100000) {
-          totalInserted += blocksPrices.length;
           let logStr = `Linking ${blocksPrices.length} blocks to their closest price`;
           if (blocksWithoutPrices.length > 200000) {
-            logStr += ` | Progress ${Math.round((totalInserted / blocksWithoutPrices.length) * 100)}%`;
+            logStr += ` | Progress ${Math.round(((totalInserted + blocksPrices.length) / blocksWithoutPrices.length) * 100)}%`;
           }
           logger.debug(logStr, logger.tags.mining);
-          await BlocksRepository.$saveBlockPrices(blocksPrices);
+          if (!(await BlocksRepository.$saveBlockPrices(blocksPrices))) {
+            throw new Error('Failed to save block prices; retaining pending retries');
+          }
+          totalInserted += blocksPrices.length;
+          saved.push(...blocksPrices.map((block) => block.height));
           blocksPrices.length = 0;
         }
       }
 
       if (blocksPrices.length > 0) {
-        totalInserted += blocksPrices.length;
         let logStr = `Linking ${blocksPrices.length} blocks to their closest price`;
         if (blocksWithoutPrices.length > 200000) {
-          logStr += ` | Progress ${Math.round((totalInserted / blocksWithoutPrices.length) * 100)}%`;
+          logStr += ` | Progress ${Math.round(((totalInserted + blocksPrices.length) / blocksWithoutPrices.length) * 100)}%`;
         }
         logger.debug(logStr, logger.tags.mining);
-        await BlocksRepository.$saveBlockPrices(blocksPrices);
+        if (!(await BlocksRepository.$saveBlockPrices(blocksPrices))) {
+          throw new Error('Failed to save block prices; retaining pending retries');
+        }
+        totalInserted += blocksPrices.length;
+        saved.push(...blocksPrices.map((block) => block.height));
       }
     } catch (e) {
       this.blocksPriceIndexingRunning = false;
@@ -1166,40 +1219,84 @@ class Mining {
     }
 
     this.blocksPriceIndexingRunning = false;
+    return saved;
   }
 
   /**
-   * Index core coinstatsindex
+   * Backfill missing coin statistics from BCHN's coinstatsindex.
+   * Write each result by block hash after checking that it matches the database row.
+   * Shutdown cancels the in-flight RPC batch and preserves completed writes.
    */
   public async $indexCoinStatsIndex(): Promise<void> {
+    const signal = shutdown.signal;
+    if (signal.aborted) return;
     let timer = new Date().getTime() / 1000;
     let totalIndexed = 0;
+    const statsBatchSize = 8;
 
     const blockchainInfo = await bitcoinClient.getBlockchainInfo();
     let currentBlockHeight = blockchainInfo.blocks;
 
     while (currentBlockHeight > 0) {
+      if (shutdown.stopping) return;
       const indexedBlocks = await BlocksRepository.$getBlocksMissingCoinStatsIndex(
         currentBlockHeight,
         currentBlockHeight - 10000
       );
 
-      for (const block of indexedBlocks) {
-        const txoutset = await bitcoinClient.getTxoutSetinfo('none', block.height);
-        await BlocksRepository.$updateCoinStatsIndexData(
-          block.hash,
-          txoutset.txouts,
-          Math.round(txoutset.block_info.prevout_spent * 100000000)
-        );
-        ++totalIndexed;
+      for (let offset = 0; offset < indexedBlocks.length; offset += statsBatchSize) {
+        if (shutdown.stopping) return;
+        const batch = indexedBlocks.slice(offset, offset + statsBatchSize);
+        // BCHN runs these lookups serially, so budget one RPC timeout per lookup.
+        const replies = await bitcoinClient
+          .batch(
+            batch.map(({ height }) => ({ method: 'gettxoutsetinfo', params: ['none', height] })),
+            {
+              timeoutPerCall: true,
+              signal,
+            }
+          )
+          .catch((error: unknown) => {
+            if (signal.aborted) return [];
+            throw error;
+          });
+        if (signal.aborted) return;
 
-        const elapsedSeconds = Math.max(1, new Date().getTime() / 1000 - timer);
-        if (elapsedSeconds > 5) {
-          logger.info(
-            `Indexing coinstatsindex data for block #${block.height}. Indexed ${totalIndexed} blocks.`,
-            logger.tags.mining
+        for (const [index, reply] of replies.entries()) {
+          if (shutdown.stopping) return;
+          if (!reply.ok) {
+            throw reply.error;
+          }
+          const block = batch[index];
+          const txoutset = reply.result as IBitcoinApi.CoinStats | null;
+          if (
+            !txoutset ||
+            typeof txoutset.bestblock !== 'string' ||
+            txoutset.height !== block.height ||
+            !Number.isSafeInteger(txoutset.txouts) ||
+            !Number.isFinite(txoutset.block_info?.prevout_spent)
+          ) {
+            throw new Error(`Invalid gettxoutsetinfo result for height ${block.height}`);
+          }
+          // A reorg can change the active hash for a height while the backfill is running.
+          if (txoutset.bestblock !== block.hash) {
+            continue;
+          }
+          await BlocksRepository.$updateCoinStatsIndexData(
+            block.hash,
+            txoutset.txouts,
+            Math.round(txoutset.block_info.prevout_spent * 100000000)
           );
-          timer = new Date().getTime() / 1000;
+          ++totalIndexed;
+
+          const elapsedSeconds = Math.max(1, new Date().getTime() / 1000 - timer);
+          if (elapsedSeconds > 5) {
+            logger.info(
+              `Indexing coinstatsindex data for block #${block.height}. Indexed ${totalIndexed} blocks.`,
+              logger.tags.mining
+            );
+            timer = new Date().getTime() / 1000;
+          }
         }
       }
 
@@ -1292,7 +1389,7 @@ class Mining {
 
   // Finds the oldest block in a consecutive chain back from the tip
   // assumes `blocks` is sorted in ascending height order
-  private getOldestConsecutiveBlock(blocks: DifficultyBlock[]): DifficultyBlock {
+  private getOldestConsecutiveBlock<T extends { height: number }>(blocks: T[]): T {
     for (let i = blocks.length - 1; i > 0; i--) {
       if (blocks[i].height - blocks[i - 1].height > 1) {
         return blocks[i];
@@ -1382,9 +1479,15 @@ class Mining {
   /**
    * Get minimal ASERT blocks data (height and timestamp) from a given height to current tip
    * @param fromHeight Starting block height (must be >= the ASERT anchor height for the active network)
+   * @param fromTimestamp Optional inclusive lower timestamp bound, in Unix seconds
+   * @param toTimestamp Optional inclusive upper timestamp bound, in Unix seconds
    * @returns Array of objects with abbreviated keys: {h: height, t: timestamp}
    */
-  public async $getAsertBlocks(fromHeight: number): Promise<{ h: number; t: number }[]> {
+  public async $getAsertBlocks(
+    fromHeight: number,
+    fromTimestamp?: number,
+    toTimestamp?: number
+  ): Promise<{ h: number; t: number }[]> {
     const asertAnchorHeight = getAsertAnchorHeight(config.EXPLORER.NETWORK);
     const DOWNSAMPLE_THRESHOLD = 5000;
 
@@ -1394,7 +1497,8 @@ class Mining {
     }
 
     const currentTipHeight = blocks.getCurrentBlockHeight();
-    const cacheKey = `mining:asert-blocks-${fromHeight}`;
+    // Keep exact API ranges separate; the chart supplies shared minute bounds for cache reuse.
+    const cacheKey = `mining:asert-blocks-${fromHeight}-${fromTimestamp ?? ''}-${toTimestamp ?? ''}`;
 
     // Check Valkey cache first
     if (config.VALKEY.ENABLED) {
@@ -1409,7 +1513,12 @@ class Mining {
     }
 
     // Query database for minimal block data
-    const blocksData = await BlocksRepository.$getMinimalBlocksBetweenHeights(fromHeight, currentTipHeight);
+    const blocksData = await BlocksRepository.$getMinimalBlocksBetweenHeights(
+      fromHeight,
+      currentTipHeight,
+      fromTimestamp,
+      toTimestamp
+    );
 
     // Transform to abbreviated keys
     const transformedData = blocksData.map((block) => ({

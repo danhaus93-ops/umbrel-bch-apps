@@ -1,3 +1,4 @@
+import { Subscription as LifecycleSubscription } from 'rxjs';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -20,6 +21,7 @@ import { ActivatedRoute } from '@angular/router';
 import { FiatShortenerPipe } from '@app/shared/pipes/fiat-shortener.pipe';
 import { FiatCurrencyPipe } from '@app/shared/pipes/fiat-currency.pipe';
 import { StateService } from '@app/services/state.service';
+import { EChartsInitOpts } from 'echarts/types/dist/echarts';
 
 @Component({
   selector: 'app-block-rewards-graph',
@@ -39,6 +41,8 @@ import { StateService } from '@app/services/state.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BlockRewardsGraphComponent implements OnInit {
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   @Input() right: number | string = 45;
   @Input() left: number | string = 75;
 
@@ -46,7 +50,7 @@ export class BlockRewardsGraphComponent implements OnInit {
   radioGroupForm: UntypedFormGroup;
 
   chartOptions: EChartsOption = {};
-  chartInitOptions = {
+  chartInitOptions: EChartsInitOpts = {
     renderer: 'svg',
   };
 
@@ -88,27 +92,29 @@ export class BlockRewardsGraphComponent implements OnInit {
       this.miningWindowPreference
     );
 
-    this.route.fragment.subscribe((fragment) => {
-      if (
-        [
-          '24h',
-          '3d',
-          '1w',
-          '1m',
-          '3m',
-          '6m',
-          '1y',
-          '2y',
-          '3y',
-          '4y',
-          'all',
-        ].indexOf(fragment) > -1
-      ) {
-        this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
-          emitEvent: false,
-        });
-      }
-    });
+    this.lifecycleSubscriptions.add(
+      this.route.fragment.subscribe((fragment) => {
+        if (
+          [
+            '24h',
+            '3d',
+            '1w',
+            '1m',
+            '3m',
+            '6m',
+            '1y',
+            '2y',
+            '3y',
+            '4y',
+            'all',
+          ].indexOf(fragment) > -1
+        ) {
+          this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
+            emitEvent: false,
+          });
+        }
+      })
+    );
 
     this.statsObservable$ = this.radioGroupForm
       .get('dateSpan')
@@ -127,7 +133,11 @@ export class BlockRewardsGraphComponent implements OnInit {
                   val.avgHeight,
                 ]),
                 blockRewardsFiat: response.body
-                  .filter((val) => val[this.currency] > 0)
+                  .filter(
+                    (val) =>
+                      Number.isFinite(val[this.currency]) &&
+                      val[this.currency] > 0
+                  )
                   .map((val) => [
                     val.timestamp * 1000,
                     (val.avgRewards / 100000000) * val[this.currency],
@@ -148,6 +158,8 @@ export class BlockRewardsGraphComponent implements OnInit {
   }
 
   prepareChartOptions(data) {
+    const showFiat =
+      !this.stateService.isAnyTestnet() && data.blockRewardsFiat.length > 0;
     let title: object;
     if (data.blockRewards.length === 0) {
       title = {
@@ -307,11 +319,7 @@ export class BlockRewardsGraphComponent implements OnInit {
                 axisLabel: {
                   color: 'rgb(110, 112, 121)',
                   formatter: function (val) {
-                    return this.fiatShortenerPipe.transform(
-                      val,
-                      null,
-                      this.currency
-                    );
+                    return this.fiatShortenerPipe.transform(val, this.currency);
                   }.bind(this),
                 },
                 splitLine: {
@@ -383,6 +391,16 @@ export class BlockRewardsGraphComponent implements OnInit {
               },
             ],
     };
+    if (!showFiat) {
+      this.chartOptions['legend'] = undefined;
+      this.chartOptions['yAxis'] = (this.chartOptions['yAxis'] as any[])?.slice(
+        0,
+        1
+      );
+      this.chartOptions['series'] = (
+        this.chartOptions['series'] as any[]
+      )?.filter((series) => series.yAxisIndex !== 1);
+    }
   }
 
   onChartInit(ec) {
@@ -422,5 +440,9 @@ export class BlockRewardsGraphComponent implements OnInit {
     this.chartOptions.grid.bottom = prevBottom;
     this.chartOptions.backgroundColor = 'none';
     this.chartInstance.setOption(this.chartOptions);
+  }
+
+  ngOnDestroy(): void {
+    this.lifecycleSubscriptions.unsubscribe();
   }
 }

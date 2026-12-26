@@ -1,3 +1,4 @@
+import { Subscription as LifecycleSubscription } from 'rxjs';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -29,6 +30,7 @@ import { ActivatedRoute } from '@angular/router';
 import { StateService } from '@app/services/state.service';
 import { seoDescriptionNetwork } from '@app/shared/common.utils';
 import { AmountShortenerPipe } from '@app/shared/pipes/amount-shortener.pipe';
+import { EChartsInitOpts } from 'echarts/types/dist/echarts';
 
 @Component({
   selector: 'app-hashrate-chart',
@@ -48,6 +50,8 @@ import { AmountShortenerPipe } from '@app/shared/pipes/amount-shortener.pipe';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class HashrateChartComponent implements OnInit {
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   @Input() tableOnly = false;
   @Input() widget = false;
   @Input() height: number = 300;
@@ -58,7 +62,7 @@ export class HashrateChartComponent implements OnInit {
   radioGroupForm: UntypedFormGroup;
 
   chartOptions: EChartsOption = {};
-  chartInitOptions = {
+  chartInitOptions: EChartsInitOpts = {
     renderer: 'svg',
   };
 
@@ -84,8 +88,10 @@ export class HashrateChartComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
-    this.stateService.networkChanged$.subscribe(
-      (network) => (this.network = network)
+    this.lifecycleSubscriptions.add(
+      this.stateService.networkChanged$.subscribe(
+        (network) => (this.network = network)
+      )
     );
 
     let firstRun = true;
@@ -110,17 +116,19 @@ export class HashrateChartComponent implements OnInit {
       this.miningWindowPreference
     );
 
-    this.route.fragment.subscribe((fragment) => {
-      if (
-        ['1w', '1m', '3m', '6m', '1y', '2y', '3y', '4y', 'all'].indexOf(
-          fragment
-        ) > -1
-      ) {
-        this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
-          emitEvent: false,
-        });
-      }
-    });
+    this.lifecycleSubscriptions.add(
+      this.route.fragment.subscribe((fragment) => {
+        if (
+          ['1w', '1m', '3m', '6m', '1y', '2y', '3y', '4y', 'all'].indexOf(
+            fragment
+          ) > -1
+        ) {
+          this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
+            emitEvent: false,
+          });
+        }
+      })
+    );
 
     this.hashrateObservable$ = combineLatest(
       merge(
@@ -447,31 +455,8 @@ export class HashrateChartComponent implements OnInit {
               {
                 type: 'value',
                 position: 'right',
-                min: (value) => {
-                  const firstYAxisMin = this.chartInstance
-                    .getModel()
-                    .getComponent('yAxis', 0)
-                    .axis.scale.getExtent()[0];
-                  if (firstYAxisMin === Infinity) {
-                    return value.min;
-                  }
-                  const selectedPowerOfTen: any =
-                    selectPowerOfTen(firstYAxisMin);
-                  const newMin = Math.floor(
-                    firstYAxisMin / selectedPowerOfTen.divider / 10
-                  );
-                  return (
-                    (600 / 2 ** 32) * newMin * selectedPowerOfTen.divider * 10
-                  );
-                },
-                max: (value) => {
-                  const firstYAxisMax = this.chartInstance
-                    .getModel()
-                    .getComponent('yAxis', 0)
-                    .axis.scale.getExtent()[1];
-                  const scaledMax = (600 / 2 ** 32) * firstYAxisMax;
-                  return Math.max(scaledMax, value.max);
-                },
+                // A mixed-interval history has no single difficulty/hashrate conversion.
+                scale: true,
                 axisLabel: {
                   color: 'rgb(110, 112, 121)',
                   formatter: (val): string => {
@@ -565,6 +550,11 @@ export class HashrateChartComponent implements OnInit {
     this.chartInstance = ec;
 
     this.chartInstance.on('legendselectchanged', (e) => {
+      const legend = this.chartOptions['legend'] as
+        { selected?: Record<string, boolean> } | undefined;
+      if (legend && !Array.isArray(legend)) {
+        legend.selected = { ...e.selected };
+      }
       this.storageService.setValue(
         'hashrate_difficulty_legend',
         JSON.stringify(e.selected)
@@ -597,5 +587,9 @@ export class HashrateChartComponent implements OnInit {
     this.chartOptions.grid.bottom = prevBottom;
     this.chartOptions.backgroundColor = 'none';
     this.chartInstance.setOption(this.chartOptions);
+  }
+
+  ngOnDestroy(): void {
+    this.lifecycleSubscriptions.unsubscribe();
   }
 }

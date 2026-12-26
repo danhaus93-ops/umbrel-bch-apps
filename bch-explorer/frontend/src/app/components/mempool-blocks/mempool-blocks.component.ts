@@ -27,21 +27,12 @@ import {
   DifficultyAdjustment,
   MempoolPosition,
 } from '@interfaces/node-api.interface';
-import { animate, style, transition, trigger } from '@angular/animations';
 import { ThemeService } from '@app/services/theme.service';
 
 @Component({
   selector: 'app-mempool-blocks',
   templateUrl: './mempool-blocks.component.html',
   styleUrls: ['./mempool-blocks.component.scss'],
-  animations: [
-    trigger('blockEntryTrigger', [
-      transition(':enter', [
-        style({ transform: 'translateX(-155px)' }),
-        animate('2s 0s ease', style({ transform: '' })),
-      ]),
-    ]),
-  ],
   standalone: false,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -129,8 +120,7 @@ export class MempoolBlocksComponent implements OnInit, OnChanges, OnDestroy {
     this.widthChange.emit(this.mempoolWidth);
 
     this.blockDisplayMode = this.stateService.blockDisplayMode$.value as
-      | 'size'
-      | 'fees';
+      'size' | 'fees';
     this.blockDisplayModeSubscription = this.stateService.blockDisplayMode$
       .pipe(
         filter((mode: 'size' | 'fees') => mode !== this.blockDisplayMode),
@@ -419,6 +409,7 @@ export class MempoolBlocksComponent implements OnInit, OnChanges, OnDestroy {
     }
     if (blocks.length) {
       blocks[blocks.length - 1].isStack =
+        !!this.stateService.blockSize &&
         blocks[blocks.length - 1].blockSize > this.stateService.blockSize;
     }
     if (this.count) {
@@ -436,7 +427,7 @@ export class MempoolBlocksComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   median(numbers: number[]) {
-    let medianNr = 0;
+    let medianNr: number;
     const numsLen = numbers.length;
     if (numsLen % 2 === 0) {
       medianNr = (numbers[numsLen / 2 - 1] + numbers[numsLen / 2]) / 2;
@@ -454,6 +445,8 @@ export class MempoolBlocksComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   getStyleForMempoolBlock(mempoolBlock: MempoolBlock, index: number) {
+    if (!this.stateService.blockSize)
+      return this.getStyleForMempoolEmptyBlock(index);
     const emptyBackgroundSpacePercentage = Math.max(
       100 - (mempoolBlock.blockSize / this.stateService.blockSize) * 100,
       0
@@ -513,6 +506,10 @@ export class MempoolBlocksComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   calculateTransactionPosition() {
+    if (!this.stateService.blockSize) {
+      this.rightPosition = null;
+      return;
+    }
     if (
       (!this.txPosition &&
         !this.txFeePerSize &&
@@ -559,6 +556,10 @@ export class MempoolBlocksComponent implements OnInit, OnChanges, OnDestroy {
         this.txFeePerSize,
         this.mempoolBlocks
       );
+      if (!estimatedPosition) {
+        this.rightPosition = null;
+        return;
+      }
       this.rightPosition =
         estimatedPosition.block * (this.blockWidth + this.blockPadding) +
         (estimatedPosition.size / this.stateService.blockSize) *

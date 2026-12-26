@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
 import {
+  HistoricalBlockFees,
   OptimizedMempoolStats,
   AddressInformation,
   ITranslators,
@@ -20,6 +21,7 @@ import {
   SubmitPackageResult,
   ChainTip,
   StaleTip,
+  StaleHistoryPage,
 } from '@interfaces/node-api.interface';
 import {
   BehaviorSubject,
@@ -249,7 +251,15 @@ export class ApiService {
 
   getStaleTips$(): Observable<StaleTip[]> {
     return this.httpClient.get<StaleTip[]>(
-      this.apiBaseUrl + this.apiBasePath + '/api/v1/stale-tips'
+      this.apiBaseUrl + this.apiBasePath + '/api/v1/stale-tips',
+      { params: { overlap: '1' } }
+    );
+  }
+
+  getStaleHistory$(cursor?: string): Observable<StaleHistoryPage> {
+    return this.httpClient.get<StaleHistoryPage>(
+      this.apiBaseUrl + this.apiBasePath + '/api/v1/stale-tips/history',
+      { params: cursor ? { cursor } : {} }
     );
   }
 
@@ -370,12 +380,22 @@ export class ApiService {
     );
   }
 
-  getAsertBlocks$(fromHeight: number): Observable<{ h: number; t: number }[]> {
+  getAsertBlocks$(
+    fromHeight: number,
+    fromTimestamp?: number,
+    toTimestamp?: number
+  ): Observable<{ h: number; t: number }[]> {
     return this.httpClient.get<{ h: number; t: number }[]>(
       this.apiBaseUrl +
         this.apiBasePath +
         '/api/v1/mining/blocks/asert/' +
-        fromHeight
+        fromHeight,
+      {
+        params: {
+          ...(fromTimestamp === undefined ? {} : { fromTimestamp }),
+          ...(toTimestamp === undefined ? {} : { toTimestamp }),
+        },
+      }
     );
   }
 
@@ -448,8 +468,10 @@ export class ApiService {
     );
   }
 
-  getHistoricalBlockFees$(interval: string | undefined): Observable<any> {
-    return this.httpClient.get<any[]>(
+  getHistoricalBlockFees$(
+    interval: string | undefined
+  ): Observable<HttpResponse<HistoricalBlockFees[]>> {
+    return this.httpClient.get<HistoricalBlockFees[]>(
       this.apiBaseUrl +
         this.apiBasePath +
         `/api/v1/mining/blocks/fees` +
@@ -458,8 +480,11 @@ export class ApiService {
     );
   }
 
-  getBlockFeesFromTimespan$(from: number, to: number): Observable<any> {
-    return this.httpClient.get<any[]>(
+  getBlockFeesFromTimespan$(
+    from: number,
+    to: number
+  ): Observable<HttpResponse<HistoricalBlockFees[]>> {
+    return this.httpClient.get<HistoricalBlockFees[]>(
       this.apiBaseUrl +
         this.apiBasePath +
         `/api/v1/mining/blocks/fees?from=${from}&to=${to}`,
@@ -477,12 +502,16 @@ export class ApiService {
     );
   }
 
-  getHistoricalBlockFeeRates$(interval: string | undefined): Observable<any> {
+  getHistoricalBlockFeeRates$(
+    interval: string | undefined,
+    precise = false
+  ): Observable<any> {
     return this.httpClient.get<any[]>(
       this.apiBaseUrl +
         this.apiBasePath +
         `/api/v1/mining/blocks/fee-rates` +
-        (interval !== undefined ? `/${interval}` : ''),
+        (interval !== undefined ? `/${interval}` : '') +
+        (precise ? '/precise' : ''),
       { observe: 'response' }
     );
   }
@@ -553,6 +582,21 @@ export class ApiService {
         this.apiBasePath +
         `/api/v1/mining/blocks/predictions` +
         (interval !== undefined ? `/${interval}` : ''),
+      { observe: 'response' }
+    );
+  }
+
+  getHistoricalTxCountByFlags$(
+    interval: string,
+    bucketSize: string,
+    op?: string,
+    mask?: string
+  ): Observable<HttpResponse<any[]>> {
+    return this.httpClient.get<any[]>(
+      this.apiBaseUrl +
+        this.apiBasePath +
+        `/api/v1/goggles/${interval}/${bucketSize}` +
+        (op !== undefined && mask !== undefined ? `/${op}/${mask}` : ''),
       { observe: 'response' }
     );
   }

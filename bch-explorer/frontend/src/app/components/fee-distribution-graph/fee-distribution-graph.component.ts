@@ -1,4 +1,4 @@
-import { HostListener, OnChanges, OnDestroy } from '@angular/core';
+import { HostListener, OnChanges } from '@angular/core';
 import {
   Component,
   Input,
@@ -8,6 +8,8 @@ import {
 import { TransactionStripped } from '@interfaces/node-api.interface';
 import { StateService } from '@app/services/state.service';
 import { selectPowerOfTen } from '@app/bitcoin.utils';
+import { EChartsInitOpts, EChartsOption } from 'echarts/types/dist/echarts';
+import { CallbackDataParams } from 'echarts/types/dist/shared';
 
 @Component({
   selector: 'app-fee-distribution-graph',
@@ -16,9 +18,7 @@ import { selectPowerOfTen } from '@app/bitcoin.utils';
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: false,
 })
-export class FeeDistributionGraphComponent
-  implements OnInit, OnChanges, OnDestroy
-{
+export class FeeDistributionGraphComponent implements OnInit, OnChanges {
   @Input() feeRange: number[];
   @Input() size: number;
   @Input() transactions: TransactionStripped[];
@@ -36,8 +36,8 @@ export class FeeDistributionGraphComponent
   labelInterval: number = 50;
   smallScreen: boolean = window.innerWidth < 450;
 
-  mempoolSizeFeesOptions: any;
-  mempoolSizeFeesInitOptions = {
+  mempoolSizeFeesOptions: EChartsOption = {};
+  mempoolSizeFeesInitOptions: EChartsInitOpts = {
     renderer: 'svg',
   };
 
@@ -85,7 +85,8 @@ export class FeeDistributionGraphComponent
     this.minValue = txs.length
       ? txs.reduce((min, tx) => Math.min(min, tx.rate), Infinity)
       : 0;
-    const blockSize = this.stateService.env.MIN_BLOCK_SIZE_UNITS;
+    const blockSize = this.stateService.blockSize;
+    if (!blockSize) return;
     const sampleInterval = blockSize / this.numSamples;
     let cumSize = 0;
     let sampleIndex = 0;
@@ -136,7 +137,7 @@ export class FeeDistributionGraphComponent
           interval: (index: number): boolean => {
             return index && index % this.labelInterval === 0;
           },
-          formatter: (value: number): string => {
+          formatter: (value: string | number): string => {
             return Number(value).toFixed(0);
           },
         },
@@ -164,7 +165,6 @@ export class FeeDistributionGraphComponent
           formatter: (value: number): string => {
             const selectedPowerOfTen = selectPowerOfTen(value);
             const scaledValue = value / selectedPowerOfTen.divider;
-            const newVal = '';
             switch (true) {
               case scaledValue >= 100:
                 return Math.round(scaledValue).toString();
@@ -173,7 +173,6 @@ export class FeeDistributionGraphComponent
               default:
                 return scaledValue.toFixed(2);
             }
-            return `${newVal}${selectedPowerOfTen.unit}`;
           },
         },
         axisTick: {
@@ -190,8 +189,10 @@ export class FeeDistributionGraphComponent
             color: 'var(--fg)',
             textShadowBlur: 0,
             fontSize: this.smallScreen ? 10 : 12,
-            formatter: (label: { data: number[] }): string => {
-              const value = label.data[1];
+            formatter: (label: CallbackDataParams): string => {
+              const value = Array.isArray(label.data)
+                ? Number(label.data[1])
+                : 0;
               const selectedPowerOfTen = selectPowerOfTen(value);
               const scaledValue = value / selectedPowerOfTen.divider;
               const newVal =
@@ -231,6 +232,4 @@ export class FeeDistributionGraphComponent
       this.mountChart();
     }
   }
-
-  ngOnDestroy(): void {}
 }

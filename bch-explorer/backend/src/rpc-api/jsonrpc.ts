@@ -1,182 +1,279 @@
-const http = require('http');
-const https = require('https');
-import { readFileSync } from 'fs';
+import * as http from 'node:http';
+import * as https from 'node:https';
+import { readFileSync } from 'node:fs';
 
-const JsonRPC = function (opts) {
-  // @ts-ignore
-  this.opts = opts || {};
-  // @ts-ignore
-  this.http = this.opts.ssl ? https : http;
-};
+export interface RpcClientOptions {
+  host?: string;
+  port?: number;
+  user?: string;
+  pass?: string;
+  timeout?: number;
+  cookie?: string;
+  ssl?: boolean;
+  sslStrict?: boolean;
+  sslCa?: string | Buffer;
+}
 
-JsonRPC.prototype.call = function (method, params) {
-  return new Promise((resolve, reject) => {
-    const time = Date.now();
-    let requestJSON;
+export interface RpcBatchCall {
+  method: string;
+  params: unknown[];
+}
 
-    if (Array.isArray(method)) {
-      // multiple rpc batch call
-      requestJSON = [];
-      method.forEach(function (batchCall, i) {
-        requestJSON.push({
+export interface RpcBatchOptions {
+  signal?: AbortSignal;
+  /** Scale the total deadline by the number of calls in the batch. */
+  timeoutPerCall?: boolean;
+}
+
+export type RpcBatchOutcome = { ok: true; result: unknown } | { ok: false; error: Error & { code: number } };
+
+const MAX_RPC_BATCH_CALLS = 32;
+const MAX_TIMER_MS = 2_147_483_647;
+
+function invalidResponse() {
+  return Object.assign(new Error('Invalid JSON-RPC response'), { code: -32603 });
+}
+
+/**
+ * Validate that each request ID has exactly one reply and restore request order.
+ * A successful null result and an RPC error are both valid outcomes.
+ * @throws If any reply is malformed or has a missing, duplicate, or unexpected ID.
+ */
+function decodeBatch(decoded: unknown, ids: string[]): RpcBatchOutcome[] {
+  if (!Array.isArray(decoded) || decoded.length !== ids.length) {
+    throw invalidResponse();
+  }
+
+  const positions = new Map(ids.map((id, index) => [id, index]));
+  const outcomes: RpcBatchOutcome[] = Array(ids.length);
+  for (const reply of decoded) {
+    const position = positions.get(reply?.id);
+    if (position === undefined) {
+      throw invalidResponse();
+    }
+    positions.delete(reply.id);
+
+    if (reply.error !== null && reply.error !== undefined) {
+      const { code, message } = reply.error;
+      if (
+        !Number.isInteger(code) ||
+        typeof message !== 'string' ||
+        (reply.result !== null && reply.result !== undefined)
+      ) {
+        throw invalidResponse();
+      }
+      outcomes[position] = { ok: false, error: Object.assign(new Error(message), { code }) };
+    } else {
+      if (!Object.hasOwn(reply, 'result')) {
+        throw invalidResponse();
+      }
+      outcomes[position] = { ok: true, result: reply.result };
+    }
+  }
+  return outcomes;
+}
+
+export class JsonRPC {
+  private readonly http: typeof http | typeof https;
+  readonly agent: http.Agent;
+  readonly pending = new Set<() => void>();
+  private destroyed = false;
+  private cachedCookie?: string;
+
+  constructor(readonly opts: RpcClientOptions = {}) {
+    this.http = opts.ssl ? https : http;
+    this.agent = new this.http.Agent({ keepAlive: true, maxSockets: 16, maxFreeSockets: 4, scheduling: 'lifo' });
+  }
+
+  /** Resolve with one RPC result or reject on an RPC or transport error. */
+  call(method: string, params: unknown[]): Promise<any>;
+  /**
+   * Send a batch through the shared connection pool under one deadline covering
+   * socket queueing and the complete response. Reject on a transport failure or
+   * malformed batch response and return individual RPC errors as outcomes.
+   */
+  call(calls: readonly RpcBatchCall[], params?: undefined, options?: RpcBatchOptions): Promise<RpcBatchOutcome[]>;
+  call(method: string | readonly RpcBatchCall[], params?: unknown[], options?: RpcBatchOptions): Promise<any> {
+    return new Promise((resolve, reject) => {
+      if (this.destroyed) {
+        reject(new Error('RPC client destroyed'));
+        return;
+      }
+      const { signal, timeoutPerCall } = options ?? {};
+      const abortError = () => Object.assign(new Error('RPC batch aborted'), { name: 'AbortError' });
+      if (signal?.aborted) {
+        reject(abortError());
+        return;
+      }
+
+      const time = Date.now();
+      let batchIds: string[] | undefined;
+      let payload;
+      if (typeof method === 'string') {
+        payload = { id: time, method, params };
+      } else {
+        const calls = method;
+        if (!calls.length) {
+          resolve([]);
+          return;
+        }
+        if (calls.length > MAX_RPC_BATCH_CALLS) {
+          reject(new RangeError(`RPC batch exceeds ${MAX_RPC_BATCH_CALLS} calls`));
+          return;
+        }
+        payload = calls.map((batchCall, i) => ({
           id: time + '-' + i,
           method: batchCall.method,
           params: batchCall.params,
-        });
-      });
-    } else {
-      // single rpc call
-      requestJSON = {
-        id: time,
-        method: method,
-        params: params,
+        }));
+        batchIds = payload.map(({ id }) => id);
+      }
+      const requestJSON = JSON.stringify(payload);
+      const timeoutMs = this.opts.timeout || 30000;
+      const deadlineMs = timeoutPerCall && batchIds ? Math.min(MAX_TIMER_MS, timeoutMs * batchIds.length) : timeoutMs;
+
+      // prepare request options
+      const requestOptions: https.RequestOptions = {
+        host: this.opts.host || 'localhost',
+        port: this.opts.port || 8332,
+        method: 'POST',
+        path: '/',
+        headers: {
+          Host: this.opts.host || 'localhost',
+          'Content-Length': Buffer.byteLength(requestJSON),
+        },
+        agent: this.agent,
+        rejectUnauthorized: this.opts.ssl && this.opts.sslStrict !== false,
       };
-    }
 
-    // First we encode the request into JSON
-    requestJSON = JSON.stringify(requestJSON);
-
-    // prepare request options
-    const requestOptions = {
-      host: this.opts.host || 'localhost',
-      port: this.opts.port || 8332,
-      method: 'POST',
-      path: '/',
-      headers: {
-        Host: this.opts.host || 'localhost',
-        'Content-Length': requestJSON.length,
-      },
-      agent: false,
-      rejectUnauthorized: this.opts.ssl && this.opts.sslStrict !== false,
-    };
-
-    if (this.opts.ssl && this.opts.sslCa) {
-      // @ts-ignore
-      requestOptions.ca = this.opts.sslCa;
-    }
-
-    // use HTTP auth if user and password set
-    if (this.opts.cookie) {
-      if (!this.cachedCookie) {
-        this.cachedCookie = readFileSync(this.opts.cookie).toString();
+      if (this.opts.ssl && this.opts.sslCa) {
+        requestOptions.ca = this.opts.sslCa;
       }
-      // @ts-ignore
-      requestOptions.auth = this.cachedCookie;
-    } else if (this.opts.user && this.opts.pass) {
-      // @ts-ignore
-      requestOptions.auth = this.opts.user + ':' + this.opts.pass;
-    }
 
-    // Now we'll make a request to the server
-    let cbCalled = false;
-    const request = this.http.request(requestOptions);
-
-    // start request timeout timer
-    const reqTimeout = setTimeout(function () {
-      if (cbCalled) {
-        return;
+      // use HTTP auth if user and password set
+      if (this.opts.cookie) {
+        if (!this.cachedCookie) {
+          this.cachedCookie = readFileSync(this.opts.cookie).toString();
+        }
+        requestOptions.auth = this.cachedCookie;
+      } else if (this.opts.user && this.opts.pass) {
+        requestOptions.auth = this.opts.user + ':' + this.opts.pass;
       }
-      cbCalled = true;
-      request.abort();
-      const err = new Error('ETIMEDOUT');
-      // @ts-ignore
-      err.code = 'ETIMEDOUT';
-      reject(err);
-    }, this.opts.timeout || 30000);
 
-    // set additional timeout on socket in case of remote freeze after sending headers
-    request.setTimeout(this.opts.timeout || 30000, function () {
-      if (cbCalled) {
-        return;
-      }
-      cbCalled = true;
-      request.abort();
-      const err = new Error('ESOCKETTIMEDOUT');
-      // @ts-ignore
-      err.code = 'ESOCKETTIMEDOUT';
-      reject(err);
-    });
+      // Now we'll make a request to the server
+      let cbCalled = false;
+      const request = this.http.request(requestOptions);
 
-    request.on('error', function (err) {
-      if (cbCalled) {
-        return;
-      }
-      cbCalled = true;
-      clearTimeout(reqTimeout);
-      reject(err);
-    });
-
-    request.on('response', (response) => {
-      clearTimeout(reqTimeout);
-
-      // We need to buffer the response chunks in a nonblocking way.
-      let buffer = '';
-      response.on('data', function (chunk) {
-        buffer = buffer + chunk;
-      });
-      // When all the responses are finished, we decode the JSON and
-      // depending on whether it's got a result or an error, we call
-      // emitSuccess or emitError on the promise.
-      response.on('end', () => {
-        let err;
-
+      const finish = (err: unknown, result?: unknown) => {
         if (cbCalled) {
           return;
         }
         cbCalled = true;
+        clearTimeout(reqTimeout);
+        this.pending.delete(cancel);
+        signal?.removeEventListener('abort', abort);
+        if (err) {
+          request.destroy();
+          reject(err);
+        } else {
+          resolve(result);
+        }
+      };
+      const cancel = () => finish(new Error('RPC client destroyed'));
+      const abort = () => finish(abortError());
+      const timeout = (code) => finish(Object.assign(new Error(code), { code }));
+      this.pending.add(cancel);
 
-        try {
-          var decoded = JSON.parse(buffer);
-        } catch (e) {
-          // if we authenticated using a cookie and it failed, read the cookie file again
-          if (response.statusCode === 401 /* Unauthorized */ && this.opts.cookie) {
-            this.cachedCookie = undefined;
+      // Include agent queueing and the entire response body in the deadline.
+      const reqTimeout = setTimeout(() => timeout('ETIMEDOUT'), Math.max(1, deadlineMs - (Date.now() - time)));
+      request.setTimeout(deadlineMs, () => timeout('ESOCKETTIMEDOUT'));
+      request.on('error', (err) => finish(err));
+
+      request.on('response', (response) => {
+        response.on('error', (err) => finish(err));
+        response.on('aborted', () => finish(new Error('RPC response aborted')));
+        response.on('close', () => {
+          if (!response.complete) {
+            finish(new Error('Incomplete RPC response'));
+          }
+        });
+
+        response.setEncoding('utf8');
+        let buffer = '';
+        response.on('data', function (chunk) {
+          buffer = buffer + chunk;
+        });
+        response.on('end', () => {
+          if (cbCalled) {
+            return;
+          }
+          let decoded;
+          try {
+            decoded = JSON.parse(buffer);
+          } catch {
+            // if we authenticated using a cookie and it failed, read the cookie file again
+            if (response.statusCode === 401 /* Unauthorized */ && this.opts.cookie) {
+              this.cachedCookie = undefined;
+            }
+
+            if (response.statusCode !== 200) {
+              finish(
+                Object.assign(new Error('Invalid params, response status code: ' + response.statusCode), {
+                  code: -32602,
+                })
+              );
+            } else {
+              finish(Object.assign(new Error('Problem parsing JSON response from server'), { code: -32603 }));
+            }
+            return;
           }
 
-          if (response.statusCode !== 200) {
-            err = new Error('Invalid params, response status code: ' + response.statusCode);
-            err.code = -32602;
-            reject(err);
-          } else {
-            err = new Error('Problem parsing JSON response from server');
-            err.code = -32603;
-            reject(err);
+          if (batchIds) {
+            if (response.statusCode !== 200) {
+              if (response.statusCode === 401 && this.opts.cookie) {
+                this.cachedCookie = undefined;
+              }
+              finish(invalidResponse());
+              return;
+            }
+            try {
+              finish(null, decodeBatch(decoded, batchIds));
+            } catch (error) {
+              finish(error);
+            }
+            return;
           }
-          return;
-        }
 
-        if (!Array.isArray(decoded)) {
-          decoded = [decoded];
-        }
-
-        // iterate over each response, normally there will be just one
-        // unless a batch rpc call response is being processed
-        decoded.forEach(function (decodedResponse, i) {
-          if (decodedResponse.hasOwnProperty('error') && decodedResponse.error) {
-            if (reject) {
-              err = new Error(decodedResponse.error.message || '');
-              if (decodedResponse.error.code) {
-                err.code = decodedResponse.error.code;
-              }
-              reject(err);
-            }
-          } else if (decodedResponse.hasOwnProperty('result')) {
-            // @ts-ignore
-            resolve(decodedResponse.result, response.headers);
+          const reply = Array.isArray(decoded) ? decoded[0] : decoded;
+          if (!reply || typeof reply !== 'object') {
+            finish(invalidResponse());
+          } else if (Object.hasOwn(reply, 'error') && reply.error) {
+            const error = new Error(reply.error.message || '');
+            finish(reply.error.code ? Object.assign(error, { code: reply.error.code }) : error);
+          } else if (Object.hasOwn(reply, 'result')) {
+            finish(null, reply.result);
           } else {
-            if (reject) {
-              err = new Error(decodedResponse.error.message || '');
-              if (decodedResponse.error.code) {
-                err.code = decodedResponse.error.code;
-              }
-              reject(err);
-            }
+            finish(invalidResponse());
           }
         });
       });
+      signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) {
+        abort();
+      } else {
+        request.end(requestJSON);
+      }
     });
-    request.end(requestJSON);
-  });
-};
+  }
 
-module.exports.JsonRPC = JsonRPC;
+  destroy(): void {
+    if (this.destroyed) {
+      return;
+    }
+    this.destroyed = true;
+    for (const cancel of this.pending) {
+      cancel();
+    }
+    this.agent.destroy();
+  }
+}

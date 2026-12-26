@@ -1,0 +1,64 @@
+.byte-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 0.5rem;
+  align-items: start;
+  background: var(--bg);
+  color: var(--fg);
+  padding: 0.5rem;
+}
+
+.byte-toolbar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  margin-top: 0.25rem;
+}
+
+.byte-scroll {
+  overflow-x: auto;
+}
+
+.byte-grid {
+  width: auto;
+  font: 0.75rem/1.5 var(--bs-font-monospace);
+  white-space: pre;
+}
+
+.byte-grid th,
+.byte-grid td {
+  padding: 0 0.4rem;
+  text-align: left;
+}
+
+.hex-cells {
+  display: inline-flex;
+  gap: 1ch;
+  min-width: 23ch;
+}
+
+@each $category in nul, printable, whitespace, control, non-ascii {
+  .byte-#{$category} {
+    color: var(--script-byte-#{$category}, var(--fg));
+  }
+}
+
+@media (max-width: 575.98px) {
+  .hex-cells {
+    min-width: 17ch;
+  }
+}
+
+@media (max-width: 389.98px) {
+  .hex-cells {
+    min-width: 14ch;
+  }
+}
+
+@media (max-width: 319.98px) {
+  .hex-cells {
+    min-width: 11ch;
+  }
+}

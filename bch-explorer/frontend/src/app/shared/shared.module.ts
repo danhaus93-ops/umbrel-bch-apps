@@ -101,6 +101,7 @@ import { PreviewTitleComponent } from '@components/master-page-preview/preview-t
 import { LimitToPipe } from '@app/shared/pipes/limit-to-pipe/limit-to.pipe';
 import { ShortenStringPipe } from '@app/shared/pipes/shorten-string-pipe/shorten-string.pipe';
 import { CeilPipe } from '@app/shared/pipes/math-ceil/math-ceil.pipe';
+import { ScriptTextPreviewComponent } from './pipes/hex2ascii/script-text-preview.component';
 import { Hex2asciiPipe } from '@app/shared/pipes/hex2ascii/hex2ascii.pipe';
 import { Decimal2HexPipe } from '@app/shared/pipes/decimal2hex/decimal2hex.pipe';
 import { FeeRoundingPipe } from '@app/shared/pipes/fee-rounding/fee-rounding.pipe';
@@ -114,6 +115,7 @@ import { FiatCurrencyPipe } from '@app/shared/pipes/fiat-currency.pipe';
 import { HttpErrorPipe } from '@app/shared/pipes/http-error-pipe/http-error.pipe';
 import { BlockchainComponent } from '@components/blockchain/blockchain.component';
 import { TimeComponent } from '@components/time/time.component';
+import { ScriptBytesComponent } from '@components/script-bytes/script-bytes.component';
 import { ClipboardComponent } from '@components/clipboard/clipboard.component';
 import { QrcodeComponent } from '@components/qrcode/qrcode.component';
 import { FiatComponent } from '@app/fiat/fiat.component';
@@ -214,6 +216,7 @@ import { BchWebringComponent } from '@app/shared/components/bch-webring/bch-webr
 @NgModule({
   declarations: [
     ClipboardComponent,
+    ScriptBytesComponent,
     TimeComponent,
     QrcodeComponent,
     FiatComponent,
@@ -328,6 +331,7 @@ import { BchWebringComponent } from '@app/shared/components/bch-webring/bch-webr
     BchWebringComponent,
   ],
   imports: [
+    ScriptTextPreviewComponent,
     CommonModule,
     RouterModule,
     FormsModule,
@@ -356,6 +360,7 @@ import { BchWebringComponent } from '@app/shared/components/bch-webring/bch-webr
     FeeRoundingPipe,
   ],
   exports: [
+    ScriptTextPreviewComponent,
     MenuComponent,
     RouterModule,
     ReactiveFormsModule,
@@ -370,6 +375,7 @@ import { BchWebringComponent } from '@app/shared/components/bch-webring/bch-webr
     FontAwesomeModule,
     TimeComponent,
     ClipboardComponent,
+    ScriptBytesComponent,
     QrcodeComponent,
     FiatComponent,
     TxFeaturesComponent,

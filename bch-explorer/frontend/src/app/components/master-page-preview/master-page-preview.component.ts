@@ -1,3 +1,4 @@
+import { Subscription as LifecycleSubscription } from 'rxjs';
 import { Component, OnInit } from '@angular/core';
 import { StateService } from '@app/services/state.service';
 import { Observable, Subscription, merge, of } from 'rxjs';
@@ -11,9 +12,10 @@ import { EnterpriseService } from '@app/services/enterprise.service';
   standalone: false,
 })
 export class MasterPagePreviewComponent implements OnInit {
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   network$: Observable<string>;
   lightning$: Observable<boolean>;
-  officialSite: boolean;
   urlLanguage: string;
   subdomain = '';
   enterpriseInfo: any;
@@ -26,12 +28,16 @@ export class MasterPagePreviewComponent implements OnInit {
   ) {}
 
   ngOnInit() {
-    this.officialSite = this.stateService.env.OFFICIAL_BCH_EXPLORER;
     this.network$ = merge(of(''), this.stateService.networkChanged$);
     this.urlLanguage = this.languageService.getLanguageForUrl();
     this.subdomain = this.enterpriseService.getSubdomain();
     this.enterpriseInfo$ = this.enterpriseService.info$.subscribe((info) => {
       this.enterpriseInfo = info;
     });
+    this.lifecycleSubscriptions.add(this.enterpriseInfo$);
+  }
+
+  ngOnDestroy(): void {
+    this.lifecycleSubscriptions.unsubscribe();
   }
 }

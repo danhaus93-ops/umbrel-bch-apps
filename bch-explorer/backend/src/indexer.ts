@@ -1,3 +1,4 @@
+import shutdown from './utils/shutdown';
 import { Common } from './api/common';
 import blocks from './api/blocks';
 import mempool from './api/mempool';
@@ -17,7 +18,7 @@ export interface BCHNIndex {
   best_block_height: number;
 }
 
-type TaskName = 'blocksPrices' | 'coinStatsIndex';
+type TaskName = 'blocksPricesFull' | 'blocksPrices' | 'coinStatsIndex';
 
 class Indexer {
   private runIndexer = true;
@@ -26,6 +27,26 @@ class Indexer {
   private tasksScheduled: { [key in TaskName]?: NodeJS.Timeout } = {};
   private reindexTimeout: NodeJS.Timeout | undefined;
   private bchnIndexes: BCHNIndex[] = [];
+  private pendingBlockPrices = new Set<number>();
+
+  private async measureStage<T>(name: string, work: () => Promise<T>): Promise<T> {
+    const started = performance.now();
+    try {
+      const result = await work();
+      const rows = Array.isArray(result) ? ` rows=${result.length}` : '';
+      logger.debug(
+        `Indexer stage=${name} status=completed duration_ms=${Math.round(performance.now() - started)}${rows}`,
+        logger.tags.mining
+      );
+      return result;
+    } catch (error) {
+      logger.warn(
+        `Indexer stage=${name} status=failed duration_ms=${Math.round(performance.now() - started)}`,
+        logger.tags.mining
+      );
+      throw error;
+    }
+  }
 
   public indexerIsRunning(): boolean {
     return this.indexerRunning;
@@ -88,6 +109,7 @@ class Indexer {
   }
 
   private scheduleNextRun(timeout: number): void {
+    if (shutdown.stopping) return;
     if (!this.reindexTimeout) {
       // Only one future run should be planned, ignore if already scheduled
       this.reindexTimeout = setTimeout(() => {
@@ -95,6 +117,16 @@ class Indexer {
         this.reindex();
       }, timeout);
     }
+  }
+
+  public queueBlockPrice(height: number): void {
+    if (shutdown.stopping) return;
+    // These configurations never run price indexing, so they must not retain retry work.
+    if (!Common.indexingEnabled() || !config.FIAT_PRICE.ENABLED || config.EXPLORER.NETWORK !== 'mainnet') {
+      return;
+    }
+    this.pendingBlockPrices.add(height);
+    this.scheduleSingleTask('blocksPrices', 10000);
   }
 
   /**
@@ -106,6 +138,7 @@ class Indexer {
    * @param {boolean} replace - `true` replaces any already scheduled task (works like a debounce), `false` ignores subsequent requests (works like a throttle)
    */
   public scheduleSingleTask(task: TaskName, timeout = 10000, replace = false): void {
+    if (shutdown.stopping) return;
     if (this.tasksScheduled[task]) {
       if (!replace) {
         //throttle
@@ -116,12 +149,14 @@ class Indexer {
       }
     }
     this.tasksScheduled[task] = setTimeout(async () => {
+      delete this.tasksScheduled[task];
       try {
         await this.runSingleTask(task);
       } catch (e) {
         logger.err(`Unexpected error in scheduled task ${task}: ` + (e instanceof Error ? e.message : e));
-      } finally {
-        clearTimeout(this.tasksScheduled[task]);
+        if (task === 'blocksPrices' && this.pendingBlockPrices.size) {
+          this.scheduleSingleTask(task, 10000);
+        }
       }
     }, timeout);
   }
@@ -132,48 +167,72 @@ class Indexer {
    * (use `scheduleSingleTask` instead to queue a task to run after some timeout)
    */
   public async runSingleTask(task: TaskName): Promise<void> {
+    return shutdown.run(() => this.runSingleTaskWork(task));
+  }
+
+  private async runSingleTaskWork(task: TaskName): Promise<void> {
     if (!Common.indexingEnabled() || this.tasksRunning[task]) {
       return;
     }
     this.tasksRunning[task] = true;
 
-    switch (task) {
-      case 'blocksPrices':
-        {
-          if (!['testnet4', 'chipnet', 'scalenet'].includes(config.EXPLORER.NETWORK) && config.FIAT_PRICE.ENABLED) {
-            let lastestPriceId;
+    try {
+      switch (task) {
+        case 'blocksPricesFull':
+        case 'blocksPrices':
+          {
+            if (!['testnet4', 'chipnet', 'scalenet'].includes(config.EXPLORER.NETWORK) && config.FIAT_PRICE.ENABLED) {
+              let lastestPriceId;
+              try {
+                lastestPriceId = await PricesRepository.$getLatestPriceId();
+              } catch (e) {
+                logger.debug('failed to fetch latest price id from db: ' + (e instanceof Error ? e.message : e));
+              }
+              if (priceUpdater.historyInserted === false || lastestPriceId === null || lastestPriceId === undefined) {
+                logger.debug(`Blocks prices indexer is waiting for the price updater to complete`, logger.tags.mining);
+                this.scheduleSingleTask(task, 10000);
+              } else {
+                logger.debug(`Blocks prices indexer will run now`, logger.tags.mining);
+                const heights = task === 'blocksPrices' ? [...this.pendingBlockPrices].slice(0, 1000) : undefined;
+                // Rotate attempted heights before awaiting I/O, so unresolved or failed
+                // batches cannot indefinitely block later retries from being attempted.
+                for (const height of heights || []) {
+                  this.pendingBlockPrices.delete(height);
+                  this.pendingBlockPrices.add(height);
+                }
+                const saved = await this.measureStage(task, () => mining.$indexBlockPrices(heights));
+                for (const height of saved) {
+                  this.pendingBlockPrices.delete(height);
+                }
+                if (this.pendingBlockPrices.size) {
+                  this.scheduleSingleTask('blocksPrices', 10000);
+                }
+              }
+            }
+          }
+          break;
+
+        case 'coinStatsIndex':
+          {
+            logger.debug(`Indexing coinStatsIndex now`);
             try {
-              lastestPriceId = await PricesRepository.$getLatestPriceId();
+              await mining.$indexCoinStatsIndex();
             } catch (e) {
-              logger.debug('failed to fetch latest price id from db: ' + (e instanceof Error ? e.message : e));
-            }
-            if (priceUpdater.historyInserted === false || lastestPriceId === null) {
-              logger.debug(`Blocks prices indexer is waiting for the price updater to complete`, logger.tags.mining);
-              this.scheduleSingleTask(task, 10000);
-            } else {
-              logger.debug(`Blocks prices indexer will run now`, logger.tags.mining);
-              await mining.$indexBlockPrices();
+              logger.debug(`failed to index coinstatsindex: ` + (e instanceof Error ? e.message : e));
             }
           }
-        }
-        break;
-
-      case 'coinStatsIndex':
-        {
-          logger.debug(`Indexing coinStatsIndex now`);
-          try {
-            await mining.$indexCoinStatsIndex();
-          } catch (e) {
-            logger.debug(`failed to index coinstatsindex: ` + (e instanceof Error ? e.message : e));
-          }
-        }
-        break;
+          break;
+      }
+    } finally {
+      this.tasksRunning[task] = false;
     }
-
-    this.tasksRunning[task] = false;
   }
 
   public async $run(): Promise<void> {
+    return shutdown.run(() => this.runWork());
+  }
+
+  private async runWork(): Promise<void> {
     if (
       !Common.indexingEnabled() ||
       this.runIndexer === false ||
@@ -195,6 +254,7 @@ class Indexer {
       if (config.FIAT_PRICE.ENABLED) {
         try {
           await priceUpdater.$run();
+          if (shutdown.stopping) return;
         } catch (e) {
           logger.err(`Running priceUpdater failed. Reason: ` + (e instanceof Error ? e.message : e));
         }
@@ -202,6 +262,7 @@ class Indexer {
 
       // Do not attempt to index anything unless BCHN is fully synced
       const blockchainInfo = await bitcoinClient.getBlockchainInfo();
+      if (shutdown.stopping) return;
       if (blockchainInfo.blocks !== blockchainInfo.headers) {
         logger.debug(`BCHN not fully synced, retrying index run in 10 seconds.`);
         nextRunDelay = retryDelay;
@@ -211,8 +272,10 @@ class Indexer {
       logger.debug(`Running mining indexer`);
 
       await this.checkAvailableBCHNIndexes();
+      if (shutdown.stopping) return;
 
-      const chainValid = await blocks.$generateBlockDatabase();
+      const chainValid = await this.measureStage('block-database', () => blocks.$generateBlockDatabase());
+      if (shutdown.stopping) return;
       if (chainValid === false) {
         // Chain of block hash was invalid, so we need to reindex. Stop here and continue at the next iteration
         logger.warn(`The chain of block hash is invalid, re-indexing invalid data in 10 seconds.`, logger.tags.mining);
@@ -220,16 +283,27 @@ class Indexer {
         return;
       }
 
-      this.runSingleTask('blocksPrices');
+      this.runSingleTask('blocksPricesFull');
       await blocks.$indexCoinbaseAddresses();
-      await mining.$indexDifficultyAdjustments();
-      await mining.$generateNetworkHashrateHistory();
-      await mining.$generatePoolHashrateHistory();
-      await blocks.$generateBlocksSummariesDatabase();
+      if (shutdown.stopping) return;
+      const boundary = await this.measureStage('difficulty-adjustments', () => mining.$indexDifficultyAdjustments());
+      if (shutdown.stopping) return;
+      await mining.$generateNetworkHashrateHistory(boundary);
+      if (shutdown.stopping) return;
+      await mining.$generatePoolHashrateHistory(boundary);
+      if (shutdown.stopping) return;
+      await this.measureStage('missing-summaries', () => blocks.$generateBlocksSummariesDatabase());
+      if (shutdown.stopping) return;
+      await blocks.$generateFlagValuesDatabase();
+      if (shutdown.stopping) return;
       await blocks.$generateAuditStats();
+      if (shutdown.stopping) return;
       await auditReplicator.$sync();
+      if (shutdown.stopping) return;
       await statisticsReplicator.$sync();
+      if (shutdown.stopping) return;
       await BlocksAuditsRepository.$migrateAuditsV0toV1();
+      if (shutdown.stopping) return;
       // do not wait for classify blocks to finish
       blocks.$classifyBlocks();
       runSuccessful = true;
@@ -238,13 +312,15 @@ class Indexer {
       logger.err(`Indexer failed, trying again in 10 seconds. Reason: ` + (e instanceof Error ? e.message : e));
     } finally {
       this.indexerRunning = false;
-      const nextRunAt = new Date(Date.now() + nextRunDelay).toUTCString();
-      if (runSuccessful) {
-        logger.debug(`Indexing completed. Next run planned at ${nextRunAt}`);
-      } else {
-        logger.debug(`Indexing did not complete, next run planned at ${nextRunAt}`);
+      if (!shutdown.stopping) {
+        const nextRunAt = new Date(Date.now() + nextRunDelay).toUTCString();
+        if (runSuccessful) {
+          logger.debug(`Indexing completed. Next run planned at ${nextRunAt}`);
+        } else {
+          logger.debug(`Indexing did not complete, next run planned at ${nextRunAt}`);
+        }
+        this.scheduleNextRun(nextRunDelay);
       }
-      this.scheduleNextRun(nextRunDelay);
     }
   }
 }

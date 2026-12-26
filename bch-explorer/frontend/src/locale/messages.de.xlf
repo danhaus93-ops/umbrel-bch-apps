@@ -23,7 +23,15 @@
             </trans-unit>
             <trans-unit id="1063462873103909661">
                 <source xml:space="preserve">Difficulty</source>
-                <target xml:space="preserve">Difficulty</target>
+                <target xml:space="preserve">Schwierigkeit</target>
+            </trans-unit>
+            <trans-unit id="1088180680293532941">
+                <source xml:space="preserve">OP_RETURN text</source>
+                <target xml:space="preserve">OP_RETURN-Text</target>
+            </trans-unit>
+            <trans-unit id="1093088634249507965">
+                <source xml:space="preserve">Loading pending transaction count</source>
+                <target xml:space="preserve">Loading pending transaction count</target>
             </trans-unit>
             <trans-unit id="1130652265542107236">
                 <source xml:space="preserve">Age</source>
@@ -39,7 +47,7 @@
             </trans-unit>
             <trans-unit id="1178696012353613358">
                 <source xml:space="preserve">Headers Only</source>
-                <target xml:space="preserve">Headers Only</target>
+                <target xml:space="preserve">Nur Überschriften</target>
             </trans-unit>
             <trans-unit id="1187919775034823182">
                 <source xml:space="preserve"> X Timeline </source>
@@ -59,11 +67,15 @@
             </trans-unit>
             <trans-unit id="1250839334786630849">
                 <source xml:space="preserve"> Preview Transaction </source>
-                <target xml:space="preserve"> Preview Transaction </target>
+                <target xml:space="preserve"> Vorschau der Transaktion </target>
             </trans-unit>
             <trans-unit id="1257024413147889019">
                 <source xml:space="preserve">Balance (USD)</source>
                 <target xml:space="preserve">Guthaben (USD)</target>
+            </trans-unit>
+            <trans-unit id="1264532133513496691">
+                <source xml:space="preserve">Confirmed</source>
+                <target xml:space="preserve">Bestätigt</target>
             </trans-unit>
             <trans-unit id="1358478559966633776">
                 <source xml:space="preserve">See mempool transactions, confirmed transactions, balance, and more for Bitcoin Cash<x equiv-text="seoDescriptionNetwork(             this.stateService.network           )" id="PH"/> wallet <x equiv-text="walletName" id="INTERPOLATION"/>.</source>
@@ -79,7 +91,7 @@
             </trans-unit>
             <trans-unit id="1375913333051334272">
                 <source xml:space="preserve"> Timestamp </source>
-                <target xml:space="preserve"> Timestamp </target>
+                <target xml:space="preserve"> Zeitstempel </target>
             </trans-unit>
             <trans-unit id="1386306711019304612">
                 <source xml:space="preserve">Input</source>
@@ -121,6 +133,10 @@
                 <source xml:space="preserve"> Minimum fee </source>
                 <target xml:space="preserve"> Mindestgebühr </target>
             </trans-unit>
+            <trans-unit id="1571987793005765970">
+                <source xml:space="preserve">Recent Goggles data is not indexed yet</source>
+                <target xml:space="preserve">Recent Goggles data is not indexed yet</target>
+            </trans-unit>
             <trans-unit id="1576412637250081491">
                 <source xml:space="preserve"> Submit Package </source>
                 <target xml:space="preserve"> Paket einreichen </target>
@@ -145,6 +161,10 @@
                 <source xml:space="preserve">Audit status</source>
                 <target xml:space="preserve">Audit Status</target>
             </trans-unit>
+            <trans-unit id="1642363239193169588">
+                <source xml:space="preserve">All transactions</source>
+                <target xml:space="preserve">All transactions</target>
+            </trans-unit>
             <trans-unit id="1652579116694662723">
                 <source xml:space="preserve"> Purging </source>
                 <target xml:space="preserve"> Streichung </target>
@@ -165,13 +185,17 @@
                 <source xml:space="preserve"> Treasury Leaderboard </source>
                 <target xml:space="preserve"> Treasury-Bestenliste </target>
             </trans-unit>
+            <trans-unit id="1787473399462910998">
+                <source xml:space="preserve"> Load more transactions </source>
+                <target xml:space="preserve"> Load more transactions </target>
+            </trans-unit>
             <trans-unit id="1792702609723944983">
                 <source xml:space="preserve">Not seen in Mempool</source>
                 <target xml:space="preserve">Nicht im Mempool gesehen</target>
             </trans-unit>
             <trans-unit id="179958430736909593">
                 <source xml:space="preserve">beta</source>
-                <target xml:space="preserve">beta</target>
+                <target xml:space="preserve">Beta</target>
             </trans-unit>
             <trans-unit id="1802871584001127867">
                 <source xml:space="preserve"> in treasuries </source>
@@ -179,7 +203,7 @@
             </trans-unit>
             <trans-unit id="1863028041776311445">
                 <source xml:space="preserve">Preview Transaction</source>
-                <target xml:space="preserve">Preview Transaction</target>
+                <target xml:space="preserve"> Vorschau der Transaktion </target>
             </trans-unit>
             <trans-unit id="1877523490807676946">
                 <source xml:space="preserve">Testnet4 Faucet</source>
@@ -205,9 +229,13 @@
                 <source xml:space="preserve"> Broadcast </source>
                 <target xml:space="preserve"> Aussenden </target>
             </trans-unit>
+            <trans-unit id="1980504865097627824">
+                <source xml:space="preserve">Log</source>
+                <target xml:space="preserve">Log</target>
+            </trans-unit>
             <trans-unit id="1986319458172810942">
                 <source xml:space="preserve"> CashToken Amount </source>
-                <target xml:space="preserve"> CashToken Amount </target>
+                <target xml:space="preserve"> CashToken Betrag </target>
             </trans-unit>
             <trans-unit id="1989794001571603400">
                 <source xml:space="preserve">High sigop count</source>
@@ -219,11 +247,11 @@
             </trans-unit>
             <trans-unit id="2014501481765374056">
                 <source xml:space="preserve">See the total number of unspent transaction outputs (UTXOs) on the Bitcoin Cash network over time.</source>
-                <target xml:space="preserve">See the total number of unspent transaction outputs (UTXOs) on the Bitcoin Cash network over time.</target>
+                <target xml:space="preserve">Sehen Sie die Gesamtzahl der nicht ausgegebenen Transaktions Outputs (UTXOs) im Bitcoin Cash-Netzwerk im Zeitverlauf.</target>
             </trans-unit>
             <trans-unit id="2041675390931385838">
                 <source xml:space="preserve">Health</source>
-                <target xml:space="preserve">Health</target>
+                <target xml:space="preserve">Gesundheit</target>
             </trans-unit>
             <trans-unit id="2046433062734007708">
                 <source xml:space="preserve">Added</source>
@@ -239,11 +267,14 @@
             </trans-unit>
             <trans-unit id="2091542449422385206">
                 <source xml:space="preserve">Broadcast Transaction</source>
-                <target xml:space="preserve">Broadcast Transaction</target>
             </trans-unit>
             <trans-unit id="2098028765268782950">
                 <source xml:space="preserve">Difficulty Adjustment Deviation</source>
                 <target xml:space="preserve">Difficulty Adjustment Deviation</target>
+            </trans-unit>
+            <trans-unit id="2112113318218386121">
+                <source xml:space="preserve"> Activity by block </source>
+                <target xml:space="preserve"> Aktivität pro Block </target>
             </trans-unit>
             <trans-unit id="2137482833477653579">
                 <source xml:space="preserve">Indexing network hashrate</source>
@@ -255,7 +286,7 @@
             </trans-unit>
             <trans-unit id="2157556037790858775">
                 <source xml:space="preserve"> TXs </source>
-                <target xml:space="preserve"> TXs </target>
+                <target xml:space="preserve">Transaktionen</target>
             </trans-unit>
             <trans-unit id="2159027050798400355">
                 <source xml:space="preserve"> <x equiv-text="{{ networkName }}" id="INTERPOLATION"/> Transaction </source>
@@ -279,7 +310,7 @@
             </trans-unit>
             <trans-unit id="2216215688309811676">
                 <source xml:space="preserve"> Size </source>
-                <target xml:space="preserve"> Size </target>
+                <target xml:space="preserve"> Größe </target>
             </trans-unit>
             <trans-unit id="2220751863806291374">
                 <source xml:space="preserve">Backend is synchronizing</source>
@@ -287,11 +318,11 @@
             </trans-unit>
             <trans-unit id="2238078017374559466">
                 <source xml:space="preserve">Pools Luck</source>
-                <target xml:space="preserve">Pools Luck</target>
+                <target xml:space="preserve">Poolglück</target>
             </trans-unit>
             <trans-unit id="2238469337972459496">
                 <source xml:space="preserve">Block Time</source>
-                <target xml:space="preserve">Block Time</target>
+                <target xml:space="preserve">Blockzeit</target>
             </trans-unit>
             <trans-unit id="2256671562401574389">
                 <source xml:space="preserve">blocks earlier</source>
@@ -325,6 +356,14 @@
                 <source xml:space="preserve">Change (7d)</source>
                 <target xml:space="preserve">Veränderung (7d)</target>
             </trans-unit>
+            <trans-unit id="2329414200589920187">
+                <source xml:space="preserve">Total txs (Count)</source>
+                <target xml:space="preserve">Total txs (Count)</target>
+            </trans-unit>
+            <trans-unit id="2330577642930707695">
+                <source xml:space="preserve"> Cancel </source>
+                <target xml:space="preserve"> Cancel </target>
+            </trans-unit>
             <trans-unit id="2348971518300945764">
                 <source xml:space="preserve">Range</source>
                 <target xml:space="preserve">Bereich</target>
@@ -337,25 +376,33 @@
                 <source xml:space="preserve"><x ctype="x-span" equiv-text="&lt;span class=&quot;badge bg-secondary&quot;&gt;" id="START_TAG_SPAN"/>Stale<x ctype="x-span" equiv-text="&lt;/span&gt;" id="CLOSE_TAG_SPAN"/></source>
                 <target xml:space="preserve"><x ctype="x-span" equiv-text="&lt;span class=&quot;badge bg-secondary&quot;&gt;" id="START_TAG_SPAN"/>Stale<x ctype="x-span" equiv-text="&lt;/span&gt;" id="CLOSE_TAG_SPAN"/></target>
             </trans-unit>
+            <trans-unit id="237167053899964641">
+                <source xml:space="preserve"><x equiv-text="{{ countResult.confirmedCount | number }}" id="INTERPOLATION"/> counted so far</source>
+                <target xml:space="preserve"><x equiv-text="{{ countResult.confirmedCount | number }}" id="INTERPOLATION"/> counted so far</target>
+            </trans-unit>
             <trans-unit id="2372330987466821730">
                 <source xml:space="preserve"> Offline </source>
                 <target xml:space="preserve"> Offline </target>
             </trans-unit>
             <trans-unit id="2390412373676968256">
                 <source xml:space="preserve"> Size </source>
-                <target xml:space="preserve"> Size </target>
+                <target xml:space="preserve"> Größe </target>
             </trans-unit>
             <trans-unit id="2436785490931696482">
                 <source xml:space="preserve"> Previous output type </source>
                 <target xml:space="preserve"> Vorheriger Ausgabetyp </target>
             </trans-unit>
+            <trans-unit id="2450094496710155006">
+                <source xml:space="preserve">Resolved by</source>
+                <target xml:space="preserve">Entschieden durch</target>
+            </trans-unit>
             <trans-unit id="2451851156281438935">
                 <source xml:space="preserve"> Reward </source>
-                <target xml:space="preserve"> Reward </target>
+                <target xml:space="preserve">Belohnung</target>
             </trans-unit>
             <trans-unit id="2461929428984657289">
                 <source xml:space="preserve">Recent Blocks</source>
-                <target xml:space="preserve">Recent Blocks</target>
+                <target xml:space="preserve">Neueste Blöcke</target>
             </trans-unit>
             <trans-unit id="2471195790491528944">
                 <source xml:space="preserve"> Broadcasted </source>
@@ -367,11 +414,15 @@
             </trans-unit>
             <trans-unit id="2499150228957542782">
                 <source xml:space="preserve">Unspent TXOs</source>
-                <target xml:space="preserve">Unspent TXOs</target>
+                <target xml:space="preserve">Nicht ausgegebene Transaktions Outputs</target>
             </trans-unit>
             <trans-unit id="25148835d92465353fc5fe8897c27d5369978e5a">
                 <source xml:space="preserve">Difficulty</source>
                 <target xml:space="preserve">Schwierigkeit</target>
+            </trans-unit>
+            <trans-unit id="2531409894022483466">
+                <source xml:space="preserve">Transaction total is unavailable from the history server.</source>
+                <target xml:space="preserve">Transaction total is unavailable from the history server.</target>
             </trans-unit>
             <trans-unit id="2549503191466527026">
                 <source xml:space="preserve"> Fees </source>
@@ -383,7 +434,7 @@
             </trans-unit>
             <trans-unit id="2575486924758487590">
                 <source xml:space="preserve">Wallet</source>
-                <target xml:space="preserve">Wallet</target>
+                <target xml:space="preserve">Geldbörse</target>
             </trans-unit>
             <trans-unit id="2611475427610660053">
                 <source xml:space="preserve">Transactions</source>
@@ -399,7 +450,7 @@
             </trans-unit>
             <trans-unit id="2620731225742999598">
                 <source xml:space="preserve">Verify Ownership (PSBT)</source>
-                <target xml:space="preserve">Verify Ownership (PSBT)</target>
+                <target xml:space="preserve">Eigentumsnachweis (PSBT)</target>
             </trans-unit>
             <trans-unit id="2628961601867476622">
                 <source xml:space="preserve">Actual</source>
@@ -437,6 +488,10 @@
                 <source xml:space="preserve">Version</source>
                 <target xml:space="preserve">Version</target>
             </trans-unit>
+            <trans-unit id="2731996625798485199">
+                <source xml:space="preserve">Relative</source>
+                <target xml:space="preserve">Relative</target>
+            </trans-unit>
             <trans-unit id="273835844989646128">
                 <source xml:space="preserve">empty</source>
                 <target xml:space="preserve">leer</target>
@@ -447,7 +502,7 @@
             </trans-unit>
             <trans-unit id="2800260241472448717">
                 <source xml:space="preserve">Block time (SMA 144)</source>
-                <target xml:space="preserve">Block time (SMA 144)</target>
+                <target xml:space="preserve">Blockzeit (SMA 144)</target>
             </trans-unit>
             <trans-unit id="2808581435762418449">
                 <source xml:space="preserve">This transaction was seen in the mempool prior to mining</source>
@@ -487,7 +542,7 @@
             </trans-unit>
             <trans-unit id="2870197155512312836">
                 <source xml:space="preserve"> Transactions </source>
-                <target xml:space="preserve"> Transactions </target>
+                <target xml:space="preserve"> Transaktionen </target>
             </trans-unit>
             <trans-unit id="2876711679148961149">
                 <source xml:space="preserve">Removed</source>
@@ -507,7 +562,7 @@
             </trans-unit>
             <trans-unit id="2935684390377275172">
                 <source xml:space="preserve">Significant Bitcoin Cash blocks, including halvings, hard forks, protocol upgrades, and other milestones — past and future.</source>
-                <target xml:space="preserve">Significant Bitcoin Cash blocks, including halvings, hard forks, protocol upgrades, and other milestones — past and future.</target>
+                <target xml:space="preserve">Wichtige Bitcoin Cash-Blöcke, einschließlich Halvings, Hard Forks, Protokoll-Upgrades und anderer Meilensteine ​​– vergangene und zukünftige.</target>
             </trans-unit>
             <trans-unit id="2946624699882754313">
                 <source xml:space="preserve">Show all</source>
@@ -533,9 +588,13 @@
                 <source xml:space="preserve">Chipnet Explorer</source>
                 <target xml:space="preserve">Chipnet Explorer</target>
             </trans-unit>
+            <trans-unit id="301059893059136596">
+                <source xml:space="preserve">Calculate total</source>
+                <target xml:space="preserve">Calculate total</target>
+            </trans-unit>
             <trans-unit id="302660251728612874">
                 <source xml:space="preserve"> Avg Health </source>
-                <target xml:space="preserve"> Avg Health </target>
+                <target xml:space="preserve"> Durchschnittliche Gesundheit </target>
             </trans-unit>
             <trans-unit id="3033623772164647792">
                 <source xml:space="preserve">Height</source>
@@ -544,6 +603,10 @@
             <trans-unit id="3056323879940472778">
                 <source xml:space="preserve">Pools Count</source>
                 <target xml:space="preserve">Pools Count</target>
+            </trans-unit>
+            <trans-unit id="3063510354807972964">
+                <source xml:space="preserve"> Stale block history is unavailable for this network. </source>
+                <target xml:space="preserve"> Stale block history is unavailable for this network. </target>
             </trans-unit>
             <trans-unit id="3079792765469479718">
                 <source xml:space="preserve">Expected Block</source>
@@ -555,15 +618,19 @@
             </trans-unit>
             <trans-unit id="3088064334969042235">
                 <source xml:space="preserve">Special Blocks</source>
-                <target xml:space="preserve">Special Blocks</target>
+                <target xml:space="preserve">Spezielle Blöcke</target>
+            </trans-unit>
+            <trans-unit id="3088616737962453844">
+                <source xml:space="preserve">Indexed Stale Block History</source>
+                <target xml:space="preserve">Indexed Stale Block History</target>
             </trans-unit>
             <trans-unit id="3090889139796775910">
                 <source xml:space="preserve">See the average number of transactions per Bitcoin Cash block over time.</source>
-                <target xml:space="preserve">See the average number of transactions per Bitcoin Cash block over time.</target>
+                <target xml:space="preserve">Sehen Sie die durchschnittliche Anzahl der Transaktionen pro Bitcoin Cash-Block im Zeitverlauf.</target>
             </trans-unit>
             <trans-unit id="3112239269637020392">
                 <source xml:space="preserve">sats/tx</source>
-                <target xml:space="preserve">sats/tx</target>
+                <target xml:space="preserve">Sats/Tx</target>
             </trans-unit>
             <trans-unit id="312539377512157124">
                 <source xml:space="preserve"><x equiv-text="i" id="INTERPOLATION"/> blocks</source>
@@ -589,17 +656,25 @@
                 <source xml:space="preserve">Any</source>
                 <target xml:space="preserve">Beliebig</target>
             </trans-unit>
+            <trans-unit id="3225529788416574041">
+                <source xml:space="preserve">Zero and invalid values are omitted from the log plot. Select Linear to inspect them.</source>
+                <target xml:space="preserve">Zero and invalid values are omitted from the log plot. Select Linear to inspect them.</target>
+            </trans-unit>
             <trans-unit id="3261973261379224721">
                 <source xml:space="preserve">Fee paid on average for each transaction in the past 144 blocks</source>
                 <target xml:space="preserve">Durchschnittlich gezahlte Gebühr für jede Transaktion in den letzten 144 Blöcken</target>
             </trans-unit>
+            <trans-unit id="3263223753007133035">
+                <source xml:space="preserve">Paused while this tab is hidden.</source>
+                <target xml:space="preserve">Paused while this tab is hidden.</target>
+            </trans-unit>
             <trans-unit id="3304972143698843178">
                 <source xml:space="preserve">Event</source>
-                <target xml:space="preserve">Event</target>
+                <target xml:space="preserve">Ereignis</target>
             </trans-unit>
             <trans-unit id="3316413479857864182">
                 <source xml:space="preserve">Block Fees</source>
-                <target xml:space="preserve">Block Fees</target>
+                <target xml:space="preserve">Blockgebühren</target>
             </trans-unit>
             <trans-unit id="3320061433231160997">
                 <source xml:space="preserve">Actual Block</source>
@@ -617,6 +692,14 @@
                 <source xml:space="preserve"> USD Value </source>
                 <target xml:space="preserve"> USD-Wert </target>
             </trans-unit>
+            <trans-unit id="3359437854714431867">
+                <source xml:space="preserve">Pending · <x equiv-text="{{ pendingActivity | number }}" id="INTERPOLATION"/></source>
+                <target xml:space="preserve">Ausstehend · <x equiv-text="{{ pendingActivity | number }}" id="INTERPOLATION"/></target>
+            </trans-unit>
+            <trans-unit id="337042823378782227">
+                <source xml:space="preserve">Explorer Goggles</source>
+                <target xml:space="preserve">Explorer Goggles</target>
+            </trans-unit>
             <trans-unit id="3380799392226022892">
                 <source xml:space="preserve">Based on average native transaction of 140 Bytes</source>
                 <target xml:space="preserve">Basierend auf einer durchschnittlichen nativen Transaktion von 140 Byte</target>
@@ -627,7 +710,7 @@
             </trans-unit>
             <trans-unit id="3388418238806768867">
                 <source xml:space="preserve"> CashToken Category </source>
-                <target xml:space="preserve"> CashToken Category </target>
+                <target xml:space="preserve"> CashToken Kategorie </target>
             </trans-unit>
             <trans-unit id="3399131819685362332">
                 <source xml:space="preserve">Address Types</source>
@@ -667,7 +750,7 @@
             </trans-unit>
             <trans-unit id="3533694482361206673">
                 <source xml:space="preserve"> 1w </source>
-                <target xml:space="preserve"> 1w </target>
+                <target xml:space="preserve"> 1W </target>
             </trans-unit>
             <trans-unit id="3563823504206575540">
                 <source xml:space="preserve"> Description </source>
@@ -693,6 +776,10 @@
                 <source xml:space="preserve">Mainnet Explorer</source>
                 <target xml:space="preserve">Mainnet-Explorer</target>
             </trans-unit>
+            <trans-unit id="3629811700647770560">
+                <source xml:space="preserve">matching none of: </source>
+                <target xml:space="preserve">matching none of: </target>
+            </trans-unit>
             <trans-unit id="365703926135033322">
                 <source xml:space="preserve"> Subsidy + fees </source>
                 <target xml:space="preserve"> Subvention + Gebühren </target>
@@ -709,6 +796,10 @@
                 <source xml:space="preserve">Seen in Mempool</source>
                 <target xml:space="preserve">Gesehen im Mempool</target>
             </trans-unit>
+            <trans-unit id="3676850495488145564">
+                <source xml:space="preserve">Offset</source>
+                <target xml:space="preserve">Offset</target>
+            </trans-unit>
             <trans-unit id="3687375115991989307">
                 <source xml:space="preserve">Avg Block Fees</source>
                 <target xml:space="preserve">Avg Block Fees</target>
@@ -716,6 +807,18 @@
             <trans-unit id="3694137827245006433">
                 <source xml:space="preserve"> Unsupported or invalid address </source>
                 <target xml:space="preserve"> Unsupported or invalid address </target>
+            </trans-unit>
+            <trans-unit id="369990080077029024">
+                <source xml:space="preserve">Linear</source>
+                <target xml:space="preserve">Linear</target>
+            </trans-unit>
+            <trans-unit id="3705814444030703471">
+                <source xml:space="preserve">of transactions</source>
+                <target xml:space="preserve">of transactions</target>
+            </trans-unit>
+            <trans-unit id="3722847452049744608">
+                <source xml:space="preserve"> Recent chain tips are temporarily unavailable. </source>
+                <target xml:space="preserve"> Recent chain tips are temporarily unavailable. </target>
             </trans-unit>
             <trans-unit id="3727261967700441034">
                 <source xml:space="preserve"><x equiv-text="{{ i }}" id="INTERPOLATION"/> <x ctype="x-span" equiv-text="&lt;span class=&quot;shared-block&quot;&gt;" id="START_TAG_SPAN"/>block<x ctype="x-span" equiv-text="&lt;/span&gt;" id="CLOSE_TAG_SPAN"/></source>
@@ -774,6 +877,18 @@
                 <source xml:space="preserve"> of total supply </source>
                 <target xml:space="preserve"> des Gesamtangebots </target>
             </trans-unit>
+            <trans-unit id="3957893539899419625">
+                <source xml:space="preserve">The transaction snapshot changed or expired. Reload the list to continue.</source>
+                <target xml:space="preserve">The transaction snapshot changed or expired. Reload the list to continue.</target>
+            </trans-unit>
+            <trans-unit id="3970460302178987585">
+                <source xml:space="preserve">Net change</source>
+                <target xml:space="preserve">Nettoänderung</target>
+            </trans-unit>
+            <trans-unit id="3971100408152984961">
+                <source xml:space="preserve"> Next </source>
+                <target xml:space="preserve"> Weiter </target>
+            </trans-unit>
             <trans-unit id="3973931101896534797">
                 <source xml:space="preserve">Date</source>
                 <target xml:space="preserve">Datum</target>
@@ -785,6 +900,10 @@
             <trans-unit id="4012359471246826308">
                 <source xml:space="preserve">Fee span</source>
                 <target xml:space="preserve">Gebührenspanne</target>
+            </trans-unit>
+            <trans-unit id="4022655944103921511">
+                <source xml:space="preserve">Continue calculating</source>
+                <target xml:space="preserve">Continue calculating</target>
             </trans-unit>
             <trans-unit id="4045684136967540279">
                 <source xml:space="preserve">See Bitcoin Cash block rewards in BCH and USD visualized over time. Block rewards are the total funds miners earn from the block subsidy and fees.</source>
@@ -838,6 +957,10 @@
                 <source xml:space="preserve">All miners</source>
                 <target xml:space="preserve">Alle Miner</target>
             </trans-unit>
+            <trans-unit id="4243937156717004399">
+                <source xml:space="preserve">Script bytes unavailable</source>
+                <target xml:space="preserve">Skriptbytes nicht verfügbar</target>
+            </trans-unit>
             <trans-unit id="424868973735369535">
                 <source xml:space="preserve"><x equiv-text="{{ i }}" id="INTERPOLATION"/> transactions</source>
                 <target xml:space="preserve"><x equiv-text="{{ i }}" id="INTERPOLATION"/> Kanäle</target>
@@ -853,6 +976,10 @@
             <trans-unit id="4316256994048337845">
                 <source xml:space="preserve"><x equiv-text="{{ bufferedCount$ | async }}" id="INTERPOLATION"/> new transactions</source>
                 <target xml:space="preserve"><x equiv-text="{{ bufferedCount$ | async }}" id="INTERPOLATION"/> new transactions</target>
+            </trans-unit>
+            <trans-unit id="4329920221816822454">
+                <source xml:space="preserve"> Canonical block unavailable </source>
+                <target xml:space="preserve"> Canonical block unavailable </target>
             </trans-unit>
             <trans-unit id="4333425760770516639">
                 <source xml:space="preserve">What is a mempool explorer?</source>
@@ -882,6 +1009,10 @@
                 <source xml:space="preserve">Mined</source>
                 <target xml:space="preserve">Mined</target>
             </trans-unit>
+            <trans-unit id="437528108502186964">
+                <source xml:space="preserve">More indexed block history is required for this interval</source>
+                <target xml:space="preserve">More indexed block history is required for this interval</target>
+            </trans-unit>
             <trans-unit id="4379563009807160796">
                 <source xml:space="preserve">There are <x equiv-text="{{ block.extras.orphans.length }}" id="INTERPOLATION"/> stale blocks at this height</source>
                 <target xml:space="preserve">In dieser Höhe befinden sich veraltete <x equiv-text="{{ block.extras.orphans.length }}" id="INTERPOLATION"/>Stale-Blöcke.</target>
@@ -894,6 +1025,10 @@
                 <source xml:space="preserve"> Waiting for it to appear in the mempool... </source>
                 <target xml:space="preserve"> Warten bis sie im Mempool erscheint... </target>
             </trans-unit>
+            <trans-unit id="4401611379108367393">
+                <source xml:space="preserve">Weekly average</source>
+                <target xml:space="preserve">Weekly average</target>
+            </trans-unit>
             <trans-unit id="4414442487981069880">
                 <source xml:space="preserve">other inputs</source>
                 <target xml:space="preserve">Andere Inputs</target>
@@ -905,6 +1040,10 @@
             <trans-unit id="4417228290563175049">
                 <source xml:space="preserve"> Redirecting to transaction page... </source>
                 <target xml:space="preserve">Weiterleitung zur Transaktionsseite …</target>
+            </trans-unit>
+            <trans-unit id="4441488485539399148">
+                <source xml:space="preserve">Retry pending transaction count</source>
+                <target xml:space="preserve">Retry pending transaction count</target>
             </trans-unit>
             <trans-unit id="4467323362722952678">
                 <source xml:space="preserve">Unknown</source>
@@ -950,6 +1089,10 @@
                 <source xml:space="preserve">Size</source>
                 <target xml:space="preserve">Size</target>
             </trans-unit>
+            <trans-unit id="457631005118170918">
+                <source xml:space="preserve">Scanned through block <x equiv-text="{{ countResult.scannedThroughHeight | number }}" id="INTERPOLATION"/></source>
+                <target xml:space="preserve">Scanned through block <x equiv-text="{{ countResult.scannedThroughHeight | number }}" id="INTERPOLATION"/></target>
+            </trans-unit>
             <trans-unit id="4580786032076405950">
                 <source xml:space="preserve">Classic</source>
                 <target xml:space="preserve">Klassisch</target>
@@ -991,9 +1134,21 @@
                 <source xml:space="preserve">B/s</source>
                 <target xml:space="preserve">B/s</target>
             </trans-unit>
+            <trans-unit id="4741499275883076849">
+                <source xml:space="preserve">Historical Goggles data is not indexed yet</source>
+                <target xml:space="preserve">Historical Goggles data is not indexed yet</target>
+            </trans-unit>
             <trans-unit id="476870518410763600">
                 <source xml:space="preserve">(Newly Generated Coins)</source>
                 <target xml:space="preserve">(Neu generierte Coins)</target>
+            </trans-unit>
+            <trans-unit id="4769484304409254296">
+                <source xml:space="preserve">Hex</source>
+                <target xml:space="preserve">Hex</target>
+            </trans-unit>
+            <trans-unit id="4777086504104566868">
+                <source xml:space="preserve">matching all of: </source>
+                <target xml:space="preserve">matching all of: </target>
             </trans-unit>
             <trans-unit id="4793828002882320882">
                 <source xml:space="preserve">At block: <x equiv-text="data[0].data[2]" id="PH"/></source>
@@ -1043,9 +1198,17 @@
                 <source xml:space="preserve">Description</source>
                 <target xml:space="preserve">Inscription</target>
             </trans-unit>
+            <trans-unit id="4910252410176197710">
+                <source xml:space="preserve"> Unable to load stale block history. Please try again. </source>
+                <target xml:space="preserve"> Unable to load stale block history. Please try again. </target>
+            </trans-unit>
             <trans-unit id="4939001214826529053">
                 <source xml:space="preserve">Calculator</source>
                 <target xml:space="preserve">Taschenrechner</target>
+            </trans-unit>
+            <trans-unit id="4948327672903382079">
+                <source xml:space="preserve">Goggles indexing is required for this graph</source>
+                <target xml:space="preserve">Goggles indexing is required for this graph</target>
             </trans-unit>
             <trans-unit id="4948789143508999262">
                 <source xml:space="preserve">Transaction cannot be broadcasted because it&apos;s missing or has an invalid signature</source>
@@ -1091,6 +1254,10 @@
                 <source xml:space="preserve">Change (30d)</source>
                 <target xml:space="preserve">Veränderung (30d)</target>
             </trans-unit>
+            <trans-unit id="5138783033774878609">
+                <source xml:space="preserve">Transaction history is unavailable from the history server.</source>
+                <target xml:space="preserve">Transaction history is unavailable from the history server.</target>
+            </trans-unit>
             <trans-unit id="5143204595795749226">
                 <source xml:space="preserve">Block Time Variation</source>
                 <target xml:space="preserve">Block Time Variation</target>
@@ -1110,6 +1277,10 @@
             <trans-unit id="5166531163188856419">
                 <source xml:space="preserve"> <x equiv-text="{{ networkName }}" id="INTERPOLATION"/> Block Height </source>
                 <target xml:space="preserve"> <x equiv-text="{{ networkName }}" id="INTERPOLATION"/> Blockhöhe </target>
+            </trans-unit>
+            <trans-unit id="5171192616638755303">
+                <source xml:space="preserve"> Retry </source>
+                <target xml:space="preserve"> Retry </target>
             </trans-unit>
             <trans-unit id="5182043391401885822">
                 <source xml:space="preserve">mining pool</source>
@@ -1135,9 +1306,17 @@
                 <source xml:space="preserve"> Health </source>
                 <target xml:space="preserve"> Health </target>
             </trans-unit>
+            <trans-unit id="5300865118804972896">
+                <source xml:space="preserve">Could not load transactions. Your loaded transactions are still available.</source>
+                <target xml:space="preserve">Could not load transactions. Your loaded transactions are still available.</target>
+            </trans-unit>
             <trans-unit id="5310841849641828650">
                 <source xml:space="preserve">Allowed?</source>
                 <target xml:space="preserve">Erlaubt?</target>
+            </trans-unit>
+            <trans-unit id="5353190408552460577">
+                <source xml:space="preserve"> Support BCH Explorer as an enterprise sponsor and have your company logo featured here. <x ctype="x-a" equiv-text="&lt;a         href=&quot;https://t.me/melroyvandenberg&quot;         target=&quot;_blank&quot;         rel=&quot;noopener noreferrer&quot;         aria-label=&quot;Contact Melroy on Telegram&quot;         &gt;" id="START_LINK"/>Contact me on Telegram<x ctype="x-a" equiv-text="&lt;/a       &gt;" id="CLOSE_LINK"/> to discuss sponsorship. </source>
+                <target xml:space="preserve"> Support BCH Explorer as an enterprise sponsor and have your company logo featured here. <x ctype="x-a" equiv-text="&lt;a         href=&quot;https://t.me/melroyvandenberg&quot;         target=&quot;_blank&quot;         rel=&quot;noopener noreferrer&quot;         aria-label=&quot;Contact Melroy on Telegram&quot;         &gt;" id="START_LINK"/>Contact me on Telegram<x ctype="x-a" equiv-text="&lt;/a       &gt;" id="CLOSE_LINK"/> to discuss sponsorship. </target>
             </trans-unit>
             <trans-unit id="5369657738305549962">
                 <source xml:space="preserve"> Show diagram </source>
@@ -1153,15 +1332,23 @@
             </trans-unit>
             <trans-unit id="5417840158792309126">
                 <source xml:space="preserve"> If you like this project and use the explorer on a regular basis, please consider <x ctype="x-a" equiv-text="&lt;a         href=&quot;https://melroy.org/donate.html&quot;         target=&quot;_blank&quot;         aria-label=&quot;Donate to support BCH Explorer&quot;         &gt;" id="START_LINK"/>donating<x ctype="x-a" equiv-text="&lt;/a       &gt;" id="CLOSE_LINK"/>. </source>
-                <target xml:space="preserve"> If you like this project and use the explorer on a regular basis, please consider <x ctype="x-a" equiv-text="&lt;a         href=&quot;https://melroy.org/donate.html&quot;         target=&quot;_blank&quot;         aria-label=&quot;Donate to support BCH Explorer&quot;         &gt;" id="START_LINK"/>donating<x ctype="x-a" equiv-text="&lt;/a       &gt;" id="CLOSE_LINK"/>. </target>
+                <target xml:space="preserve"> Wenn Ihnen dieses Projekt gefällt und Sie den Explorer regelmäßig nutzen, erwägen Sie bitte <x ctype="x-a" equiv-text="&lt;a         href=&quot;https://melroy.org/donate.html&quot;         target=&quot;_blank&quot;         aria-label=&quot;Donate to support BCH Explorer&quot;         &gt;" id="START_LINK"/>eine Spende<x ctype="x-a" equiv-text="&lt;/a       &gt;" id="CLOSE_LINK"/>. </target>
             </trans-unit>
             <trans-unit id="5458697026988984634">
                 <source xml:space="preserve">Cheap</source>
                 <target xml:space="preserve">Cheap</target>
             </trans-unit>
+            <trans-unit id="5478089023694008069">
+                <source xml:space="preserve"> Previously indexed stale blocks, compared with the current canonical block at each height. </source>
+                <target xml:space="preserve"> Previously indexed stale blocks, compared with the current canonical block at each height. </target>
+            </trans-unit>
             <trans-unit id="5478121364779850827">
                 <source xml:space="preserve"> Reset </source>
                 <target xml:space="preserve"> Reset </target>
+            </trans-unit>
+            <trans-unit id="5478253318523744168">
+                <source xml:space="preserve">View script bytes</source>
+                <target xml:space="preserve">Skriptbytes anzeigen</target>
             </trans-unit>
             <trans-unit id="5481284030283031915">
                 <source xml:space="preserve">Website</source>
@@ -1207,6 +1394,10 @@
                 <source xml:space="preserve">Error loading address data.</source>
                 <target xml:space="preserve">Fehler beim Laden der Adressdaten.</target>
             </trans-unit>
+            <trans-unit id="5643561794785412000">
+                <source xml:space="preserve">Unavailable</source>
+                <target xml:space="preserve">Unavailable</target>
+            </trans-unit>
             <trans-unit id="5656496863503540632">
                 <source xml:space="preserve">Usually places your transaction in between the first and second mempool blocks</source>
                 <target xml:space="preserve">Platziert die Transaktion normalerweise zwischen dem ersten und zweiten Mempool-Block</target>
@@ -1251,9 +1442,16 @@
                 <source xml:space="preserve">Medium Priority</source>
                 <target xml:space="preserve">Mittlere Priorität</target>
             </trans-unit>
+            <trans-unit id="5868129569955318876">
+                <source xml:space="preserve">Monthly average</source>
+                <target xml:space="preserve">Monthly average</target>
+            </trans-unit>
             <trans-unit id="590117958379793860">
                 <source xml:space="preserve"> Maintaining, improving and creating this BCH explorer costs <x ctype="x-i" equiv-text="&lt;i&gt;" id="START_ITALIC_TEXT"/>a lot of time and effort<x ctype="x-i" equiv-text="&lt;/i&gt;" id="CLOSE_ITALIC_TEXT"/>. As a one-man operation, I spend a lot of personal time working on this project. </source>
-                <target xml:space="preserve"> Maintaining, improving and creating this BCH explorer costs <x ctype="x-i" equiv-text="&lt;i&gt;" id="START_ITALIC_TEXT"/>a lot of time and effort<x ctype="x-i" equiv-text="&lt;/i&gt;" id="CLOSE_ITALIC_TEXT"/>. As a one-man operation, I spend a lot of personal time working on this project. </target>
+                <target xml:space="preserve">Die Pflege, Verbesserung und Weiterentwicklung dieses BCH-Explorers kostet
+<x ctype="x-i" equiv-text="&amp;lt;i&amp;gt;" id="START_ITALIC_TEXT"/>viel Zeit und Aufwand
+<x ctype="x-i" equiv-text="&amp;lt;/i&amp;gt;" id="CLOSE_ITALIC_TEXT"/>.
+Da ich das Projekt alleine betreibe, investiere ich viel meiner Freizeit.</target>
             </trans-unit>
             <trans-unit id="5952169083806719170">
                 <source xml:space="preserve">1 block earlier</source>
@@ -1286,6 +1484,10 @@
             <trans-unit id="6056001875264593206">
                 <source xml:space="preserve">provably unspendable</source>
                 <target xml:space="preserve">nachweislich nicht auszahlbar</target>
+            </trans-unit>
+            <trans-unit id="6071901990897595928">
+                <source xml:space="preserve">Matched</source>
+                <target xml:space="preserve">Matched</target>
             </trans-unit>
             <trans-unit id="6080998935194218567">
                 <source xml:space="preserve">See size, fee range, included transactions, audit (expected vs actual), and more for Bitcoin Cash<x equiv-text="seoDescriptionNetwork(             this.stateService.network           )" id="PH"/> block <x equiv-text="block.height" id="BLOCK_HEIGHT"/> (<x equiv-text="block.id" id="BLOCK_ID"/>).</source>
@@ -1343,6 +1545,10 @@
                 <source xml:space="preserve"> Inputs &amp; Outputs </source>
                 <target xml:space="preserve"> Inputs und Outputs </target>
             </trans-unit>
+            <trans-unit id="6352359326178198569">
+                <source xml:space="preserve"> All indexed stale blocks have been loaded. </source>
+                <target xml:space="preserve"> All indexed stale blocks have been loaded. </target>
+            </trans-unit>
             <trans-unit id="6361947660157581901">
                 <source xml:space="preserve">See the average mining fees earned per Bitcoin Cash block visualized in BCH and USD over time.</source>
                 <target xml:space="preserve">Durchschnittliche Mining-Gebühren pro Bitcoin-Block ansehen, visualisiert in BTC und USD im Zeitverlauf.</target>
@@ -1358,6 +1564,14 @@
             <trans-unit id="6391724349488018234">
                 <source xml:space="preserve">Indexing in progress</source>
                 <target xml:space="preserve">Indizierung läuft</target>
+            </trans-unit>
+            <trans-unit id="6402910793539652939">
+                <source xml:space="preserve">Unable to load address history. Waiting to retry.</source>
+                <target xml:space="preserve">Unable to load address history. Waiting to retry.</target>
+            </trans-unit>
+            <trans-unit id="6408242991683022488">
+                <source xml:space="preserve">Unable to load balance history. Waiting to retry.</source>
+                <target xml:space="preserve">Unable to load balance history. Waiting to retry.</target>
             </trans-unit>
             <trans-unit id="6408975971582883304">
                 <source xml:space="preserve">Message</source>
@@ -1383,6 +1597,10 @@
                 <source xml:space="preserve">Block Size Limit (ABLA)</source>
                 <target xml:space="preserve">Block Size Limit (ABLA)</target>
             </trans-unit>
+            <trans-unit id="6529987031015938488">
+                <source xml:space="preserve"> Activity from loaded transactions </source>
+                <target xml:space="preserve"> Aktivität aus geladenen Transaktionen </target>
+            </trans-unit>
             <trans-unit id="6544807137197034459">
                 <source xml:space="preserve"> Preview </source>
                 <target xml:space="preserve"> Vorschau </target>
@@ -1391,6 +1609,14 @@
                 <source xml:space="preserve">Response</source>
                 <target xml:space="preserve">Antwort</target>
             </trans-unit>
+            <trans-unit id="6553907839051185757">
+                <source xml:space="preserve">Target block time</source>
+                <target xml:space="preserve">Angestrebte Blockzeit</target>
+            </trans-unit>
+            <trans-unit id="6557284236206797364">
+                <source xml:space="preserve"> No indexed stale blocks have been recorded for this network. </source>
+                <target xml:space="preserve"> No indexed stale blocks have been recorded for this network. </target>
+            </trans-unit>
             <trans-unit id="6558868518949093648">
                 <source xml:space="preserve">Block Header Hex</source>
                 <target xml:space="preserve">Block-Header Hex</target>
@@ -1398,6 +1624,10 @@
             <trans-unit id="6564105000154565963">
                 <source xml:space="preserve"> P2SH redeem script </source>
                 <target xml:space="preserve"> P2SH redeem script </target>
+            </trans-unit>
+            <trans-unit id="6575164270960732036">
+                <source xml:space="preserve"> Previous </source>
+                <target xml:space="preserve"> Zurück </target>
             </trans-unit>
             <trans-unit id="6578665864950966471">
                 <source xml:space="preserve">Clock (Mined)</source>
@@ -1411,6 +1641,10 @@
                 <source xml:space="preserve">Comma-separated list of raw transactions</source>
                 <target xml:space="preserve">Durch Kommas getrennte Liste der Rohtransaktionen</target>
             </trans-unit>
+            <trans-unit id="6606722271887401131">
+                <source xml:space="preserve"> <x equiv-text="{{ overlap.shared | number }}" id="INTERPOLATION"/> shared · <x equiv-text="{{ overlap.staleOnly | number }}" id="INTERPOLATION_1"/> stale only · <x equiv-text="{{ overlap.winningOnly | number }}" id="INTERPOLATION_2"/> winning only </source>
+                <target xml:space="preserve"> <x equiv-text="{{ overlap.shared | number }}" id="INTERPOLATION"/> gemeinsam · <x equiv-text="{{ overlap.staleOnly | number }}" id="INTERPOLATION_1"/> nur im verworfenen Block · <x equiv-text="{{ overlap.winningOnly | number }}" id="INTERPOLATION_2"/> nur im siegreichen Block </target>
+            </trans-unit>
             <trans-unit id="6619869754055745168">
                 <source xml:space="preserve">Match</source>
                 <target xml:space="preserve">Übereinstimmung</target>
@@ -1422,6 +1656,10 @@
             <trans-unit id="6629060512027460576">
                 <source xml:space="preserve">See the most recent Bitcoin Cash<x equiv-text="seoDescriptionNetwork(           this.stateService.network         )" id="PH"/> blocks along with basic stats such as block height, block reward, block size, and more.</source>
                 <target xml:space="preserve">Zeige die neuesten Bitcoin<x equiv-text="seoDescriptionNetwork(this.stateService.network)" id="PH"/>-Blöcke zusmmen mit grundlegenden Statistiken wie Blockhöhe, Blockbelohnung, Blockgröße und mehr an.</target>
+            </trans-unit>
+            <trans-unit id="663015461141624870">
+                <source xml:space="preserve"> Load older stale blocks </source>
+                <target xml:space="preserve"> Load older stale blocks </target>
             </trans-unit>
             <trans-unit id="6641135694653212933">
                 <source xml:space="preserve">Mempool by Bytes (sat/Byte)</source>
@@ -1435,6 +1673,10 @@
                 <source xml:space="preserve">Rank</source>
                 <target xml:space="preserve">Rang</target>
             </trans-unit>
+            <trans-unit id="6654109799870090029">
+                <source xml:space="preserve">Partial activity</source>
+                <target xml:space="preserve">Teilweise Aktivität</target>
+            </trans-unit>
             <trans-unit id="6665645515949928612">
                 <source xml:space="preserve"> ScriptPubKey (HEX) </source>
                 <target xml:space="preserve"> ScriptPubKey (HEX) </target>
@@ -1447,13 +1689,13 @@
                 <source xml:space="preserve">UTXO Count</source>
                 <target xml:space="preserve">UTXO Count</target>
             </trans-unit>
+            <trans-unit id="6692790334231877872">
+                <source xml:space="preserve">Share of bytes (%)</source>
+                <target xml:space="preserve">Share of bytes (%)</target>
+            </trans-unit>
             <trans-unit id="6698602804540558682">
                 <source xml:space="preserve">Empty Blocks</source>
                 <target xml:space="preserve">Empty Blocks</target>
-            </trans-unit>
-            <trans-unit id="6699474967382202471">
-                <source xml:space="preserve">The overall luck of all mining pools over the past week. A luck bigger than 100% means the average block time for the current epoch is less than 10 minutes.</source>
-                <target xml:space="preserve">Das Gesamtglück aller Mining-Pools in der vergangenen Woche. Glück größer als 100 % bedeutet, dass die durchschnittliche Blockzeit für die aktuelle Epoche weniger als 10 Minuten beträgt.</target>
             </trans-unit>
             <trans-unit id="6721450802285322732">
                 <source xml:space="preserve"> Included in block </source>
@@ -1549,17 +1791,37 @@
                 <source xml:space="preserve"> Request Testnet4 Coins </source>
                 <target xml:space="preserve"> Testnet4-Coins anfordern </target>
             </trans-unit>
+            <trans-unit id="7046733450420625433">
+                <source xml:space="preserve">Hide blocks</source>
+                <target xml:space="preserve">Blöcke ausblenden</target>
+            </trans-unit>
             <trans-unit id="7067128377657180850">
                 <source xml:space="preserve">select filter categories to highlight matching transactions</source>
                 <target xml:space="preserve">Wähle Filterkategorien aus, um passende Transaktionen hervorzuheben</target>
+            </trans-unit>
+            <trans-unit id="7068467709683687700">
+                <source xml:space="preserve">Goggles</source>
+                <target xml:space="preserve">Goggles</target>
+            </trans-unit>
+            <trans-unit id="7100682569130055450">
+                <source xml:space="preserve">Historical Goggles data is unavailable</source>
+                <target xml:space="preserve">Historical Goggles data is unavailable</target>
             </trans-unit>
             <trans-unit id="7101197021456818771">
                 <source xml:space="preserve">Pool</source>
                 <target xml:space="preserve">Pool</target>
             </trans-unit>
+            <trans-unit id="7110051539869092553">
+                <source xml:space="preserve"><x equiv-text="{{ countResult.confirmedCount | number }}" id="INTERPOLATION"/> confirmed as of block <x equiv-text="{{ countResult.snapshotHeight | number }}" id="INTERPOLATION_1"/></source>
+                <target xml:space="preserve"><x equiv-text="{{ countResult.confirmedCount | number }}" id="INTERPOLATION"/> confirmed as of block <x equiv-text="{{ countResult.snapshotHeight | number }}" id="INTERPOLATION_1"/></target>
+            </trans-unit>
             <trans-unit id="7146000240905514695">
                 <source xml:space="preserve">Student Name</source>
                 <target xml:space="preserve">Studentenname</target>
+            </trans-unit>
+            <trans-unit id="7156679713701409170">
+                <source xml:space="preserve">Total size (B)</source>
+                <target xml:space="preserve">Total size (B)</target>
             </trans-unit>
             <trans-unit id="7170419784695970065">
                 <source xml:space="preserve">Allow high fees?</source>
@@ -1585,6 +1847,10 @@
                 <source xml:space="preserve">This transaction has a low transaction fee on L1, because of BCH</source>
                 <target xml:space="preserve">This transaction has a low transaction fee on L1, because of BCH</target>
             </trans-unit>
+            <trans-unit id="7379502371151001203">
+                <source xml:space="preserve">Unable to load Goggles data</source>
+                <target xml:space="preserve">Unable to load Goggles data</target>
+            </trans-unit>
             <trans-unit id="740444365933492829">
                 <source xml:space="preserve">Avg Tx Fee</source>
                 <target xml:space="preserve">Durchschn. TX Gebühr</target>
@@ -1592,6 +1858,10 @@
             <trans-unit id="7413402651194809686">
                 <source xml:space="preserve"> Miners Reward </source>
                 <target xml:space="preserve"> Miners Reward </target>
+            </trans-unit>
+            <trans-unit id="7419704019640008953">
+                <source xml:space="preserve">Share</source>
+                <target xml:space="preserve">Share</target>
             </trans-unit>
             <trans-unit id="7453887203136814323">
                 <source xml:space="preserve">Previous Block</source>
@@ -1604,6 +1874,10 @@
             <trans-unit id="7472346433321371233">
                 <source xml:space="preserve">difficulty</source>
                 <target xml:space="preserve">Schwierigkeit</target>
+            </trans-unit>
+            <trans-unit id="7481183920179363714">
+                <source xml:space="preserve">Sent</source>
+                <target xml:space="preserve">Gesendet</target>
             </trans-unit>
             <trans-unit id="7544553937505690917">
                 <source xml:space="preserve"> Error decoding transaction, reason: <x equiv-text="{{ error }}" id="INTERPOLATION"/> </source>
@@ -1621,9 +1895,23 @@
                 <source xml:space="preserve">No Match</source>
                 <target xml:space="preserve">Kein Treffer</target>
             </trans-unit>
+            <trans-unit id="756817606297151084">
+                <source xml:space="preserve">{VAR_PLURAL, plural, =1 {1 transaction loaded} other {<x id="INTERPOLATION"/> transactions loaded
+              }}</source>
+                <target xml:space="preserve">{VAR_PLURAL, plural, =1 {1 transaction loaded} other {<x id="INTERPOLATION"/> transactions loaded
+              }}</target>
+            </trans-unit>
+            <trans-unit id="7583284471112269714">
+                <source xml:space="preserve"><x equiv-text="{{ countResult.progress | number: &quot;1.0-0&quot; }}" id="INTERPOLATION"/>% of block heights scanned</source>
+                <target xml:space="preserve"><x equiv-text="{{ countResult.progress | number: &quot;1.0-0&quot; }}" id="INTERPOLATION"/>% of block heights scanned</target>
+            </trans-unit>
             <trans-unit id="7587252691654342708">
                 <source xml:space="preserve">Block Fees Vs Subsidy</source>
                 <target xml:space="preserve">Block Fees Vs Subsidy</target>
+            </trans-unit>
+            <trans-unit id="7588360653697178739">
+                <source xml:space="preserve">Share of txs (%)</source>
+                <target xml:space="preserve">Share of txs (%)</target>
             </trans-unit>
             <trans-unit id="7621097312029689276">
                 <source xml:space="preserve">Block Sizes</source>
@@ -1645,6 +1933,10 @@
                 <source xml:space="preserve">This transaction contains CashToken(s)</source>
                 <target xml:space="preserve">This transaction contains CashToken(s)</target>
             </trans-unit>
+            <trans-unit id="766719578944158491">
+                <source xml:space="preserve">Show blocks</source>
+                <target xml:space="preserve">Blöcke anzeigen</target>
+            </trans-unit>
             <trans-unit id="7678089998784409314">
                 <source xml:space="preserve">Address</source>
                 <target xml:space="preserve">Address</target>
@@ -1657,9 +1949,17 @@
                 <source xml:space="preserve">How many unique pools found at least one block over the past week.</source>
                 <target xml:space="preserve">Wie viele eindeutige Pools haben in der letzten Woche mindestens einen Block gefunden.</target>
             </trans-unit>
+            <trans-unit id="7732516195679716231">
+                <source xml:space="preserve"> Shared transactions </source>
+                <target xml:space="preserve"> Gemeinsame Transaktionen </target>
+            </trans-unit>
             <trans-unit id="7745628778646339380">
                 <source xml:space="preserve"> Stale </source>
                 <target xml:space="preserve"> Abgestanden </target>
+            </trans-unit>
+            <trans-unit id="7767526813963060790">
+                <source xml:space="preserve"> Block timestamp difference: <x equiv-text="{{ delta &gt; 0 ? &quot;+&quot; : &quot;&quot;                       }}" id="INTERPOLATION"/><x equiv-text="{{ delta | number }}" id="INTERPOLATION_1"/> s </source>
+                <target xml:space="preserve"> Differenz der Blockzeitstempel: <x equiv-text="{{ delta &gt; 0 ? &quot;+&quot; : &quot;&quot;                       }}" id="INTERPOLATION"/><x equiv-text="{{ delta | number }}" id="INTERPOLATION_1"/> s </target>
             </trans-unit>
             <trans-unit id="7800492512361030674">
                 <source xml:space="preserve">Block time (Median)</source>
@@ -1680,6 +1980,10 @@
             <trans-unit id="7816493330657272952">
                 <source xml:space="preserve">Coinjoin</source>
                 <target xml:space="preserve">Coinjoin</target>
+            </trans-unit>
+            <trans-unit id="7823410862017570733">
+                <source xml:space="preserve">No transactions found.</source>
+                <target xml:space="preserve">No transactions found.</target>
             </trans-unit>
             <trans-unit id="7840301863034787689">
                 <source xml:space="preserve"> Type </source>
@@ -1709,6 +2013,10 @@
                 <source xml:space="preserve">Coinbase tag</source>
                 <target xml:space="preserve">Coinbase tag</target>
             </trans-unit>
+            <trans-unit id="7934833136974560675">
+                <source xml:space="preserve">Retry</source>
+                <target xml:space="preserve">Retry</target>
+            </trans-unit>
             <trans-unit id="7941620384374510360">
                 <source xml:space="preserve">Transaction hex or base64 encoded PSBT</source>
                 <target xml:space="preserve">Transaktions-Hex- oder Base64-codiertes PSBT</target>
@@ -1716,6 +2024,14 @@
             <trans-unit id="7944704425911956229">
                 <source xml:space="preserve"> Avg Block Fee (24h) </source>
                 <target xml:space="preserve"> Durchschnittliche Blockgebühr (24h) </target>
+            </trans-unit>
+            <trans-unit id="7955341126726907134">
+                <source xml:space="preserve"><x equiv-text="{{ overlap.sharedRatio | percent: &quot;1.1-1&quot; }}" id="INTERPOLATION"/> of non-coinbase transactions are shared</source>
+                <target xml:space="preserve"><x equiv-text="{{ overlap.sharedRatio | percent: &quot;1.1-1&quot; }}" id="INTERPOLATION"/> der Transaktionen außer Coinbase-Transaktionen sind in beiden Blöcken enthalten</target>
+            </trans-unit>
+            <trans-unit id="7981396798858761045">
+                <source xml:space="preserve">*On average between blocks <x equiv-text="startHeight" id="PH"/> - <x equiv-text="startHeight + bucketSize - 1" id="PH_1"/></source>
+                <target xml:space="preserve">*On average between blocks <x equiv-text="startHeight" id="PH"/> - <x equiv-text="startHeight + bucketSize - 1" id="PH_1"/></target>
             </trans-unit>
             <trans-unit id="7981454540995527470">
                 <source xml:space="preserve">1 new transaction</source>
@@ -1744,6 +2060,10 @@
             <trans-unit id="80065834848189518">
                 <source xml:space="preserve">No data to display yet. Try again later.</source>
                 <target xml:space="preserve">Noch nichts da. Probier später nochmal</target>
+            </trans-unit>
+            <trans-unit id="8020959823225109393">
+                <source xml:space="preserve">Reload transactions</source>
+                <target xml:space="preserve">Reload transactions</target>
             </trans-unit>
             <trans-unit id="8040881171107393560">
                 <source xml:space="preserve">ID</source>
@@ -1777,6 +2097,10 @@
                 <source xml:space="preserve">Median Time</source>
                 <target xml:space="preserve">Median Time</target>
             </trans-unit>
+            <trans-unit id="8104026723137755535">
+                <source xml:space="preserve">Retry balance</source>
+                <target xml:space="preserve">Retry balance</target>
+            </trans-unit>
             <trans-unit id="8105367655277227191">
                 <source xml:space="preserve"> Expected </source>
                 <target xml:space="preserve"> Expected </target>
@@ -1788,6 +2112,10 @@
             <trans-unit id="8108093314946246971">
                 <source xml:space="preserve">TXID</source>
                 <target xml:space="preserve">TXID</target>
+            </trans-unit>
+            <trans-unit id="8116862204370405696">
+                <source xml:space="preserve">The overall luck of all mining pools over the past week. A luck bigger than 100% means the average block time for the current epoch is less than the network target interval.</source>
+                <target xml:space="preserve">Das Gesamtglück aller Mining-Pools in der vergangenen Woche. Glück über 100 % bedeutet, dass die durchschnittliche Blockzeit in der aktuellen Epoche kürzer als das angestrebte Blockintervall des Netzwerks ist.</target>
             </trans-unit>
             <trans-unit id="8132128899357611687">
                 <source xml:space="preserve"> Transaction Fees </source>
@@ -1845,6 +2173,10 @@
                 <source xml:space="preserve">in the same block</source>
                 <target xml:space="preserve">im selben Block</target>
             </trans-unit>
+            <trans-unit id="8354869550441998284">
+                <source xml:space="preserve">View bytes</source>
+                <target xml:space="preserve">Bytes anzeigen</target>
+            </trans-unit>
             <trans-unit id="8371399036834958761">
                 <source xml:space="preserve"><x equiv-text="{{ (transactions?.length | number) || &quot;?&quot; }}" id="INTERPOLATION"/> of <x equiv-text="{{ mempoolStats.tx_count + chainStats.tx_count | number }}" id="INTERPOLATION_1"/> transaction</source>
                 <target xml:space="preserve"><x equiv-text="{{ (transactions?.length | number) || &quot;?&quot; }}" id="INTERPOLATION"/> of <x equiv-text="{{ mempoolStats.tx_count + chainStats.tx_count | number }}" id="INTERPOLATION_1"/> transaction</target>
@@ -1900,6 +2232,10 @@
             <trans-unit id="8495536121007053185">
                 <source xml:space="preserve">No Priority</source>
                 <target xml:space="preserve">Keine Priorität</target>
+            </trans-unit>
+            <trans-unit id="8502067216129228126">
+                <source xml:space="preserve">Absolute</source>
+                <target xml:space="preserve">Absolute</target>
             </trans-unit>
             <trans-unit id="8506168272622458998">
                 <source xml:space="preserve">Raw hex</source>
@@ -1957,6 +2293,10 @@
                 <source xml:space="preserve">Treasury</source>
                 <target xml:space="preserve">Schatzkammer</target>
             </trans-unit>
+            <trans-unit id="8691920320483720007">
+                <source xml:space="preserve">Received</source>
+                <target xml:space="preserve">Empfangen</target>
+            </trans-unit>
             <trans-unit id="8705001614078671854">
                 <source xml:space="preserve">Double check that this transaction sends the funds back to the provided address before signing</source>
                 <target xml:space="preserve">Double check that this transaction sends the funds back to the provided address before signing</target>
@@ -1997,9 +2337,17 @@
                 <source xml:space="preserve">Features</source>
                 <target xml:space="preserve">Merkmale</target>
             </trans-unit>
+            <trans-unit id="88738880330538801">
+                <source xml:space="preserve">No positive values to plot. Select Linear to see zero values.</source>
+                <target xml:space="preserve">No positive values to plot. Select Linear to see zero values.</target>
+            </trans-unit>
             <trans-unit id="8875021007006086451">
                 <source xml:space="preserve">Testnet4 Explorer</source>
                 <target xml:space="preserve">Testnet4 Explorer</target>
+            </trans-unit>
+            <trans-unit id="8875266558780866551">
+                <source xml:space="preserve">Count unavailable. Try again.</source>
+                <target xml:space="preserve">Count unavailable. Try again.</target>
             </trans-unit>
             <trans-unit id="88825654282419901">
                 <source xml:space="preserve"><x equiv-text="{{ i }}" id="INTERPOLATION"/> transaction</source>
@@ -2080,6 +2428,10 @@
                 <source xml:space="preserve">Error loading block data.</source>
                 <target xml:space="preserve">Fehler beim Laden der Blockdaten.</target>
             </trans-unit>
+            <trans-unit id="9088546952692640293">
+                <source xml:space="preserve">{VAR_PLURAL, plural, one {1 transaction} other {<x id="INTERPOLATION"/> transactions}}</source>
+                <target xml:space="preserve">{VAR_PLURAL, plural, =1 {1 Transaktion} other {<x id="INTERPOLATION"/> Transaktionen}}</target>
+            </trans-unit>
             <trans-unit id="9112931942640498482">
                 <source xml:space="preserve">Pools luck (1 week)</source>
                 <target xml:space="preserve">Poolglück (1 Woche)</target>
@@ -2088,6 +2440,10 @@
                 <source xml:space="preserve"> not available </source>
                 <target xml:space="preserve"> nicht verfügbar </target>
             </trans-unit>
+            <trans-unit id="9202715939710224021">
+                <source xml:space="preserve"> Loading stale block history… </source>
+                <target xml:space="preserve"> Loading stale block history… </target>
+            </trans-unit>
             <trans-unit id="9212705249340904752">
                 <source xml:space="preserve">Explore</source>
                 <target xml:space="preserve">Erkunden</target>
@@ -2095,6 +2451,10 @@
             <trans-unit id="9219712723630129965">
                 <source xml:space="preserve">Coinbase</source>
                 <target xml:space="preserve">Coinbase</target>
+            </trans-unit>
+            <trans-unit id="94192612217457160">
+                <source xml:space="preserve">matching any of: </source>
+                <target xml:space="preserve">matching any of: </target>
             </trans-unit>
             <trans-unit id="945376464060430485">
                 <source xml:space="preserve">Bits</source>
@@ -2179,6 +2539,14 @@
             <trans-unit id="block.component.browser-title">
                 <source xml:space="preserve">Block <x equiv-text="block.height" id="BLOCK_HEIGHT"/>: <x equiv-text="block.id" id="BLOCK_ID"/></source>
                 <target xml:space="preserve">Block <x equiv-text="block.height" id="BLOCK_HEIGHT"/>: <x equiv-text="block.id" id="BLOCK_ID"/></target>
+            </trans-unit>
+            <trans-unit id="charts.log-export-empty">
+                <source xml:space="preserve">No positive values. Select Linear to see zeros.</source>
+                <target xml:space="preserve">No positive values. Select Linear to see zeros.</target>
+            </trans-unit>
+            <trans-unit id="charts.log-export-omitted">
+                <source xml:space="preserve">Log scale: zero and invalid values omitted.</source>
+                <target xml:space="preserve">Log scale: zero and invalid values omitted.</target>
             </trans-unit>
             <trans-unit id="clipboard.copied-message">
                 <source xml:space="preserve">Copied!</source>
@@ -2303,6 +2671,10 @@
             <trans-unit id="meta.description.bitcoin.graphs.block-health">
                 <source xml:space="preserve">See Bitcoin Cash block health visualized over time. Block health is a measure of how many expected transactions were included in an actual mined block. Expected transactions are determined using BCH Explorer&apos;s re-implementation of BCHN&apos;s transaction selection algorithm.</source>
                 <target xml:space="preserve">Visualisierung des Bitcoin-Blockzustands im Zeitverlauf ansehen. Der Blockzustand ist ein Maß dafür, wie viele erwartete Transaktionen in einem tatsächlich gefundenen Block enthalten waren. Erwartete Transaktionen werden mithilfe der Neuimplementierung des Transaktionsauswahlalgorithmus von Bitcoin Core durch Mempool ermittelt.</target>
+            </trans-unit>
+            <trans-unit id="meta.description.bitcoin.graphs.goggles">
+                <source xml:space="preserve">See Bitcoin Cash transactions matching Explorer Goggles filters visualized over time.</source>
+                <target xml:space="preserve">See Bitcoin Cash transactions matching Explorer Goggles filters visualized over time.</target>
             </trans-unit>
             <trans-unit id="meta.description.bitcoin.graphs.hashrate">
                 <source xml:space="preserve">See hashrate and difficulty for the Bitcoin<x equiv-text="seoDescriptionNetwork(           this.network         )" id="PH"/> network visualized over time.</source>
@@ -2435,6 +2807,34 @@
             <trans-unit id="recent-transactions-title">
                 <source xml:space="preserve">Recent Transactions</source>
                 <target xml:space="preserve">Recent Transactions</target>
+            </trans-unit>
+            <trans-unit id="script.disabled-relative-locktime">
+                <source xml:space="preserve">Relative locktime disabled (CSV acts as NOP)</source>
+                <target xml:space="preserve">Relative locktime disabled (CSV acts as NOP)</target>
+            </trans-unit>
+            <trans-unit id="script.invalid-locktime">
+                <source xml:space="preserve">Invalid locktime</source>
+                <target xml:space="preserve">Invalid locktime</target>
+            </trans-unit>
+            <trans-unit id="script.invalid-relative-locktime">
+                <source xml:space="preserve">Invalid relative locktime</source>
+                <target xml:space="preserve">Invalid relative locktime</target>
+            </trans-unit>
+            <trans-unit id="script.locktime-height">
+                <source xml:space="preserve">Block height: <x equiv-text="value" id="HEIGHT"/></source>
+                <target xml:space="preserve">Block height: <x equiv-text="value" id="HEIGHT"/></target>
+            </trans-unit>
+            <trans-unit id="script.relative-locktime-block">
+                <source xml:space="preserve">Relative locktime: <x equiv-text="delay" id="BLOCKS"/> block</source>
+                <target xml:space="preserve">Relative locktime: <x equiv-text="delay" id="BLOCKS"/> block</target>
+            </trans-unit>
+            <trans-unit id="script.relative-locktime-blocks">
+                <source xml:space="preserve">Relative locktime: <x equiv-text="delay" id="BLOCKS"/> blocks</source>
+                <target xml:space="preserve">Relative locktime: <x equiv-text="delay" id="BLOCKS"/> blocks</target>
+            </trans-unit>
+            <trans-unit id="script.relative-locktime-duration">
+                <source xml:space="preserve">Relative locktime: <x equiv-text="formatted" id="DURATION"/></source>
+                <target xml:space="preserve">Relative locktime: <x equiv-text="formatted" id="DURATION"/></target>
             </trans-unit>
             <trans-unit id="time-before">
                 <source xml:space="preserve"><x equiv-text="dateStrings.i18nYear" id="DATE"/> before</source>

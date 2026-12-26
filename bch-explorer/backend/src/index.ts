@@ -1,3 +1,6 @@
+import { apiErrorHandler } from './utils/api';
+import shutdown from './utils/shutdown';
+import { shutdownClusterWorkers } from './utils/shutdown-cluster-workers';
 import express from 'express';
 import { Application, Request, Response, NextFunction } from 'express';
 import * as http from 'http';
@@ -10,6 +13,7 @@ import blocks from './api/blocks';
 import memPool from './api/mempool';
 import diskCache from './api/disk-cache';
 import statistics from './api/statistics/statistics';
+import { checkBucketWriter } from './api/statistics/statistics-buckets';
 import websocketHandler from './api/websocket-handler';
 import logger from './logger';
 import backendInfo from './api/backend-info';
@@ -32,13 +36,16 @@ import v8 from 'v8';
 import { formatBytes, getBytesUnit } from './utils/format';
 import valkeyCache from './api/valkey-cache';
 import bitcoinCoreRoutes from './api/bitcoin/bitcoin-core.routes';
+import bitcoinClient from './api/bitcoin/bitcoin-client';
 import bitcoinSecondClient from './api/bitcoin/bitcoin-second-client';
 import aboutRoutes from './api/about.routes';
 import mempoolBlocks from './api/mempool-blocks';
 import walletApi from './api/services/wallets';
 import stratumApi from './api/services/stratum';
+import { prepareUnixSocket } from './utils/unix-socket';
 
-class Server {
+export class Server {
+  private shutdownPromise: Promise<void> | undefined;
   private wss: WebSocket.Server | undefined;
   private wssUnixSocket: WebSocket.Server | undefined;
   private server: http.Server | undefined;
@@ -54,6 +61,27 @@ class Server {
 
   constructor() {
     this.app = express();
+    this.app.set('case sensitive routing', true);
+    this.app.use((_req: Request, res: Response, next: NextFunction) => {
+      if (shutdown.stopping) {
+        res.setHeader('Connection', 'close');
+        res.status(503).end('Server shutting down');
+        return;
+      }
+      next();
+    });
+    ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGUSR1', 'SIGUSR2'].forEach((signal) => {
+      process.on(signal, () => this.forceExit(signal));
+    });
+    process.on('exit', () => this.exitCleanup());
+    process.on('uncaughtException', (error) => {
+      console.error('uncaughtException:', error);
+      this.forceExit('uncaughtException', 1);
+    });
+    process.on('unhandledRejection', (reason) => {
+      console.error('unhandledRejection:', reason);
+      this.forceExit('unhandledRejection', 1);
+    });
 
     if (!config.EXPLORER.SPAWN_CLUSTER_PROCS) {
       this.startServer();
@@ -73,6 +101,7 @@ class Server {
       }
 
       cluster.on('exit', (worker, code, signal) => {
+        if (shutdown.stopping) return;
         const workerId = worker.process['env'].workerId;
         logger.warn(
           `Mempool Worker PID #${worker.process.pid} workerId: ${workerId} died. Restarting in 10 seconds... ${
@@ -80,6 +109,7 @@ class Server {
           }`
         );
         setTimeout(() => {
+          if (shutdown.stopping) return;
           const env = { workerId: workerId };
           const newWorker = cluster.fork(env);
           newWorker.process['env'] = env;
@@ -91,26 +121,11 @@ class Server {
   }
 
   async startServer(worker = false): Promise<void> {
-    logger.notice(`Starting Mempool Server${worker ? ' (worker)' : ''}... (${backendInfo.getShortCommitHash()})`);
+    return shutdown.run(() => this.startServerWork(worker));
+  }
 
-    // Register cleanup listeners for exit events
-    ['SIGHUP', 'SIGINT', 'SIGTERM', 'SIGUSR1', 'SIGUSR2'].forEach((event) => {
-      process.on(event, () => {
-        this.forceExit(event);
-      });
-    });
-    process.on('exit', () => {
-      logger.debug(`'exit' event triggered`);
-      this.exitCleanup();
-    });
-    process.on('uncaughtException', (error) => {
-      console.error(`uncaughtException:`, error);
-      this.forceExit('uncaughtException', 1);
-    });
-    process.on('unhandledRejection', (reason, promise) => {
-      console.error(`unhandledRejection:`, reason, promise);
-      this.forceExit('unhandledRejection', 1);
-    });
+  private async startServerWork(worker: boolean): Promise<void> {
+    logger.notice(`Starting Mempool Server${worker ? ' (worker)' : ''}... (${backendInfo.getShortCommitHash()})`);
 
     if (config.DATABASE.ENABLED) {
       DB.getPidLock();
@@ -122,10 +137,13 @@ class Server {
           await databaseMigration.$blocksReindexingTruncate();
         }
         await databaseMigration.$initializeOrMigrateDatabase();
+        await checkBucketWriter();
       } catch (e) {
         throw new Error(e instanceof Error ? e.message : 'Error');
       }
     }
+
+    if (shutdown.stopping) return;
 
     this.app
       .use((req: Request, res: Response, next: NextFunction) => {
@@ -155,6 +173,10 @@ class Server {
     this.wss = new WebSocket.Server({ server: this.server, maxPayload: websocketHandler.MAX_MESSAGE_SIZE });
     if (config.EXPLORER.UNIX_SOCKET_PATH) {
       this.serverUnixSocket = http.createServer(this.app);
+      this.serverUnixSocket.on('error', (error) => {
+        logger.err(`Unix socket listener failed at ${config.EXPLORER.UNIX_SOCKET_PATH}: ${error.message}`);
+        this.forceExit('Unix socket listener failure', 1);
+      });
       this.wssUnixSocket = new WebSocket.Server({
         server: this.serverUnixSocket,
         maxPayload: websocketHandler.MAX_MESSAGE_SIZE,
@@ -164,6 +186,7 @@ class Server {
     this.setUpWebsocketHandling();
 
     await poolsUpdater.updatePoolsJson(); // Needs to be done before loading the disk cache because we sometimes wipe it
+    if (shutdown.stopping) return;
     if (
       config.DATABASE.ENABLED === true &&
       config.EXPLORER.ENABLED &&
@@ -173,7 +196,8 @@ class Server {
       logger.err(
         `Failed to retreive pools-v2.json sha, cannot run block indexing. Please make sure you've set valid urls in your explorer-config.json::MEMPOOL::POOLS_JSON_URL and explorer-config.json::MEMPOOL::POOLS_JSON_TREE_UR, aborting now`
       );
-      return process.exit(1);
+      this.forceExit('Missing pools metadata', 1);
+      return;
     }
 
     await syncAssets.syncAssets$();
@@ -207,6 +231,8 @@ class Server {
       this.healthCheck();
     }, 2500);
 
+    if (shutdown.stopping) return;
+
     this.server.listen(config.EXPLORER.HTTP_PORT, () => {
       if (worker) {
         logger.info(`Mempool Server worker #${process.pid} started`);
@@ -229,6 +255,10 @@ class Server {
   }
 
   async runMainUpdateLoop(): Promise<void> {
+    return shutdown.run(() => this.runMainUpdateWork());
+  }
+
+  private async runMainUpdateWork(): Promise<void> {
     const start = Date.now();
     try {
       try {
@@ -245,6 +275,7 @@ class Server {
       const minFeeMempool = memPool.limitGBT ? await bitcoinSecondClient.getRawMemPool() : null;
       const minFeeTip = memPool.limitGBT ? await bitcoinSecondClient.getBlockCount() : -1;
       const numHandledBlocks = await blocks.$updateBlocks();
+      await poolsUpdater.$recheckBlocks();
       const pollRate = config.EXPLORER.POLL_RATE_MS * (indexer.indexerIsRunning() ? 10 : 1);
       if (numHandledBlocks === 0) {
         await memPool.$updateMempool(newMempool, minFeeMempool, minFeeTip, pollRate);
@@ -252,7 +283,7 @@ class Server {
       indexer.$run();
       if (config.WALLETS.ENABLED) {
         // might take a while, so run in the background
-        walletApi.$syncWallets();
+        shutdown.run(() => walletApi.$syncWallets());
       }
       if (config.FIAT_PRICE.ENABLED) {
         priceUpdater.$run();
@@ -282,8 +313,6 @@ class Server {
         logger.debug(`AxiosError: ${e?.message}`);
       }
       setTimeout(this.runMainUpdateLoop.bind(this), 1000 * this.currentBackendRetryInterval);
-    } finally {
-      diskCache.unlock();
     }
   }
 
@@ -329,6 +358,7 @@ class Server {
     if (!config.EXPLORER.OFFICIAL) {
       aboutRoutes.initRoutes(this.app);
     }
+    this.app.use(apiErrorHandler);
   }
 
   healthCheck(): void {
@@ -359,16 +389,71 @@ class Server {
     }
   }
 
-  forceExit(exitEvent, code?: number): void {
-    logger.debug(`triggering exit for signal: ${exitEvent}`);
-    if (code) {
-      // override the default exit code
-      process.exitCode = code;
+  forceExit(exitEvent: string, code = 0): void {
+    if (code) process.exitCode = code;
+    if (this.shutdownPromise) return;
+    shutdown.stop();
+    logger.notice(`Shutting down after ${exitEvent}`);
+    // Leave Docker's 60-second grace period room to reap the process.
+    const deadline = setTimeout(() => {
+      logger.err('Shutdown exceeded 50 seconds; forcing exit');
+      process.exit(1);
+    }, 50000);
+    this.shutdownPromise = this.shutdown()
+      .then(() => {
+        clearTimeout(deadline);
+        process.exit(process.exitCode || 0);
+      })
+      .catch((error) => {
+        logger.err(`Shutdown failed: ${error instanceof Error ? error.message : error}`);
+        process.exit(1);
+      });
+  }
+
+  private async shutdown(): Promise<void> {
+    let workerShutdownError: unknown;
+    if (cluster.isPrimary && config.EXPLORER.SPAWN_CLUSTER_PROCS) {
+      try {
+        await shutdownClusterWorkers(Object.values(cluster.workers || {}).filter((worker) => worker !== undefined));
+      } catch (error) {
+        // Still release the primary's own resources before reporting worker failure.
+        workerShutdownError = error;
+      }
     }
-    process.exit();
+    stratumApi.stop();
+    const listeners = [this.server, this.serverUnixSocket].map((server) => {
+      if (!server?.listening) return Promise.resolve();
+      return new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    });
+    for (const wss of [this.wss, this.wssUnixSocket]) {
+      if (!wss) continue;
+      for (const client of wss.clients) {
+        client.removeAllListeners('message');
+        client.close(1001, 'Server shutting down');
+        const timeout = setTimeout(() => client.terminate(), 5000);
+        timeout.unref();
+        client.once('close', () => clearTimeout(timeout));
+      }
+      wss.close();
+    }
+    await Promise.all([...listeners, shutdown.drain()]);
+    if (config.EXPLORER.CACHE_ENABLED && !config.VALKEY.ENABLED) {
+      await diskCache.$saveCacheToDisk();
+    }
+    await DB.shutdown();
+    await valkeyCache.close();
+    bitcoinClient.destroy();
+    bitcoinSecondClient.destroy();
+    if (config.DATABASE.ENABLED) DB.releasePidLock();
+    if (workerShutdownError) throw workerShutdownError;
+    logger.notice('Shutdown completed; database pool closed');
   }
 
   exitCleanup(): void {
+    bitcoinClient.destroy();
+    bitcoinSecondClient.destroy();
     if (config.DATABASE.ENABLED) {
       DB.releasePidLock();
     }
@@ -381,4 +466,16 @@ class Server {
   }
 }
 
-((): Server => new Server())();
+async function start(): Promise<void> {
+  if (await prepareUnixSocket(config.EXPLORER.UNIX_SOCKET_PATH)) {
+    logger.notice(`Removed stale Unix socket ${config.EXPLORER.UNIX_SOCKET_PATH}`);
+  }
+  new Server();
+}
+
+if (require.main === module) {
+  void start().catch((error) => {
+    logger.err(`Server startup failed: ${error instanceof Error ? error.message : error}`);
+    process.exit(1);
+  });
+}

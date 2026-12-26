@@ -1,3 +1,4 @@
+import { Subscription as LifecycleSubscription } from 'rxjs';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -31,6 +32,14 @@ import { StateService } from '@app/services/state.service';
 import { MiningService } from '@app/services/mining.service';
 import { StorageService } from '@app/services/storage.service';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
+import { EChartsInitOpts } from 'echarts/types/dist/echarts';
+
+type DisplayMode = 'normal' | 'fiat' | 'percentage';
+interface FeesSubsidyLegend {
+  mode: DisplayMode;
+  fees: boolean;
+  subsidy: boolean;
+}
 
 @Component({
   selector: 'app-block-fees-subsidy-graph',
@@ -50,6 +59,8 @@ import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pip
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BlockFeesSubsidyGraphComponent implements OnInit {
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   @Input() right: number | string = 45;
   @Input() left: number | string = 75;
 
@@ -57,18 +68,19 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
   radioGroupForm: UntypedFormGroup;
 
   chartOptions: EChartsOption = {};
-  chartInitOptions = {
+  chartInitOptions: EChartsInitOpts = {
     renderer: 'svg',
   };
 
   statsObservable$: Observable<any>;
   data: any;
-  subsidies: { [key: number]: number } = {};
   isLoading = true;
   formatNumber = formatNumber;
   timespan = '';
   chartInstance: any = undefined;
-  displayMode: 'normal' | 'fiat' | 'percentage' = 'normal';
+  private initializedCharts = new WeakSet<object>();
+  displayMode: DisplayMode = 'normal';
+  legend: FeesSubsidyLegend = { mode: 'normal', fees: true, subsidy: true };
   updateZoom = false;
   zoomSpan = 100;
   zoomTimeSpan = '';
@@ -90,8 +102,6 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
   ) {
     this.radioGroupForm = this.formBuilder.group({ dateSpan: '1y' });
     this.radioGroupForm.controls['dateSpan'].setValue('1y');
-
-    this.subsidies = this.initSubsidies();
   }
 
   ngOnInit(): void {
@@ -110,27 +120,31 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
       this.miningWindowPreference
     );
 
-    this.route.fragment.subscribe((fragment) => {
-      if (
-        [
-          '24h',
-          '3d',
-          '1w',
-          '1m',
-          '3m',
-          '6m',
-          '1y',
-          '2y',
-          '3y',
-          '4y',
-          'all',
-        ].indexOf(fragment) > -1
-      ) {
-        this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
-          emitEvent: false,
-        });
-      }
-    });
+    this.restoreLegend();
+
+    this.lifecycleSubscriptions.add(
+      this.route.fragment.subscribe((fragment) => {
+        if (
+          [
+            '24h',
+            '3d',
+            '1w',
+            '1m',
+            '3m',
+            '6m',
+            '1y',
+            '2y',
+            '3y',
+            '4y',
+            'all',
+          ].indexOf(fragment) > -1
+        ) {
+          this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
+            emitEvent: false,
+          });
+        }
+      })
+    );
 
     this.statsObservable$ = this.radioGroupForm
       .get('dateSpan')
@@ -149,29 +163,20 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
                 blockFees: response.body.map(
                   (val) => val.avgFees / 100_000_000
                 ),
-                blockFeesFiat: response.body
-                  .filter((val) => val['USD'] > 0)
-                  .map((val) => (val.avgFees / 100_000_000) * val['USD']),
-                blockFeesPercent: response.body.map(
-                  (val) =>
-                    (val.avgFees /
-                      (val.avgFees + this.subsidyAt(val.avgHeight))) *
-                    100
+                blockFeesFiat: response.body.map((val) =>
+                  this.toFiat(val.avgFees / 100_000_000, val['USD'])
+                ),
+                blockFeesPercent: response.body.map((val) =>
+                  this.rewardPercent(val.avgFees, val.avgSubsidySats)
                 ),
                 blockSubsidy: response.body.map(
-                  (val) => this.subsidyAt(val.avgHeight) / 100_000_000
+                  (val) => val.avgSubsidySats / 100_000_000
                 ),
-                blockSubsidyFiat: response.body
-                  .filter((val) => val['USD'] > 0)
-                  .map(
-                    (val) =>
-                      (this.subsidyAt(val.avgHeight) / 100_000_000) * val['USD']
-                  ),
-                blockSubsidyPercent: response.body.map(
-                  (val) =>
-                    (this.subsidyAt(val.avgHeight) /
-                      (val.avgFees + this.subsidyAt(val.avgHeight))) *
-                    100
+                blockSubsidyFiat: response.body.map((val) =>
+                  this.toFiat(val.avgSubsidySats / 100_000_000, val['USD'])
+                ),
+                blockSubsidyPercent: response.body.map((val) =>
+                  this.rewardPercent(val.avgSubsidySats, val.avgFees)
                 ),
               };
 
@@ -189,7 +194,75 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
       );
   }
 
+  private toFiat(value: number, price: number): number | null {
+    return Number.isFinite(price) && price > 0 ? value * price : null;
+  }
+
+  private rewardPercent(value: number, otherReward: number): number {
+    const total = value + otherReward;
+    return total === 0 ? 0 : (value / total) * 100;
+  }
+
+  private restoreLegend(): void {
+    const stored = this.storageService.getValue('fees_subsidy_legend');
+    if (!stored) {
+      return;
+    }
+    try {
+      const value = JSON.parse(stored);
+      if (
+        !value ||
+        !['normal', 'fiat', 'percentage'].includes(value.mode) ||
+        typeof value.fees !== 'boolean' ||
+        typeof value.subsidy !== 'boolean'
+      ) {
+        throw new Error('Invalid fees/subsidy legend');
+      }
+      this.legend = {
+        mode: value.mode,
+        fees: value.fees,
+        subsidy: value.subsidy,
+      };
+      this.displayMode = this.legend.mode;
+    } catch {
+      this.storageService.removeItem('fees_subsidy_legend');
+    }
+  }
+
+  private legendSelection(): Record<string, boolean> {
+    return {
+      Subsidy: this.displayMode === 'normal' && this.legend.subsidy,
+      Fees: this.displayMode === 'normal' && this.legend.fees,
+      'Subsidy (USD)': this.displayMode === 'fiat' && this.legend.subsidy,
+      'Fees (USD)': this.displayMode === 'fiat' && this.legend.fees,
+      'Subsidy (%)': this.displayMode === 'percentage' && this.legend.subsidy,
+      'Fees (%)': this.displayMode === 'percentage' && this.legend.fees,
+    };
+  }
+
+  private persistLegend(): void {
+    // Exporting or reapplying the bound options must retain live chart selections.
+    const chartLegend = this.chartOptions['legend'] as any;
+    if (chartLegend) {
+      chartLegend.selected = this.legendSelection();
+    }
+    this.storageService.setValue(
+      'fees_subsidy_legend',
+      JSON.stringify(this.legend)
+    );
+  }
+
   prepareChartOptions() {
+    const showFiat =
+      !this.stateService.isAnyTestnet() &&
+      this.data.blockFeesFiat.some(
+        (value) => value !== null && Number.isFinite(value)
+      );
+    if (!showFiat && this.displayMode === 'fiat') {
+      this.displayMode = 'normal';
+      this.legend = { mode: 'normal', fees: true, subsidy: true };
+      this.persistLegend();
+    }
     let title: object;
     if (this.data.blockFees.length === 0) {
       title = {
@@ -385,14 +458,7 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
                   icon: 'roundRect',
                 },
               ],
-              selected: {
-                'Subsidy (USD)': this.displayMode === 'fiat',
-                'Fees (USD)': this.displayMode === 'fiat',
-                Subsidy: this.displayMode === 'normal',
-                Fees: this.displayMode === 'normal',
-                'Subsidy (%)': this.displayMode === 'percentage',
-                'Fees (%)': this.displayMode === 'percentage',
-              },
+              selected: this.legendSelection(),
             },
       yAxis:
         this.data.blockFees.length === 0
@@ -429,7 +495,7 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
                 axisLabel: {
                   color: 'var(--grey)',
                   formatter: function (val) {
-                    return this.fiatShortenerPipe.transform(val, null, 'USD');
+                    return this.fiatShortenerPipe.transform(val, 'USD');
                   }.bind(this),
                 },
                 splitLine: {
@@ -519,17 +585,39 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
               },
             ],
     };
+    if (!showFiat) {
+      this.chartOptions['yAxis'] = (this.chartOptions['yAxis'] as any[])?.slice(
+        0,
+        1
+      );
+      this.chartOptions['series'] = (
+        this.chartOptions['series'] as any[]
+      )?.filter((series) => series.yAxisIndex !== 1);
+      const legend = this.chartOptions['legend'] as any;
+      if (legend) {
+        legend.data = legend.data.filter(
+          (entry) => !entry.name.includes('USD')
+        );
+        delete legend.selected['Subsidy (USD)'];
+        delete legend.selected['Fees (USD)'];
+      }
+    }
   }
 
   onChartInit(ec) {
     this.chartInstance = ec;
+    // Async wrapper initialization can emit the same instance more than once.
+    if (this.initializedCharts.has(ec)) {
+      return;
+    }
+    this.initializedCharts.add(ec);
 
     this.chartInstance.on('legendselectchanged', (params) => {
       if (this.isLoading) {
         return;
       }
 
-      let mode: 'normal' | 'fiat' | 'percentage';
+      let mode: DisplayMode;
       if (params.name.includes('USD')) {
         mode = 'fiat';
       } else if (params.name.includes('%')) {
@@ -539,6 +627,14 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
       }
 
       if (this.displayMode === mode) {
+        const suffix =
+          mode === 'fiat' ? ' (USD)' : mode === 'percentage' ? ' (%)' : '';
+        this.legend = {
+          mode,
+          fees: params.selected[`Fees${suffix}`],
+          subsidy: params.selected[`Subsidy${suffix}`],
+        };
+        this.persistLegend();
         return;
       }
 
@@ -546,6 +642,8 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
 
       if (isActivation) {
         this.displayMode = mode;
+        this.legend = { mode, fees: true, subsidy: true };
+        this.persistLegend();
         this.chartInstance.dispatchAction({
           type:
             this.displayMode === 'normal' ? 'legendSelect' : 'legendUnSelect',
@@ -624,20 +722,6 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
     return window.innerWidth <= 767.98;
   }
 
-  initSubsidies(): { [key: number]: number } {
-    let blockReward = 50 * 100_000_000;
-    const subsidies = {};
-    for (let i = 0; i <= 33; i++) {
-      subsidies[i] = blockReward;
-      blockReward = Math.floor(blockReward / 2);
-    }
-    return subsidies;
-  }
-
-  subsidyAt(height: number): number {
-    return this.subsidies[Math.floor(Math.min(height / 210000, 33))];
-  }
-
   onZoom() {
     const option = this.chartInstance.getOption();
     const timestamps = option.xAxis[1].data;
@@ -677,55 +761,53 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
           this.data.blockFeesFiat.splice(
             startIndex,
             endIndex - startIndex,
-            ...response.body
-              .filter((val) => val['USD'] > 0)
-              .map((val) => (val.avgFees / 100_000_000) * val['USD'])
+            ...response.body.map((val) =>
+              this.toFiat(val.avgFees / 100_000_000, val['USD'])
+            )
           );
           this.data.blockFeesPercent.splice(
             startIndex,
             endIndex - startIndex,
-            ...response.body.map(
-              (val) =>
-                (val.avgFees / (val.avgFees + this.subsidyAt(val.avgHeight))) *
-                100
+            ...response.body.map((val) =>
+              this.rewardPercent(val.avgFees, val.avgSubsidySats)
             )
           );
           this.data.blockSubsidy.splice(
             startIndex,
             endIndex - startIndex,
-            ...response.body.map(
-              (val) => this.subsidyAt(val.avgHeight) / 100_000_000
-            )
+            ...response.body.map((val) => val.avgSubsidySats / 100_000_000)
           );
           this.data.blockSubsidyFiat.splice(
             startIndex,
             endIndex - startIndex,
-            ...response.body
-              .filter((val) => val['USD'] > 0)
-              .map(
-                (val) =>
-                  (this.subsidyAt(val.avgHeight) / 100_000_000) * val['USD']
-              )
+            ...response.body.map((val) =>
+              this.toFiat(val.avgSubsidySats / 100_000_000, val['USD'])
+            )
           );
           this.data.blockSubsidyPercent.splice(
             startIndex,
             endIndex - startIndex,
-            ...response.body.map(
-              (val) =>
-                (this.subsidyAt(val.avgHeight) /
-                  (val.avgFees + this.subsidyAt(val.avgHeight))) *
-                100
+            ...response.body.map((val) =>
+              this.rewardPercent(val.avgSubsidySats, val.avgFees)
             )
           );
-          option.series[0].data = this.data.blockSubsidy;
-          option.series[1].data = this.data.blockFees;
-          option.series[2].data = this.data.blockSubsidyFiat;
-          option.series[3].data = this.data.blockFeesFiat;
-          option.series[4].data = this.data.blockSubsidyPercent;
-          option.series[5].data = this.data.blockFeesPercent;
-          option.xAxis[0].data = this.data.blockHeight;
-          option.xAxis[1].data = this.data.timestamp;
-          this.chartInstance.setOption(option, true);
+          // Price availability can change after zooming; rebuild axes/series by meaning,
+          // while retaining the user's zoom window instead of assuming fixed series indices.
+          const previousDisplayMode = this.displayMode;
+          const selected = this.chartInstance.getOption().legend?.[0]?.selected;
+          this.prepareChartOptions();
+          const legend = this.chartOptions['legend'] as any;
+          // Keep individual selections for surviving series. If fiat disappears,
+          // use the new BCH defaults rather than restoring its hidden selections.
+          if (legend && selected && this.displayMode === previousDisplayMode) {
+            for (const name of Object.keys(legend.selected)) {
+              if (typeof selected[name] === 'boolean') {
+                legend.selected[name] = selected[name];
+              }
+            }
+          }
+          this.chartOptions['dataZoom'] = option.dataZoom;
+          this.chartInstance.setOption(this.chartOptions, true);
           const lengthAfter = this.data.timestamp.length;
 
           // Update the zoom to keep the same range after the update
@@ -738,6 +820,9 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
 
           // Update the chart
           const newOption = this.chartInstance.getOption();
+          // Angular reapplies these bound options after the rebuild. Keep both
+          // zoom controls in sync with the corrected range, including percentages.
+          this.chartOptions['dataZoom'] = newOption.dataZoom;
           this.zoomSpan =
             newOption.dataZoom[0].end - newOption.dataZoom[0].start;
           this.zoomTimeSpan = this.getTimeRangeFromTimespan(
@@ -822,5 +907,9 @@ export class BlockFeesSubsidyGraphComponent implements OnInit {
     this.chartOptions.grid.bottom = prevBottom;
     this.chartOptions.backgroundColor = 'none';
     this.chartInstance.setOption(this.chartOptions);
+  }
+
+  ngOnDestroy(): void {
+    this.lifecycleSubscriptions.unsubscribe();
   }
 }

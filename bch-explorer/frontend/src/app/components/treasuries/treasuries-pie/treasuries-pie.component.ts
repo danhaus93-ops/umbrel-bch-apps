@@ -1,3 +1,4 @@
+import type { OnInit } from '@angular/core';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -20,6 +21,7 @@ import { AddressTxSummary } from '@app/interfaces/backend-api.interface';
 import { originalChartColors as chartColors } from '@app/app.constants';
 import { formatNumber } from '@angular/common';
 import { Treasury } from '@interfaces/node-api.interface';
+import { EChartsInitOpts } from 'echarts/types/dist/echarts';
 
 @Component({
   selector: 'app-treasuries-pie',
@@ -28,7 +30,7 @@ import { Treasury } from '@interfaces/node-api.interface';
   standalone: false,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class TreasuriesPieComponent implements OnChanges {
+export class TreasuriesPieComponent implements OnChanges, OnInit {
   @Input() height: number = 300;
   @Input() mode: 'relative' | 'all' = 'relative';
   @Input() walletStats: Record<string, WalletStats>;
@@ -38,7 +40,7 @@ export class TreasuriesPieComponent implements OnChanges {
   @Output() navigateToTreasury: EventEmitter<Treasury> = new EventEmitter();
 
   chartOptions: EChartsOption = {};
-  chartInitOptions = {
+  chartInitOptions: EChartsInitOpts = {
     renderer: 'svg',
   };
   chartInstance: any = undefined;
@@ -66,9 +68,6 @@ export class TreasuriesPieComponent implements OnChanges {
       changes['selectedWallets'] ||
       changes['mode']
     ) {
-      if (this.subscription) {
-        this.subscription.unsubscribe();
-      }
       this.setupSubscription();
     } else {
       // re-trigger subscription
@@ -77,6 +76,7 @@ export class TreasuriesPieComponent implements OnChanges {
   }
 
   setupSubscription(): void {
+    this.subscription?.unsubscribe();
     this.subscription = combineLatest([
       this.redraw$,
       this.walletSummaries$,
@@ -317,5 +317,9 @@ export class TreasuriesPieComponent implements OnChanges {
 
   isEllipsisActive(e: HTMLElement): boolean {
     return e.offsetWidth < e.scrollWidth;
+  }
+
+  ngOnDestroy(): void {
+    this.subscription?.unsubscribe();
   }
 }

@@ -78,11 +78,13 @@ Query OK, 0 rows affected (0.00 sec)
 
 #### Build
 
-_Make sure to use Node.js 24.x and [pnpm 10.x or newer](https://pnpm.io/installation)_
+_Use Node.js 26.13.0 or newer in the 26.x LTS series and the pinned [pnpm 12.21.0](https://pnpm.io/installation) from `package.json`. CI uses Node.js 26.13.1._
+
+Use [nvm](https://github.com/nvm-sh/nvm#installing-and-updating) for local development. From the repository root, run `nvm install` and `nvm use`; the root `.nvmrc` selects Node.js 26.13.1.
 
 _The build process requires [Rust](https://www.rust-lang.org/tools/install) to be installed._
 
-Install dependencies with `pnpm`, run the preinstall script, then install and finally build the backend:
+Build and copy the native Rust addon first, then install dependencies and build the backend:
 
 ```sh
 cd backend
@@ -108,6 +110,11 @@ In particular, make sure:
 - the correct `BACKEND` is specified in `explorer`:
   - "electrum" for [cculianu/Fulcrum](https://github.com/cculianu/Fulcrum)
   - "none" if you're not using any Electrum Server
+
+Set `EXPLORER.UNIX_SOCKET_PATH` to also serve the API and WebSocket endpoint
+over a Unix socket. Use an existing directory owned by the backend service
+account and writable only by that account and trusted administrators. Leave the
+setting empty for TCP only.
 
 ### 6. Run BCH Explorer Backend
 
@@ -154,23 +161,25 @@ With the backend configured and running, proceed to set up the [BCH Explorer fro
 
 ### Set Up Backend Watchers
 
-The BCH Explorer backend is static. TypeScript scripts are compiled into the `dist` folder and served through a Node.js web server.
-
-As a result, for development purposes, you may find it helpful to set up backend watchers to avoid the manual shutdown/recompile/restart command-line cycle.
-
-First, install `nodemon` and `ts-node`:
+For development, use the project's installed `tsx` watcher:
 
 ```sh
-pnpm install -g ts-node nodemon
+pnpm dev
 ```
 
-Then, run the watcher:
+For validation, run:
 
 ```sh
-nodemon src/index.ts --ignore cache/
+pnpm lint
+pnpm prettier:check
+pnpm test:ci --runInBand
+pnpm build
 ```
 
-`nodemon` should be in pnpm's global binary folder. If needed, you can determine where that is with `pnpm -g bin`.
+The GitLab backend test job also runs Rust and native-binding tests; see the
+[Rust README](../rust/gbt/README.md). Database integration tests are separate
+from the default Jest suite; use `pnpm test:with-db` for the isolated database
+setup provided by the project.
 
 ### Useful Regtest Commands
 
@@ -268,3 +277,43 @@ Example output:
 ```sh
 Feb 13 14:55:27 [63246] WARN: Truncating pools, blocks, hashrates and difficulty_adjustments tables for re-indexing (using '--reindex-blocks'). You can cancel this command within 5 seconds
 ```
+
+## Request limits
+
+The `EXPLORER` configuration retains the existing WebSocket defaults:
+
+| Key                     |  Default | Meaning                                                            |
+| ----------------------- | -------: | ------------------------------------------------------------------ |
+| `MAX_BUFFERED_AMOUNT`   | 15000000 | Buffered response bytes before disconnect                          |
+| `MAX_MESSAGE_SIZE`      |   100000 | Maximum inbound message bytes                                      |
+| `MAX_TRACKED_TXS`       |      500 | Transactions tracked per connection                                |
+| `MSG_RATE_LIMIT`        |      200 | Messages accepted per rate window                                  |
+| `MSG_RATE_WINDOW`       |    10000 | Rate window in milliseconds                                        |
+| `MAX_OUTSPENDS_OUTPUTS` |        0 | Cumulative outputs per public outspends request; zero is unlimited |
+
+For a finite public outspends budget, set `EXPLORER.MAX_OUTSPENDS_OUTPUTS` to,
+for example, `100000`. Both single and batched requests return HTTP 400 when
+they exceed the budget. Duplicate transaction IDs each consume their output
+count. Internal calls remain unlimited. Docker exposes the same keys with
+the `EXPLORER_` prefix; see [Docker configuration](../docker/README.md).
+
+### Speed up mempool history
+
+To speed up charts from one month through all time, run this once per network from the built backend directory, using the same configuration as the running service:
+
+```sh
+pnpm statistics:buckets:activate
+```
+
+For Docker, run it in the backend container for that network. This example uses Chipnet:
+
+```sh
+docker exec -w /backend/package bch-explorer-api-chipnet pnpm statistics:buckets:activate
+```
+
+The command builds and checks the summaries before switching charts to them. If interrupted, run it again to resume. The backend keeps summaries up to date as new samples arrive.
+
+- Check progress with `pnpm statistics:buckets:status`.
+- Switch back to raw history with `pnpm statistics:buckets:disable`.
+
+If an older backend collected samples during a downgrade, the current backend falls back to raw history. To rebuild, stop all backend processes and statistics tasks for that database. Run `pnpm statistics:buckets:reset` using the current backend and its database configuration. Then start the current backend and run activation again.

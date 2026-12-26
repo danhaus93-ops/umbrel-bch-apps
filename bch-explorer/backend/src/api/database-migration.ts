@@ -2,9 +2,10 @@ import config from '../config';
 import DB from '../database';
 import logger from '../logger';
 import { Common } from './common';
+import { bucketSchema } from './statistics/statistics-buckets';
 
 class DatabaseMigration {
-  private static currentVersion = 107;
+  private static currentVersion = 114;
   private queryTimeout = 3600_000;
   private statisticsAddedIndexed = false;
   private uniqueLogs: string[] = [];
@@ -870,6 +871,123 @@ class DatabaseMigration {
       await this.$executeQuery(`DELETE FROM state WHERE name = 'last_elements_block'`);
       await this.updateToSchemaVersion(107);
     }
+
+    if (databaseSchemaVersion < 108) {
+      await this.$executeQuery(this.getCreateFlagsValuesTableQuery(), await this.$checkIfTableExists('flag_values'));
+      await this.updateToSchemaVersion(108);
+    }
+
+    if (databaseSchemaVersion < 109) {
+      // Older installations can report a current schema while still using height as the
+      // primary key. That prevents a canonical block from replacing a stale block at
+      // the same height and leaves permanent gaps in Goggles rollups.
+      const [primaryKey]: any[] = await this.$executeQuery(
+        `SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE
+         WHERE TABLE_SCHEMA = '${config.DATABASE.DATABASE}' AND TABLE_NAME = 'blocks'
+           AND CONSTRAINT_NAME = 'PRIMARY' ORDER BY ORDINAL_POSITION`,
+        true
+      );
+      if (primaryKey.length !== 1 || !['height', 'hash'].includes(primaryKey[0].COLUMN_NAME)) {
+        throw new Error('Unexpected blocks primary key; expected height or hash');
+      }
+      if (primaryKey[0].COLUMN_NAME === 'height') {
+        await this.$executeQuery('ALTER TABLE blocks DROP PRIMARY KEY, ADD PRIMARY KEY (hash), ADD INDEX (height)');
+      }
+      await this.updateToSchemaVersion(109);
+    }
+
+    if (databaseSchemaVersion < 110) {
+      // Add composite blocks indexes: (pool_id, stale, height) supports canonical pool
+      // pagination in height order; (stale, height) supports canonical counts and height lookups.
+      // Reuse matching named indexes after an interrupted migration, but reject conflicting
+      // definitions so repository query hints cannot silently select an unsuitable index.
+      for (const [name, columns] of [
+        ['pool_stale_height', ['pool_id', 'stale', 'height']],
+        ['stale_height', ['stale', 'height']],
+      ] as const) {
+        const [indexes]: any[] = await this.$executeQuery(
+          `SELECT INDEX_NAME, COLUMN_NAME, SEQ_IN_INDEX, SUB_PART, NON_UNIQUE
+           FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME = 'blocks' ORDER BY INDEX_NAME, SEQ_IN_INDEX`,
+          true
+        );
+        const definitions = new Map<string, any[]>();
+        for (const index of indexes) {
+          definitions.set(index.INDEX_NAME, [...(definitions.get(index.INDEX_NAME) || []), index]);
+        }
+        const matches = (parts: any[]) =>
+          parts.length === columns.length &&
+          parts.every((part, i) => part.COLUMN_NAME === columns[i] && part.SUB_PART === null && part.NON_UNIQUE === 1);
+        if (definitions.has(name) && !matches(definitions.get(name)!)) {
+          throw new Error(`Conflicting blocks index definition: ${name}`);
+        }
+        // Query hints require these stable names, even if an equivalent differently named index exists.
+        if (!definitions.has(name)) {
+          await this.$executeQuery(`ALTER TABLE blocks ADD INDEX ${name} (${columns.join(', ')})`);
+        }
+      }
+      await this.updateToSchemaVersion(110);
+    }
+
+    if (databaseSchemaVersion < 111) {
+      // Add a covering (id, version) index so summary reconciliation can find missing or
+      // outdated summaries by block hash without reading rows containing large transaction JSON.
+      // The repository forces the id_version index; validate its definition on retries
+      // so an interrupted migration is safe to resume without accepting a conflicting index.
+      const [parts]: any[] = await this.$executeQuery(
+        `SELECT COLUMN_NAME, SUB_PART, NON_UNIQUE FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'blocks_summaries'
+         AND INDEX_NAME = 'id_version' ORDER BY SEQ_IN_INDEX`,
+        true
+      );
+      if (!parts.length) {
+        await this.$executeQuery('ALTER TABLE blocks_summaries ADD INDEX id_version (id, version)');
+      } else if (
+        parts.length !== 2 ||
+        parts.some(
+          (part, i) => part.COLUMN_NAME !== ['id', 'version'][i] || part.SUB_PART !== null || part.NON_UNIQUE !== 1
+        )
+      ) {
+        throw new Error('Conflicting blocks_summaries index definition: id_version');
+      }
+      await this.updateToSchemaVersion(111);
+    }
+
+    if (databaseSchemaVersion < 112) {
+      // Cover pool counts, rolling time windows and reward sums in one compact index.
+      // This avoids fetching wide block rows on an uncached pool-statistics request.
+      // Preserve the existing height indexes for pagination; validate this named index
+      // on retries because the aggregate query explicitly selects it.
+      const columns = ['pool_id', 'stale', 'blockTimestamp', 'reward'];
+      const [parts]: any[] = await this.$executeQuery(
+        `SELECT COLUMN_NAME, SUB_PART, NON_UNIQUE FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'blocks'
+         AND INDEX_NAME = 'pool_statistics' ORDER BY SEQ_IN_INDEX`,
+        true
+      );
+      if (!parts.length) {
+        await this.$executeQuery(
+          'ALTER TABLE blocks ADD INDEX pool_statistics (pool_id, stale, blockTimestamp, reward)'
+        );
+      } else if (
+        parts.length !== columns.length ||
+        parts.some((part, i) => part.COLUMN_NAME !== columns[i] || part.SUB_PART !== null || part.NON_UNIQUE !== 1)
+      ) {
+        throw new Error('Conflicting blocks index definition: pool_statistics');
+      }
+      await this.updateToSchemaVersion(112);
+    }
+
+    if (databaseSchemaVersion < 113) {
+      await this.$executeQuery(bucketSchema);
+      // Migration runs before sampling/replication start, with previous writers drained.
+      await this.$executeQuery(`INSERT IGNORE INTO state (name, number)
+        SELECT 'statistics_bucket_limit', COALESCE(MAX(id), 0) FROM statistics`);
+      await this.$executeQuery(`INSERT IGNORE INTO state (name, number)
+        SELECT 'statistics_bucket_last_id', number FROM state WHERE name='statistics_bucket_limit'`);
+      await this.$executeQuery(`INSERT IGNORE INTO state (name, number)
+        VALUES ('statistics_bucket_cursor', 0), ('statistics_bucket_reads', 0)`);
+    }
   }
 
   /**
@@ -1011,6 +1129,10 @@ class DatabaseMigration {
       queries.push(`ALTER TABLE blocks DROP PRIMARY KEY`);
       queries.push(`ALTER TABLE blocks ADD PRIMARY KEY (hash)`);
       queries.push(`ALTER TABLE blocks ADD INDEX (height)`);
+    }
+
+    if (version < 114) {
+      queries.push(`ALTER TABLE blocks MODIFY COLUMN tx_count INT UNSIGNED NOT NULL DEFAULT 0`);
     }
 
     return queries;
@@ -1246,6 +1368,18 @@ class DatabaseMigration {
       PRIMARY KEY (height),
       INDEX (price_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8;`;
+  }
+
+  private getCreateFlagsValuesTableQuery(): string {
+    return `CREATE TABLE IF NOT EXISTS flag_values (
+      bucket_size enum('1', '1008', '4032') NOT NULL,
+      start_height int unsigned NOT NULL,
+      avg_timestamp timestamp NOT NULL,
+      flag_value bigint unsigned NOT NULL,
+      tx_count int unsigned NOT NULL,
+      size_total bigint unsigned NOT NULL,
+      PRIMARY KEY (bucket_size, start_height, flag_value)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8`;
   }
 
   public async $blocksReindexingTruncate(): Promise<void> {

@@ -1,3 +1,4 @@
+import { Subscription as LifecycleSubscription } from 'rxjs';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -8,7 +9,7 @@ import {
 } from '@angular/core';
 import { UntypedFormBuilder, UntypedFormGroup } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { EChartsOption, PieSeriesOption } from '@app/graphs/echarts';
+import { EChartsOption, PieSeriesOption, echarts } from '@app/graphs/echarts';
 import { merge, Observable } from 'rxjs';
 import { map, shareReplay, startWith, switchMap, tap } from 'rxjs/operators';
 import { SeoService } from '@app/services/seo.service';
@@ -22,6 +23,7 @@ import {
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
 import { download } from '@app/shared/graphs.utils';
 import { isMobile } from '@app/shared/common.utils';
+import { EChartsInitOpts } from 'echarts/types/dist/echarts';
 
 @Component({
   selector: 'app-pool-ranking',
@@ -31,6 +33,8 @@ import { isMobile } from '@app/shared/common.utils';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PoolRankingComponent implements OnInit {
+  private readonly lifecycleSubscriptions = new LifecycleSubscription();
+
   @Input() height: number = 300;
   @Input() widget = false;
 
@@ -41,7 +45,7 @@ export class PoolRankingComponent implements OnInit {
   indexingAvailable = false;
   isLoading = true;
   chartOptions: EChartsOption = {};
-  chartInitOptions = {
+  chartInitOptions: EChartsInitOpts = {
     renderer: 'svg',
   };
   timespan = '';
@@ -87,27 +91,29 @@ export class PoolRankingComponent implements OnInit {
       this.stateService.env.MINING_DASHBOARD === true;
     this.auditAvailable = this.indexingAvailable && this.stateService.env.AUDIT;
 
-    this.route.fragment.subscribe((fragment) => {
-      if (
-        [
-          '24h',
-          '3d',
-          '1w',
-          '1m',
-          '3m',
-          '6m',
-          '1y',
-          '2y',
-          '3y',
-          '4y',
-          'all',
-        ].indexOf(fragment) > -1
-      ) {
-        this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
-          emitEvent: false,
-        });
-      }
-    });
+    this.lifecycleSubscriptions.add(
+      this.route.fragment.subscribe((fragment) => {
+        if (
+          [
+            '24h',
+            '3d',
+            '1w',
+            '1m',
+            '3m',
+            '6m',
+            '1y',
+            '2y',
+            '3y',
+            '4y',
+            'all',
+          ].indexOf(fragment) > -1
+        ) {
+          this.radioGroupForm.controls['dateSpan'].setValue(fragment, {
+            emitEvent: false,
+          });
+        }
+      })
+    );
 
     this.miningStatsObservable$ = merge(
       this.radioGroupForm.get('dateSpan').valueChanges.pipe(
@@ -203,7 +209,7 @@ export class PoolRankingComponent implements OnInit {
                 hashrate = pool.lastEstimatedHashrate1w;
               }
               return (
-                `<b style="color: var(--fg)">${pool.name} (${pool.share}%)</b><br>` +
+                `<b style="color: var(--fg)">${echarts.format.encodeHTML(pool.name)} (${pool.share}%)</b><br>` +
                 hashrate.toFixed(2) +
                 ' ' +
                 miningStats.miningUnits.hashrateUnit +
@@ -212,7 +218,7 @@ export class PoolRankingComponent implements OnInit {
               );
             } else {
               return (
-                `<b style="color: var(--fg)">${pool.name} (${pool.share}%)</b><br>` +
+                `<b style="color: var(--fg)">${echarts.format.encodeHTML(pool.name)} (${pool.share}%)</b><br>` +
                 $localize`${i}:INTERPOLATION: blocks`
               );
             }
@@ -385,5 +391,9 @@ export class PoolRankingComponent implements OnInit {
 
   isEllipsisActive(e) {
     return e.offsetWidth < e.scrollWidth;
+  }
+
+  ngOnDestroy(): void {
+    this.lifecycleSubscriptions.unsubscribe();
   }
 }

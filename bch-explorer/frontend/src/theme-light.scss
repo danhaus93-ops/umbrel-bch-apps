@@ -60,6 +60,12 @@ $dropdown-link-active-bg: $hover-bg;
   --active-bg: #{$active-bg};
   --hover-bg: #{$hover-bg};
   --fg: #{$fg};
+
+  --script-byte-nul: #626a7a;
+  --script-byte-printable: #00627b;
+  --script-byte-whitespace: #176738;
+  --script-byte-control: #973177;
+  --script-byte-non-ascii: #805300;
   --nav-bg: #{$nav-bg};
   --nav-icon: #485464;
   --nav-shadow: #dddddd;

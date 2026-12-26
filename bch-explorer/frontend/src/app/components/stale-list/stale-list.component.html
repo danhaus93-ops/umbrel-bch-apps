@@ -7,15 +7,13 @@
       i18n="master-page.blocks"
       >Blocks</a
     >
-    @if (stateService.network === "mainnet" || stateService.network === "") {
-      <a
-        routerLinkActive="active"
-        class="btn btn-purple"
-        [routerLink]="['/blocks/special' | relativeUrl]"
-        i18n="special-blocks.title"
-        >Special Blocks</a
-      >
-    }
+    <a
+      routerLinkActive="active"
+      class="btn btn-purple"
+      [routerLink]="['/blocks/special' | relativeUrl]"
+      i18n="special-blocks.title"
+      >Special Blocks</a
+    >
     <a
       routerLinkActive="active"
       class="btn btn-purple"
@@ -42,19 +40,115 @@
     class="chain-tips"
     [ngStyle]="{ 'min-height': '295px', opacity: isLoading ? '0.75' : '1' }"
   >
-    <ng-container *ngIf="chainTips$ | async as chainTips">
-      <div *ngFor="let chainTip of chainTips" class="chain-tip">
+    <ng-container
+      *ngTemplateOutlet="
+        staleCards;
+        context: { $implicit: chainTips, history: false }
+      "
+    ></ng-container>
+    <p *ngIf="recentError" role="status" i18n="chain-tips.recent-unavailable">
+      Recent chain tips are temporarily unavailable.
+    </p>
+    <p
+      *ngIf="!isLoading && !recentError && !chainTips.length"
+      i18n="chain-tips.no-stale-blocks-yet"
+    >
+      This node hasn't seen any stale blocks yet!
+    </p>
+  </div>
+
+  <h2 i18n="chain-tips.history">Indexed Stale Block History</h2>
+  <p class="text-secondary" i18n="chain-tips.history-description">
+    Previously indexed stale blocks, compared with the current canonical block
+    at each height.
+  </p>
+  <div
+    class="chain-tips"
+    infiniteScroll
+    [infiniteScrollDistance]="1"
+    [infiniteScrollThrottle]="150"
+    [infiniteScrollDisabled]="
+      historyLoading || !!historyError || !historyNextCursor
+    "
+    (scrolled)="loadMoreHistory()"
+  >
+    <ng-container
+      *ngTemplateOutlet="
+        staleCards;
+        context: { $implicit: visibleHistoryEntries, history: true }
+      "
+    ></ng-container>
+  </div>
+  <div
+    class="history-status"
+    aria-live="polite"
+    [attr.aria-busy]="historyLoading"
+  >
+    <p *ngIf="historyLoading" i18n="chain-tips.history-loading">
+      Loading stale block history…
+    </p>
+    <ng-container *ngIf="historyError">
+      <p
+        *ngIf="historyError === 'unavailable'"
+        i18n="chain-tips.history-unavailable"
+      >
+        Stale block history is unavailable for this network.
+      </p>
+      <p *ngIf="historyError === 'failed'" i18n="chain-tips.history-failed">
+        Unable to load stale block history. Please try again.
+      </p>
+      <button
+        class="btn btn-purple"
+        (click)="loadMoreHistory()"
+        i18n="action.retry"
+      >
+        Retry
+      </button>
+    </ng-container>
+    <p
+      *ngIf="!historyLoading && !historyError && !historyEntries.length"
+      i18n="chain-tips.history-empty"
+    >
+      No indexed stale blocks have been recorded for this network.
+    </p>
+    <button
+      *ngIf="!historyLoading && !historyError && historyNextCursor"
+      class="btn btn-purple"
+      (click)="loadMoreHistory()"
+      i18n="chain-tips.history-more"
+    >
+      Load older stale blocks
+    </button>
+    <p
+      *ngIf="
+        !historyLoading &&
+        !historyError &&
+        historyEntries.length &&
+        !historyNextCursor
+      "
+      i18n="chain-tips.history-end"
+    >
+      All indexed stale blocks have been loaded.
+    </p>
+  </div>
+
+  <ng-template #staleCards let-chainTips let-history="history">
+    <div class="chain-tips">
+      <div
+        *ngFor="let chainTip of chainTips; trackBy: trackEntry"
+        class="chain-tip"
+      >
         <p class="info">
           <span class="height"
             ><a
               [routerLink]="[
-                '/block/' + (chainTip.canonical?.id || chainTip.height)
+                '/block/' + (chainTip.canonical?.id || chainTip.stale.height)
                   | relativeUrl,
               ]"
-              >{{ chainTip.height }}</a
+              >{{ chainTip.stale.height }}</a
             ></span
           >
-          <span class="badges">
+          <span class="badges" *ngIf="!history">
             <span class="type" [ngSwitch]="chainTip.status">
               <span
                 *ngSwitchCase="'headers-only'"
@@ -117,8 +211,10 @@
                   </ng-template>
                   <div
                     *ngIf="
-                      chainTip.stale?.extras?.minFee != null &&
-                        chainTip.stale?.extras?.maxFee != null;
+                      chainTip.stale?.extras?.minFee !== null &&
+                        chainTip.stale?.extras?.minFee !== undefined &&
+                        chainTip.stale?.extras?.maxFee !== null &&
+                        chainTip.stale?.extras?.maxFee !== undefined;
                       else emptyStaleBlockFeeSpan
                     "
                     class="fee-span"
@@ -170,13 +266,16 @@
               </div>
               <div
                 class="animated"
-                *ngIf="chainTip.stale?.extras?.pool != undefined"
+                *ngIf="
+                  chainTip.stale?.extras?.pool !== null &&
+                  chainTip.stale?.extras?.pool !== undefined
+                "
               >
                 <a
                   class="badge"
                   [class.miner-name]="
                     chainTip.stale.extras.pool.minerNames?.length > 1 &&
-                    chainTip.stale.extras.pool.minerNames[1] != ''
+                    chainTip.stale.extras.pool.minerNames[1] !== ''
                   "
                   [routerLink]="[
                     '/mining/pool/' + chainTip.stale.extras.pool.slug
@@ -186,7 +285,7 @@
                   <ng-container
                     *ngIf="
                       chainTip.stale.extras.pool.minerNames?.length > 1 &&
-                        chainTip.stale.extras.pool.minerNames[1] != '';
+                        chainTip.stale.extras.pool.minerNames[1] !== '';
                       else staleBlockCentralisedPool
                     "
                   >
@@ -208,9 +307,12 @@
               </div>
             </div>
 
-            <div class="vs-label">vs</div>
+            <div class="vs-label" aria-hidden="true">vs</div>
 
-            <div class="block-column canonical">
+            <div
+              class="block-column canonical"
+              *ngIf="chainTip.canonical; else missingCanonical"
+            >
               <div class="block-label" i18n="chain-tips.winning-block">
                 <span class="badge bg-success">Winning</span>
               </div>
@@ -240,8 +342,10 @@
                   </ng-template>
                   <div
                     *ngIf="
-                      chainTip.canonical?.extras?.minFee != null &&
-                        chainTip.canonical?.extras?.maxFee != null;
+                      chainTip.canonical?.extras?.minFee !== null &&
+                        chainTip.canonical?.extras?.minFee !== undefined &&
+                        chainTip.canonical?.extras?.maxFee !== null &&
+                        chainTip.canonical?.extras?.maxFee !== undefined;
                       else emptyCanonicalBlockFeeSpan
                     "
                     class="fee-span"
@@ -293,13 +397,16 @@
               </div>
               <div
                 class="animated"
-                *ngIf="chainTip.canonical?.extras?.pool != undefined"
+                *ngIf="
+                  chainTip.canonical?.extras?.pool !== null &&
+                  chainTip.canonical?.extras?.pool !== undefined
+                "
               >
                 <a
                   class="badge"
                   [class.miner-name]="
                     chainTip.canonical.extras.pool.minerNames?.length > 1 &&
-                    chainTip.canonical.extras.pool.minerNames[1] != ''
+                    chainTip.canonical.extras.pool.minerNames[1] !== ''
                   "
                   [routerLink]="[
                     '/mining/pool/' + chainTip.canonical.extras.pool.slug
@@ -309,7 +416,7 @@
                   <ng-container
                     *ngIf="
                       chainTip.canonical.extras.pool.minerNames?.length > 1 &&
-                        chainTip.canonical.extras.pool.minerNames[1] != '';
+                        chainTip.canonical.extras.pool.minerNames[1] !== '';
                       else canonicalBlockCentralisedPool
                     "
                   >
@@ -330,15 +437,86 @@
                 </a>
               </div>
             </div>
+            <ng-template #missingCanonical>
+              <p
+                class="missing-canonical"
+                i18n="chain-tips.canonical-unavailable"
+              >
+                Canonical block unavailable
+              </p>
+            </ng-template>
           </div>
+          @if (!history) {
+            @let overlap = getOverlap(chainTip);
+            @if (overlap || chainTip.resolvedBy) {
+              <div class="stale-details">
+                @if (overlap) {
+                  <section class="comparison-detail">
+                    <h3 i18n="chain-tips.shared-transactions">
+                      Shared transactions
+                    </h3>
+                    <div
+                      class="overlap-grid"
+                      aria-hidden="true"
+                      [style.grid-template-columns]="
+                        overlap.staleOnly +
+                        'fr ' +
+                        overlap.shared +
+                        'fr ' +
+                        overlap.winningOnly +
+                        'fr'
+                      "
+                    >
+                      <span class="stale-only"></span
+                      ><span class="shared"></span
+                      ><span class="winning-only"></span>
+                      <strong>{{
+                        overlap.sharedRatio | percent: "1.1-1"
+                      }}</strong>
+                    </div>
+                    <p class="overlap-caption" i18n="chain-tips.shared-count">
+                      {{ overlap.shared | number }} shared ·
+                      {{ overlap.staleOnly | number }} stale only ·
+                      {{ overlap.winningOnly | number }} winning only
+                    </p>
+                    <span
+                      class="visually-hidden"
+                      i18n="chain-tips.shared-percent"
+                      >{{ overlap.sharedRatio | percent: "1.1-1" }} of
+                      non-coinbase transactions are shared</span
+                    >
+                  </section>
+                }
+                @if (chainTip.resolvedBy; as winner) {
+                  <section class="comparison-detail">
+                    <h3 i18n="chain-tips.resolved-by">Resolved by</h3>
+                    <div class="resolution-block">
+                      <a [routerLink]="['/block/' + winner.id | relativeUrl]">{{
+                        winner.height
+                      }}</a>
+                      @if (winner.pool; as pool) {
+                        <app-mining-pool
+                          [slug]="pool.slug"
+                          [name]="pool.name"
+                        ></app-mining-pool>
+                      }
+                    </div>
+                    @let delta =
+                      winner.timestamp - chainTip.canonical.timestamp;
+                    <div
+                      class="overlap-caption"
+                      i18n="chain-tips.timestamp-delta"
+                    >
+                      Block timestamp difference: {{ delta > 0 ? "+" : ""
+                      }}{{ delta | number }} s
+                    </div>
+                  </section>
+                }
+              </div>
+            }
+          }
         </div>
       </div>
-
-      <div class="no-chain-tips" *ngIf="!chainTips?.length">
-        <p i18n="chain-tips.no-stale-blocks-yet">
-          This node hasn't seen any stale blocks yet!
-        </p>
-      </div>
-    </ng-container>
-  </div>
+    </div>
+  </ng-template>
 </div>

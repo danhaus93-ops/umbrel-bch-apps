@@ -1,5 +1,5 @@
 import config from '../../config';
-const bitcoin = require('../../rpc-api/index');
+import { Client } from '../../rpc-api';
 import { BitcoinRpcCredentials } from './bitcoin-api-abstract-factory';
 
 const nodeRpcCredentials: BitcoinRpcCredentials = {
@@ -11,4 +11,4 @@ const nodeRpcCredentials: BitcoinRpcCredentials = {
   cookie: config.CORE_RPC.COOKIE ? config.CORE_RPC.COOKIE_PATH : undefined,
 };
 
-export default new bitcoin.Client(nodeRpcCredentials);
+export default new Client(nodeRpcCredentials);
