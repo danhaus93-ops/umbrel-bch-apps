@@ -7,13 +7,17 @@ on:
     paths:
       - 'bch-explorer/**'
       - '.github/workflows/build-explorer.yml'
-  # Pull requests: build the amd64 images from the change and start them
-  # (scripts/smoke_explorer.sh); nothing is pushed.
+  # Pull requests, and a run by hand on any other branch (the nightly check's):
+  # build the amd64 images from the change, start them (scripts/smoke_explorer.sh),
+  # and take a real chain from the version users have to them
+  # (tests/explorer/test_explorer.py); nothing is pushed.
   pull_request:
     paths:
       - 'bch-explorer/**'
       - '.github/workflows/build-explorer.yml'
       - 'scripts/smoke_explorer.sh'
+      - 'tests/explorer/**'
+      - 'pools-v2.json'
 
 permissions:
   contents: read
@@ -21,7 +25,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -68,12 +72,14 @@ jobs:
             ghcr.io/danhaus93-ops/bch-explorer-backend:${{ github.sha }}
 
   test:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    if: github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }         # the test reads master's list of pools: what users have now
       - uses: docker/setup-buildx-action@v3
       - name: Assemble build contexts
         working-directory: bch-explorer
@@ -108,5 +114,39 @@ jobs:
           set -euo pipefail
           pinned() { grep -oE "image: *ghcr.io/danhaus93-ops/$1:[^ ]+" sslabs-bch-explorer/docker-compose.yml | head -1 | sed 's/^image: *//'; }
           bash scripts/smoke_explorer.sh "$(pinned bch-explorer-backend)" "$(pinned bch-explorer-frontend)"
-      - name: The images built from this change start, on Node.js 24.24.0 or newer
-        run: bash scripts/smoke_explorer.sh test/bch-explorer-backend:amd64 test/bch-explorer-frontend:amd64 24.24.0
+      - name: The images built from this change start, on Node.js 26.15.0 or newer
+        run: bash scripts/smoke_explorer.sh test/bch-explorer-backend:amd64 test/bch-explorer-frontend:amd64 26.15.0
+      - run: pip install playwright pillow
+      # An update as users get it, on a chain with pools, payments and a CashToken: the
+      # community app's database, then the App Store app's (an older MariaDB 11.8)
+      - name: From the version users have to this one, with a real node
+        run: |
+          set -euo pipefail
+          pinned() { git show origin/master:sslabs-bch-explorer/docker-compose.yml | grep -oE "image: *ghcr.io/danhaus93-ops/$1:[^ ]+" | head -1 | sed 's/^image: *//'; }
+          python3 -u tests/explorer/test_explorer.py --backend test/bch-explorer-backend:amd64 --frontend test/bch-explorer-frontend:amd64 \
+            --old-backend "$(pinned bch-explorer-backend)" --old-frontend "$(pinned bch-explorer-frontend)" --shots "$RUNNER_TEMP/shots"
+      - name: The same on the App Store app's database
+        run: |
+          set -euo pipefail
+          pinned() { git show origin/master:sslabs-bch-explorer/docker-compose.yml | grep -oE "image: *ghcr.io/danhaus93-ops/$1:[^ ]+" | head -1 | sed 's/^image: *//'; }
+          python3 -u tests/explorer/test_explorer.py --backend test/bch-explorer-backend:amd64 --frontend test/bch-explorer-frontend:amd64 --old-backend "$(pinned bch-explorer-backend)" \
+            --old-db mariadb:11.8.2@sha256:2bcbaec92bd9d4f6591bc8103d3a8e6d0512ee2235506e47a2e129d190444405 --old-takes-list --db mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: explorer-pages, path: '${{ runner.temp }}/shots', if-no-files-found: ignore }
+      - name: Pictures (for looking at them in the log)
+        if: always()
+        run: |
+          python3 - "$RUNNER_TEMP/shots" <<'PY'
+          import base64, glob, io, sys, os
+          from PIL import Image
+          for dev, wide, cols in (('phone', 300, 5), ('computer', 620, 3)):
+              for label in ('now', 'before'):
+                  fs = [f for f in (f'{sys.argv[1]}/{label}-{n}-{dev}.png' for n in ('dashboard', 'blocks', 'block', 'tx', 'token', 'mining', 'pool', 'about', 'address')) if os.path.exists(f)]
+                  if not fs: continue
+                  ims = [Image.open(f).convert('RGB') for f in fs]; ims = [i.resize((wide, i.height * wide // i.width)) for i in ims]; ims = [i.crop((0, 0, wide, min(i.height, 760 if dev == 'phone' else 400))) for i in ims]
+                  h = max(i.height for i in ims); rows = -(-len(ims) // cols); S = Image.new('RGB', (wide * cols, h * rows), '#333')
+                  for k, i in enumerate(ims): S.paste(i, ((k % cols) * wide, (k // cols) * h))
+                  b = io.BytesIO(); S.save(b, 'JPEG', quality=74); t = base64.b64encode(b.getvalue()).decode()
+                  for k in range(0, len(t), 3000): print(f'PIC {label}-{dev} {t[k:k + 3000]}')
+          PY
