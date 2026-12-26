@@ -132,8 +132,8 @@ BLOCKS = 'SELECT height, hash, tx_count, size, fees, reward, HEX(coinbase_raw) F
 OWNERS = 'SELECT p.name, p.unique_id, COUNT(*) FROM blocks b JOIN pools p ON p.id = b.pool_id WHERE b.stale = 0 GROUP BY p.name, p.unique_id ORDER BY p.name'
 
 
-def indexed(height, secs):
-    until(f'the blocks up to {height} are indexed', lambda: int(sql('SELECT COUNT(*) FROM blocks WHERE stale = 0')[0][0]) >= height + 1, secs, 2)
+def indexed(height, secs):                                         # every block after the first one of all
+    until(f'the blocks up to {height} are indexed', lambda: int(sql('SELECT COUNT(*) FROM blocks WHERE stale = 0')[0][0]) >= height, secs, 2)
 
 
 def pages(frontend, label, look, block, txs, addr, pool):
@@ -215,7 +215,7 @@ try:
         r = subprocess.run(['git', '-C', ROOT, 'show', 'origin/master:pools-v2.json'], capture_output=True, text=True); pools_list(r.stdout or new_list)
         backend(A.old_backend); until('the old backend serves its API', lambda: api('/backend-info')['version'], 180)
         indexed(tip(), 240); time.sleep(8)
-        before = sql(BLOCKS); check('it indexed the whole chain', len(before) == tip() + 1, len(before)); owners = {r[0]: (int(r[1]), int(r[2])) for r in sql(OWNERS)}
+        before = sql(BLOCKS); check('it indexed the whole chain', len(before) == tip(), len(before)); owners = {r[0]: (int(r[1]), int(r[2])) for r in sql(OWNERS)}
         check("LoneStrike Cash's five blocks are its own", owners.get('LoneStrike Cash', (0, 0))[1] == 5, owners); print('  ', owners)
         was = int(sql("SELECT number FROM state WHERE name = 'schema_version'")[0][0]); print('   database version', was)
         if A.old_takes_list:

@@ -91,9 +91,10 @@ jobs:
           file: ./bch-explorer/frontend/Dockerfile
           platforms: linux/amd64
           load: true
-          build-args: |
-            commitHash=${{ github.sha }}
+          build-args: commitHash=test          # the same for every commit, so that unchanged layers come from the cache
           tags: test/bch-explorer-frontend:amd64
+          cache-from: type=gha,scope=explorer-frontend
+          cache-to: type=gha,scope=explorer-frontend,mode=max
       - name: Build the backend (amd64)
         uses: docker/build-push-action@v5
         with:
@@ -104,9 +105,10 @@ jobs:
             rustgbt=./bch-explorer/rust
           platforms: linux/amd64
           load: true
-          build-args: |
-            commitHash=${{ github.sha }}
+          build-args: commitHash=test
           tags: test/bch-explorer-backend:amd64
+          cache-from: type=gha,scope=explorer-backend
+          cache-to: type=gha,scope=explorer-backend,mode=max
       # The same check on what the store app pins now, so a failure below is the
       # change's and not the check's
       - name: Baseline - the images the store app pins now start
