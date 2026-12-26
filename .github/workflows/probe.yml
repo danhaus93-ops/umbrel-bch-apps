@@ -1,0 +1,23 @@
+name: Probe
+on:
+  push:
+    branches: ['probe-digests']
+permissions:
+  contents: read
+jobs:
+  digests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'PY'
+          import sys, re
+          sys.path.insert(0, '.github/upstream')
+          import check
+          key = lambda v: [int(x) for x in re.findall(r'\d+', v)]
+          for image, pat in (('docker.io/library/node', r'^(26\.\d+\.\d+)-trixie$'), ('docker.io/library/node', r'^(26\.\d+\.\d+)-trixie-slim$'), ('docker.io/library/nginx', r'^(1\.\d+\.\d+)-alpine$'),
+                             ('docker.io/library/mariadb', r'^(11\.4\.\d+)$'), ('docker.io/library/mariadb', r'^(11\.8\.\d+)$'), ('docker.io/library/rust', r'^(1\.100\.\d+)-trixie$')):
+              tags = check.image_tags(image, pat); best = sorted(tags, key=key)[-3:]
+              for v in best:
+                  t = tags[v][0]; print(image, t, check.image_digest(image, t), flush=True)
+          PY
