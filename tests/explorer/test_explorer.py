@@ -2,7 +2,7 @@
 """BCH Explorer with a real node and a real Fulcrum, on a chain of its own (regtest).
 
   1. The version users have (--old-backend, the image the store app pins) indexes the
-     chain into the app's MariaDB, as the app does: the last 11,000 of 130,900 blocks (the
+     chain into the app's MariaDB, as the app does: the last 11,000 of 141,700 blocks (the
      explorer doesn't look again who mined a block before 130,635, so a short chain won't
      do), with mining pools' names in the coinbase, payments, an OP_RETURN and a CashToken.
   2. The new version (--backend) starts on that same database and cache, as an update
@@ -92,7 +92,7 @@ def history(path, blocks, who, script):
     """The chain up to `blocks`, as a file the node reads at its start: ten minutes a block, up to a day ago. The first 120 pay `script`."""
     prev, t, out = bytes.fromhex('0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206')[::-1], int(time.time()) - 86400 - blocks * 600, open(path, 'wb')
     for h in range(1, blocks + 1):
-        cb = coinbase(h, who(h), 50 * 10 ** 8 >> min(h // 150, 63), script if h <= 120 else b'\x51'); head = struct.pack('<i', 0x20000000) + prev + sha(cb) + struct.pack('<II', t + h * 600 + (h * 7919) % 500, 0x207fffff); n = 0
+        cb = coinbase(h, who(h), 50 * 10 ** 8 >> min(h // 150, 63), script if h <= 120 else b'\x76\xa9\x14' + hashlib.sha256(who(h).encode()).digest()[:20] + b'\x88\xac'); head = struct.pack('<i', 0x20000000) + prev + sha(cb) + struct.pack('<II', t + h * 600 + (h * 7919) % 500, 0x207fffff); n = 0
         while True:
             x = sha(head + struct.pack('<I', n))
             if x[31] < 0x7f: break                                  # regtest: every other one will do
@@ -214,7 +214,7 @@ try:
     d('network', 'create', NET)
     for x in ('cache', 'pools'): os.makedirs(f'{W}/{x}'); os.chmod(f'{W}/{x}', 0o777)
     print('node      ', NODE); print('fulcrum   ', FULCRUM); print('database  ', DB_IMAGE, f'(before: {A.old_db})' if A.old_db else ''); print('backend   ', A.backend, f'(before: {A.old_backend})' if A.old_backend else '')
-    t0 = time.time(); HIGH = 130900; KEY = bytes.fromhex('76a914751e76e8199196d454941c45d1b3a323f1433bd688ac')      # what the private key 1 can spend
+    t0 = time.time(); HIGH = 141700; KEY = bytes.fromhex('76a914751e76e8199196d454941c45d1b3a323f1433bd688ac')      # what the private key 1 can spend
     # a day's miners, about as they are: most blocks by the large pools, some by ones the old list does not know
     big = ['/ViaBTC/Mined by test/', 'Mined by AntPool1234', '/F2Pool/', 'Mining-Dutch', '/just a miner/', '/ViaBTC/Mined by test/']
     who = lambda h: '/LoneStrike Cash/' if h % 400 == 7 else 'SoloFury BCH' if h % 500 == 9 else '/DwarfMiner/' if h % 900 == 11 else '/Fully_Electric/' if h % 1100 == 13 else big[(h * 2654435761 >> 7) % len(big)]
