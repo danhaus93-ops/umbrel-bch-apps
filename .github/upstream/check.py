@@ -126,7 +126,7 @@ def look(watch, root=ROOT, say=print):
                 is_commit = bool(re.fullmatch(r'[0-9a-f]{7,40}', have))
                 if not is_commit and number(newest) <= number(have):
                     say(f"  {e['name']}: {have} is the newest"); continue
-                old = have if is_commit else all_.get(have, (None, None))[1]
+                old = have if is_commit else (all_.get(have) or all_.get(have + '.0') or (None, None))[1]
             else:
                 line = git('ls-remote', e['git'], f"refs/heads/{e['branch']}")
                 if not line:
