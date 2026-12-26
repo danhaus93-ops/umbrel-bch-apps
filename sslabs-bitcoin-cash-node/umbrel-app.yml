@@ -6,7 +6,7 @@ implements:
   - bitcoin-cash-node
 category: networking
 name: Bitcoin Cash Node
-version: "29.1.52"
+version: "29.1.53"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bitcoin-cash-node/icon.svg
 tagline: Run your own Bitcoin Cash full node (BCHN)
 description: >-
@@ -27,6 +27,16 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
+  29.1.53: Tor is up to date. The node now runs on Tor 0.4.9.14 instead of
+  0.4.9.11, a security release that the Tor Project asks everybody to install:
+  it fixes several serious problems for those who use Tor to reach others and
+  for .onion addresses. Nothing changes in how you use the app, and your
+  settings and your .onion address stay the same.
+
+
+  The update restarts the node.
+
+
   29.1.52: Other nodes find yours again after your internet address changes.
   The node kept giving out the address it had when it last started. After your
   provider gave the line a new one, nobody came in, even with port 8335 open

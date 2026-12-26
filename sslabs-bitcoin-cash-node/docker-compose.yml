@@ -11,7 +11,7 @@ services:
     # authority list is stale, so dir servers answer 404 "Consensus not signed
     # by sufficient number of requested authorities" and Tor sticks at 30%.
     # Pinned by digest to the same image the official Umbrel apps ship.
-    image: ghcr.io/getumbrel/tor:0.4.9.11@sha256:e382b8629c0dfef6ceb396b062622d4e4e955b19d6f16b883fd2c0723ad5671a
+    image: ghcr.io/getumbrel/tor:0.4.9.14@sha256:7663d18fe37b3edd97c859aa36bb5eeaa328d86c57729db0433dff430e8abd8d
     # NO `user:` here. Upstream's apps run tor as 1000:1000 because their
     # data/tor was 1000-owned from first install. Ours was created by a root
     # tor container years ago, so adding a uid means tor cannot write its own
@@ -237,7 +237,7 @@ services:
       - bitcoind
     environment:
       PORT: 3000
-      APP_VERSION: v29.1.52
+      APP_VERSION: v29.1.53
       # bitcoind above starts through the storage-mode script, so the
       # dashboard may offer the Full/Pruned switch (it writes data/bitcoind/node-mode).
       STORAGE_MODE_SWITCH: "on"
