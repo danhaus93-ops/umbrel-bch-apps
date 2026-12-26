@@ -18,6 +18,9 @@ node test_sv2_api_restart_race.js
 # for the next pass), the 2-minute sweep spares a channel opened seconds ago,
 # and reading the log again counts nothing twice nor the last session's lines
 node test_sv2_log_reading.js
+# 1.5.33: the best share and the work of the week, for the race on Pulse: from Monday to
+# Monday, over a restart, a block's share included
+node test_sv2_week.js
 # 1.5.11: the SV1 pool's log is read where asicseer writes it (asicseer-pool.log):
 # its own effort for each SV1 block, at most the log's last 4 MB
 node test_sv1_pool_log.js

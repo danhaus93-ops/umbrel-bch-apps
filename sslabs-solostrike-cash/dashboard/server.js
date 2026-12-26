@@ -205,6 +205,21 @@ const sv2Closed = new Map();   // "client:channel" -> when the API saw it close 
 // starts over with the engine, which says so (the "boot" in /api/status).
 //   { w, a, r, b: totals, n: shares seen in the log, tries: [[n, ms, diff]],
 //     t0: when it started, last: its latest activity (ms) }
+// 1.5.33: the SV2 pool's part of a week, for the dashboard's "Luckiest Striker" race on Pulse, which
+// compares a pool's best share with the work it did since Monday, 0:00 UTC (danhaus93-solostrike:
+// api/src/week-luck.js). { w: which week, counted from the first Monday of 1970, b: best share, k: work },
+// this week's and the last one's, kept over a restart in workers_state.json
+const sv2Weeks = {};
+const sv2WeekOf = (ms) => Math.floor((ms - 345600000) / 604800000);
+function sv2Week(at, work, best) {
+  const w = sv2WeekOf(at), today = sv2WeekOf(Date.now());
+  for (const k of Object.keys(sv2Weeks)) if (Number(k) < today - 1) delete sv2Weeks[k];
+  if (!(w === today || w === today - 1) || !(work > 0 || best > 0)) return;
+  const x = sv2Weeks[w] || (sv2Weeks[w] = { w, b: 0, k: 0 });
+  if (work > 0) x.k += work;
+  if (best > x.b) x.b = best;
+}
+const sv2WeeksNow = () => { const w = sv2WeekOf(Date.now()); return { cur: sv2Weeks[w] || null, before: sv2Weeks[w - 1] || null }; };
 const SV2_TRIES_KEEP = 512, SV2_TALLY_KEEP = 200;
 const sv2Tally = {};
 // The channels whose blocks_found grew: { name, from, to (ms), n: how many
@@ -223,6 +238,7 @@ function sv2TallyFor(name, at) {
   return y;
 }
 function sv2Tallied(name, at, { w = 0, a = 0, r = 0 }) {
+  if (w > 0) sv2Week(at, w, 0);
   if (!name || !(w > 0 || a > 0 || r > 0)) return;
   const y = sv2TallyFor(name, at);
   if (w > 0) y.w += w;
@@ -261,6 +277,7 @@ function sv2Solved(name, n, from, to) {
 function sv2Unlogged(name, key, d, from, t) {
   if (!name || !(d > 0) || sv2State.shares.some((x) => x[2] === key && x[3] >= d * 0.999)) return;
   const y = sv2TallyFor(name, t), at = Math.max(from, y.t0);
+  sv2Week(at, 0, d);
   y.tries.push([++y.n, at, d]);
   if (y.tries.length > SV2_TRIES_KEEP) y.tries.shift();
   const p = sv2BestP[name];
@@ -272,7 +289,7 @@ function sv2WorkPoll(chans, t, closed) {
   // the log first, if a connection has a new best: its share's line may not have been read yet
   let read = false;
   const newBest = (name, key, d, from, blocks) => {
-    if (blocks > 0) return;                          // the share that solved a block, which its own record tells of
+    if (blocks > 0) { sv2Week(t, 0, d); return; }    // the share that solved a block, which its own record tells of
     if (!read) { read = true; try { sv2Ingest(); } catch (_) {} }
     sv2Unlogged(name, key, d, from, t);
   };
@@ -558,7 +575,7 @@ function workersSave() {
     const tmp = WORKERS_STATE_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify({ v: 1, at: Date.now(),
                                            channels: chans, mins: workerMins, names,
-                                           sv2work: { cov: sv2Cov, recs } }));
+                                           sv2work: { cov: sv2Cov, recs }, weeks: Object.values(sv2Weeks) }));
     fs.renameSync(tmp, WORKERS_STATE_FILE);
   } catch (_) {}
 }
@@ -573,6 +590,7 @@ function workersLoad() {
     // the new sequence numbers climbed past the old ones.
     for (const [k, m] of Object.entries(j.mins || {})) workerMins[k] = m;
     ringPrune();
+    for (const x of (Array.isArray(j.weeks) ? j.weeks : [])) if (x && Number.isInteger(x.w) && Number(x.k) >= 0 && Number(x.b) >= 0) sv2Weeks[x.w] = { w: x.w, b: Number(x.b), k: Number(x.k) };
     // 1.5.11: the live channels' names at the last save, for the channels the
     // log cannot name (standard ones) until the pool's API is read again --
     // dropped at any pool restart the log shows after that save (sv2Ingest)
@@ -1131,6 +1149,7 @@ function sv2Ingest() {
       ch.roundAcc = (ch.roundAcc || 0) + 1;
     }
     sv2State.shares.push([tsMs, work, cid, diff, seq]);
+    sv2Week(tsMs, 0, diff);
     if (diff > 0) {                                  // 1.5.19: for the rental card
       const y = sv2TallyFor(ch.name, tsMs);
       y.tries.push([++y.n, tsMs, diff]);
@@ -2234,6 +2253,7 @@ app.get('/api/status', async (_req, res) => {
       enabled: s2.enabled, workers: s2.workers, xn: readSv2Xn(),
       hashrate: (() => { const h = fmtHs(s2.hs); return h.val + ' ' + h.unit; })(),
       accepted: s2.accepted, rejected: s2.rejected, best: s2.best, bestBy: s2.bestBy,
+      weeks: sv2WeeksNow(),      // 1.5.33
     };
     if (s2.enabled || s2.workers) {
       out.poolUp = out.poolUp || s2.workers > 0;
