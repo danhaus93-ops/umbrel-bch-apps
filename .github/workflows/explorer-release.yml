@@ -7,7 +7,7 @@ name: The Explorer as users get it
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['sslabs-bch-explorer/**', '.github/workflows/explorer-release.yml']
+    paths: ['sslabs-bch-explorer/**', 'tests/explorer/**', '.github/workflows/explorer-release.yml']
 
 permissions:
   contents: read
@@ -52,3 +52,9 @@ jobs:
         run: |
           python3 -u tests/explorer/test_explorer.py --backend "$NEW_BACKEND" --frontend "$NEW_FRONTEND" \
             --old-backend "$OLD_BACKEND" --old-frontend "$OLD_FRONTEND" ${{ matrix.arch == 'arm64' && '--no-pages' || '--webkit' }}
+      # the App Store's listing has a MariaDB 11.8: from the one it had to the one this release brings
+      - name: The same on the App Store app's database
+        if: matrix.arch == 'amd64'
+        run: |
+          python3 -u tests/explorer/test_explorer.py --backend "$NEW_BACKEND" --frontend "$NEW_FRONTEND" --no-pages \
+            --old-backend "$OLD_BACKEND" --old-db mariadb:11.8.2@sha256:2bcbaec92bd9d4f6591bc8103d3a8e6d0512ee2235506e47a2e129d190444405 --db mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
