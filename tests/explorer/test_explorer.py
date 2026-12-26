@@ -145,12 +145,12 @@ def pages(frontend, label, look, block, txs, addr, pool):
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=A.chrome, args=['--no-sandbox'])
         for (w, h, dev) in ((390, 844, 'phone'), (1440, 900, 'computer')):
-            ctx = b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=1.5 if w < 500 else 1); away = set()
+            ctx = b.new_context(viewport={'width': w, 'height': h}, device_scale_factor=1.5 if w < 500 else 1); away = {}
             for name, path, says in (('dashboard', '/', str(tip())), ('blocks', '/blocks', str(tip())), ('block', f'/block/{block}', block[-6:]), ('tx', f'/tx/{txs["pay"]}', txs['pay'][:6]), ('token', f'/tx/{txs["token"]}', txs['token'][:6]),
                                      ('mining', '/mining', 'LoneStrike Cash'), ('pool', f'/mining/pool/{pool}', 'LoneStrike Cash'), ('about', '/about', 'AGPL'), ('address', f'/address/{addr}', '')):
                 pg = ctx.new_page(); errs, bad = [], []
                 pg.on('pageerror', lambda e: errs.append(str(e)[:300])); pg.on('response', lambda r: bad.append(f'{r.status} {r.url}') if r.status >= 500 else None)
-                pg.on('request', lambda r: away.add(re.sub(r'^(\w+://[^/]+).*', r'\1', r.url)) if not r.url.startswith((base, base.replace('http', 'ws'), 'data:', 'blob:')) else None)
+                pg.on('request', lambda r, name=name: away.setdefault(name, set()).add(re.sub(r'^(\w+://[^/]+).*', r'\1', r.url)) if not r.url.startswith((base, base.replace('http', 'ws'), 'data:', 'blob:')) else None)
                 pg.goto(base + path, wait_until='load')
                 try:
                     if says: pg.wait_for_function('(s) => document.body.innerText.includes(s)', arg=says, timeout=25000)
@@ -168,8 +168,9 @@ def pages(frontend, label, look, block, txs, addr, pool):
                     wide = pg.evaluate('document.documentElement.scrollWidth - innerWidth')
                     if w < 500 and name in ('dashboard', 'mining', 'about'): check(f'{dev}: the {name} page fits the screen', wide <= 1, wide)
                 pg.close()
-            if look: check(f'{dev}: nothing asked of other servers', not away, sorted(away))
-            else: print(f'  ({label}, {dev}: asked elsewhere: {sorted(away)})')
+            # a token's name and icon come from public registries (the app's description says so); nothing else does
+            print(f'  ({label}, {dev}: asked elsewhere: { {k: sorted(v) for k, v in away.items()} })')
+            if look: check(f'{dev}: nothing asked of other servers, except for a token\'s name', not set(away) - {'token'}, {k: sorted(v) for k, v in away.items()})
             ctx.close()
         b.close()
     stop('web')

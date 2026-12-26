@@ -3,7 +3,7 @@ name: Nightly update check
 # Every night: is there a newer version of anything the four apps are built
 # from? .github/upstream/watch.json lists what is watched (asicseer-pool, the
 # Stratum V2 pool, Bitcoin Cash Node, Umbrel's Tor, Fulcrum, BCH Explorer,
-# MariaDB, Node.js), check.py looks. A new version goes onto a branch of its
+# MariaDB, Node.js, nginx, Alpine), check.py looks. A new version goes onto a branch of its
 # own, with our changes on top, and our tests run on it; then one issue says
 # what is new and how that went. It is assigned to the owner, so it shows up on
 # his phone. Nothing is released here. The same check runs in
