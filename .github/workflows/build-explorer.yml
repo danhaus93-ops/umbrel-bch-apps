@@ -8,7 +8,7 @@ on:
       - 'bch-explorer/**'
       - '.github/workflows/build-explorer.yml'
   # Pull requests, and a run by hand on any other branch (the nightly check's):
-  # build the amd64 images from the change, start them (scripts/smoke_explorer.sh),
+  # build the images from the change, start them (scripts/smoke_explorer.sh),
   # and take a real chain from the version users have to them
   # (tests/explorer/test_explorer.py); nothing is pushed.
   pull_request:
@@ -73,10 +73,17 @@ jobs:
 
   test:
     if: github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    name: test (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }      # Raspberry Pi and the like; no Chrome there, so without the pages
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }         # the test reads master's list of pools: what users have now
@@ -84,18 +91,18 @@ jobs:
       - name: Assemble build contexts
         working-directory: bch-explorer
         run: bash ./assemble-contexts.sh
-      - name: Build the front end (amd64)
+      - name: Build the front end
         uses: docker/build-push-action@v5
         with:
           context: ./bch-explorer/frontend
           file: ./bch-explorer/frontend/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           load: true
           build-args: commitHash=test          # the same for every commit, so that unchanged layers come from the cache
-          tags: test/bch-explorer-frontend:amd64
-          cache-from: type=gha,scope=explorer-frontend
-          cache-to: type=gha,scope=explorer-frontend,mode=max
-      - name: Build the backend (amd64)
+          tags: test/bch-explorer-frontend:local
+          cache-from: type=gha,scope=explorer-frontend-${{ matrix.arch }}
+          cache-to: type=gha,scope=explorer-frontend-${{ matrix.arch }},mode=max
+      - name: Build the backend
         uses: docker/build-push-action@v5
         with:
           context: ./bch-explorer/backend
@@ -103,12 +110,12 @@ jobs:
           build-contexts: |
             backend=./bch-explorer/backend
             rustgbt=./bch-explorer/rust
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           load: true
           build-args: commitHash=test
-          tags: test/bch-explorer-backend:amd64
-          cache-from: type=gha,scope=explorer-backend
-          cache-to: type=gha,scope=explorer-backend,mode=max
+          tags: test/bch-explorer-backend:local
+          cache-from: type=gha,scope=explorer-backend-${{ matrix.arch }}
+          cache-to: type=gha,scope=explorer-backend-${{ matrix.arch }},mode=max
       # The same check on what the store app pins now, so a failure below is the
       # change's and not the check's
       - name: Baseline - the images the store app pins now start
@@ -117,7 +124,7 @@ jobs:
           pinned() { grep -oE "image: *ghcr.io/danhaus93-ops/$1:[^ ]+" sslabs-bch-explorer/docker-compose.yml | head -1 | sed 's/^image: *//'; }
           bash scripts/smoke_explorer.sh "$(pinned bch-explorer-backend)" "$(pinned bch-explorer-frontend)"
       - name: The images built from this change start, on Node.js 26.15.0 or newer
-        run: bash scripts/smoke_explorer.sh test/bch-explorer-backend:amd64 test/bch-explorer-frontend:amd64 26.15.0
+        run: bash scripts/smoke_explorer.sh test/bch-explorer-backend:local test/bch-explorer-frontend:local 26.15.0
       - run: pip install playwright pillow
       # An update as users get it, on a chain with pools, payments and a CashToken: the
       # community app's database, then the App Store app's (an older MariaDB 11.8)
@@ -125,19 +132,20 @@ jobs:
         run: |
           set -euo pipefail
           pinned() { git show origin/master:sslabs-bch-explorer/docker-compose.yml | grep -oE "image: *ghcr.io/danhaus93-ops/$1:[^ ]+" | head -1 | sed 's/^image: *//'; }
-          python3 -u tests/explorer/test_explorer.py --backend test/bch-explorer-backend:amd64 --frontend test/bch-explorer-frontend:amd64 \
-            --old-backend "$(pinned bch-explorer-backend)" --old-frontend "$(pinned bch-explorer-frontend)" --shots "$RUNNER_TEMP/shots"
+          python3 -u tests/explorer/test_explorer.py --backend test/bch-explorer-backend:local --frontend test/bch-explorer-frontend:local \
+            --old-backend "$(pinned bch-explorer-backend)" --old-frontend "$(pinned bch-explorer-frontend)" --shots "$RUNNER_TEMP/shots" ${{ matrix.arch == 'arm64' && '--no-pages' || '' }}
       - name: The same on the App Store app's database
+        if: matrix.arch == 'amd64'
         run: |
           set -euo pipefail
           pinned() { git show origin/master:sslabs-bch-explorer/docker-compose.yml | grep -oE "image: *ghcr.io/danhaus93-ops/$1:[^ ]+" | head -1 | sed 's/^image: *//'; }
-          python3 -u tests/explorer/test_explorer.py --backend test/bch-explorer-backend:amd64 --frontend test/bch-explorer-frontend:amd64 --old-backend "$(pinned bch-explorer-backend)" \
+          python3 -u tests/explorer/test_explorer.py --backend test/bch-explorer-backend:local --frontend test/bch-explorer-frontend:local --old-backend "$(pinned bch-explorer-backend)" \
             --old-db mariadb:11.8.2@sha256:2bcbaec92bd9d4f6591bc8103d3a8e6d0512ee2235506e47a2e129d190444405 --old-takes-list --db mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.arch == 'amd64'
         with: { name: explorer-pages, path: '${{ runner.temp }}/shots', if-no-files-found: ignore }
       - name: Pictures (for looking at them in the log)
-        if: always()
+        if: always() && matrix.arch == 'amd64'
         run: |
           python3 - "$RUNNER_TEMP/shots" <<'PY'
           import base64, glob, io, sys, os
@@ -152,3 +160,39 @@ jobs:
                   b = io.BytesIO(); S.save(b, 'JPEG', quality=74); t = base64.b64encode(b.getvalue()).decode()
                   for k in range(0, len(t), 3000): print(f'PIC {label}-{dev} {t[k:k + 3000]}')
           PY
+
+  # What `build` does on master, without the push: both processors on one machine, the
+  # other one emulated. It is slow, and has its own ways to fail.
+  both:
+    if: github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main'
+    name: the release build, nothing pushed
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Assemble build contexts
+        working-directory: bch-explorer
+        run: bash ./assemble-contexts.sh
+      - name: The front end, for both
+        uses: docker/build-push-action@v5
+        with:
+          context: ./bch-explorer/frontend
+          file: ./bch-explorer/frontend/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false
+          build-args: commitHash=test
+      - name: The backend, for both
+        uses: docker/build-push-action@v5
+        with:
+          context: ./bch-explorer/backend
+          file: ./bch-explorer/backend/Dockerfile
+          build-contexts: |
+            backend=./bch-explorer/backend
+            rustgbt=./bch-explorer/rust
+          platforms: linux/amd64,linux/arm64
+          push: false
+          build-args: commitHash=test

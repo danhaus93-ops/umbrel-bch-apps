@@ -24,6 +24,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--backend', required=True); ap.add_argument('--frontend', required=True)
 ap.add_argument('--old-backend', default=''); ap.add_argument('--old-frontend', default='')
 ap.add_argument('--db', default=''); ap.add_argument('--old-db', default='')
+ap.add_argument('--no-pages', action='store_true', help='without Chrome')
 ap.add_argument('--old-takes-list', action='store_true', help='the old version reads the new list of pools first, as it does within a week')
 ap.add_argument('--shots', default=''); ap.add_argument('--chrome', default='/usr/bin/google-chrome')
 A = ap.parse_args()
@@ -179,6 +180,7 @@ def indexed(height, secs):                                         # the last 11
 
 def pages(frontend, label, look, block, txs, addr, pool):
     """The front end's pages, in Chrome: pictures, and what goes wrong on them."""
+    if A.no_pages: return
     from playwright.sync_api import sync_playwright
     start('web', frontend, 'nginx', '-g', 'daemon off;', opts=('--user', '1000:1000', '-p', '127.0.0.1:28080:8080', '-e', 'FRONTEND_HTTP_PORT=8080', '-e', f'BACKEND_MAINNET_HTTP_HOST={TAG}-api', '-e', 'BACKEND_MAINNET_HTTP_PORT=8999', '-e', 'MAINNET_ENABLED=true'))
     base = 'http://127.0.0.1:28080'

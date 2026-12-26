@@ -3,7 +3,8 @@
 # (its registry can't be reached from GitHub).
 # Node.js 26.15.1: newer than the December 9 2026 security release (26.15.0; upstream's
 # 26.13.1 is older), pinned by digest
-FROM node:26.15.1-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21 AS builder
+# (built on the machine's own processor: the web page is the same for all of them)
+FROM --platform=$BUILDPLATFORM node:26.15.1-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21 AS builder
 
 ARG commitHash
 ENV DOCKER_COMMIT_HASH=${commitHash}
