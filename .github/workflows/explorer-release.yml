@@ -1,0 +1,54 @@
+name: The Explorer as users get it
+
+# When the Explorer's version changes: the very images its compose file pins, pulled without
+# a login as an Umbrel pulls them, on both processors. They start on an empty database, and
+# they go on from the data of the release before. build-explorer.yml tests a change before it
+# is built for release; these are the builds that came out of it.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['sslabs-bch-explorer/**', '.github/workflows/explorer-release.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  published:
+    name: published (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }      # no Chrome there, so without the pages
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: This release's images, and those of the one before
+        run: |
+          set -euo pipefail
+          F=sslabs-bch-explorer; version() { git show "$1:$F/umbrel-app.yml" | sed -n 's/^version: "\(.*\)"$/\1/p'; }
+          pinned() { git show "$1:$F/docker-compose.yml" | sed -n "s#^ *image: *\(ghcr.io/danhaus93-ops/$2:[^ ]*\)#\1#p" | head -1; }
+          now=$(version HEAD); before=; old=
+          for c in $(git log --format=%H -- $F/umbrel-app.yml); do      # the commit that brought the version before this one
+            v=$(version $c); [ "$v" = "$now" ] && continue
+            [ -z "$before" ] && before=$v
+            [ "$v" = "$before" ] && old=$c || break
+          done
+          echo "$now, and before it $before (${old:0:8})"
+          for x in backend frontend; do
+            n=$(pinned HEAD bch-explorer-$x); o=$(pinned $old bch-explorer-$x); test -n "$n" -a -n "$o" -a "$n" != "$o"
+            echo "  $x: $n"; echo "    before: $o"; echo "NEW_${x^^}=$n" >> "$GITHUB_ENV"; echo "OLD_${x^^}=$o" >> "$GITHUB_ENV"
+          done
+      - name: A fresh install starts
+        run: bash scripts/smoke_explorer.sh "$NEW_BACKEND" "$NEW_FRONTEND" 26.15.0
+      - run: pip install playwright pillow
+      - name: Safari's engine
+        if: matrix.arch == 'amd64'
+        run: playwright install --with-deps webkit
+      - name: An update from the release before, with a real node
+        run: |
+          python3 -u tests/explorer/test_explorer.py --backend "$NEW_BACKEND" --frontend "$NEW_FRONTEND" \
+            --old-backend "$OLD_BACKEND" --old-frontend "$OLD_FRONTEND" ${{ matrix.arch == 'arm64' && '--no-pages' || '--webkit' }}
