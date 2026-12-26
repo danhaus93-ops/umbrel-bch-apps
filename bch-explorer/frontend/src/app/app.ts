@@ -11,6 +11,7 @@ import { Router, NavigationEnd } from '@angular/router';
 import { StateService } from '@app/services/state.service';
 import { NgbTooltipConfig } from '@ng-bootstrap/ng-bootstrap';
 import { SeoService } from '@app/services/seo.service';
+import { ThemeService } from '@app/services/theme.service';
 
 @Component({
   selector: 'app-root',
@@ -26,6 +27,10 @@ export class App implements OnInit {
     private seoService: SeoService,
     private location: Location,
     tooltipConfig: NgbTooltipConfig,
+    // The theme service puts the LoneStrike look on when it starts. With no theme
+    // selector in our footer, only pages that draw blocks or fees started it: an
+    // address opened from a link stayed dark blue.
+    readonly themeService: ThemeService,
     @Inject(LOCALE_ID) private locale: string
   ) {
     if (

@@ -89,15 +89,23 @@ def coinbase(h, name, value, script):
 
 
 def history(path, blocks, who, script):
-    """The chain up to `blocks`, as a file the node reads at its start: ten minutes a block, up to a day ago. The first 120 pay `script`."""
+    """The chain up to `blocks`, as a file the node reads at its start: ten minutes a block, up to a day ago. Its first
+    coins go to `script`. Every block after #120 carries a payment, passed on from one to the next: regtest's reward
+    has halved to nothing by #9600, and the explorer names no pool for a coinbase that pays nothing, so it needs the fee."""
     prev, t, out = bytes.fromhex('0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206')[::-1], int(time.time()) - 86400 - blocks * 600, open(path, 'wb')
+    coin, left = None, 50 * 10 ** 8                                # anyone may spend it (OP_1): no signatures to make
     for h in range(1, blocks + 1):
-        cb = coinbase(h, who(h), 50 * 10 ** 8 >> min(h // 150, 63), script if h <= 120 else b'\x76\xa9\x14' + hashlib.sha256(who(h).encode()).digest()[:20] + b'\x88\xac'); head = struct.pack('<i', 0x20000000) + prev + sha(cb) + struct.pack('<II', t + h * 600 + (h * 7919) % 500, 0x207fffff); n = 0
+        fee, more = 400 + (h * 7919) % 1500 if h > 120 else 0, b''
+        if fee:
+            left -= fee; more = struct.pack('<i', 2) + b'\x01' + coin + b'\x00' * 4 + b'\x00' + b'\xff' * 4 + b'\x02' + struct.pack('<q', left) + b'\x01\x51' + b'\x00' * 8 + b'\x2a\x6a\x28' + os.urandom(40) + b'\x00' * 4; coin = sha(more)
+        pays = b'\x51' if h == 1 else script if h <= 120 else b'\x76\xa9\x14' + hashlib.sha256(who(h).encode()).digest()[:20] + b'\x88\xac'
+        cb = coinbase(h, who(h), (50 * 10 ** 8 >> min(h // 150, 63)) + fee, pays); coin = coin or sha(cb)
+        head = struct.pack('<i', 0x20000000) + prev + (sha(sha(cb) + coin) if fee else sha(cb)) + struct.pack('<II', t + h * 600 + (h * 7919) % 500, 0x207fffff); n = 0
         while True:
             x = sha(head + struct.pack('<I', n))
             if x[31] < 0x7f: break                                  # regtest: every other one will do
             n += 1
-        block = head + struct.pack('<I', n) + b'\x01' + cb; out.write(bytes.fromhex('fabfb5da') + struct.pack('<I', len(block)) + block); prev = x
+        block = head + struct.pack('<I', n) + (b'\x02' if fee else b'\x01') + cb + more; out.write(bytes.fromhex('fabfb5da') + struct.pack('<I', len(block)) + block); prev = x
     out.close()
 
 
@@ -195,9 +203,9 @@ def pages(frontend, label, look, block, txs, addr, pool):
                 if look:
                     check(f'{dev}: the {name} page shows it', shown, pg.evaluate('document.body.innerText.slice(0, 300)'))
                     check(f'{dev}: the {name} page has no error', not errs and not bad, (errs[:3], bad[:3]))
-                    if name == 'dashboard':
+                    if name in ('dashboard', 'address'):           # the address page used to stay dark blue when it was the first one opened
                         bg = pg.evaluate("[getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(), getComputedStyle(document.body).backgroundColor, [...document.styleSheets].map((s) => s.href).filter((x) => /sslabs/.test(x || '')).length]")
-                        check(f'{dev}: in the LoneStrike look', bg[0] == '#06110c' and bg[2] == 1, bg)
+                        check(f'{dev}: the {name} page is in the LoneStrike look', bg[0] == '#06110c' and bg[2] == 1, bg)
                     wide = pg.evaluate('document.documentElement.scrollWidth - innerWidth')
                     if w < 500 and name in ('dashboard', 'mining', 'about'): check(f'{dev}: the {name} page fits the screen', wide <= 1, wide)
                 pg.close()
