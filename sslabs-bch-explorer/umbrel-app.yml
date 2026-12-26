@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bch-explorer
 category: networking
 name: Bitcoin Cash Explorer
-version: "3.11.30"
+version: "3.22.1"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bch-explorer/icon.svg
 tagline: A mempool-style block explorer for your own Bitcoin Cash node
 description: >-
@@ -24,6 +24,29 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
+  3.22.1: the newest BCH Explorer, with everything the project has built since
+  June. From now on the app has the same version number as the project.
+
+
+  Faster: pool rankings, blocks and addresses with a long history load without
+  going through all of it.
+
+
+  New: an address shows its activity as a strip of blocks. Blocks that lost the
+  race appear next to the chain, with what both had in common. Scripts can be
+  read byte by byte, and OP_RETURN shows its text. Charts have more ranges and
+  scales, and the Mining page knows 25 more pools by name. LoneStrike Cash is on
+  the project's own list of pools now.
+
+
+  Safer: the Explorer turns away requests it should not answer, and runs on
+  Node.js 26.15.1. A page that lost its connection catches up by itself.
+
+
+  The first start updates the database, which can take a few minutes. Your data
+  and settings stay.
+
+
   3.11.30: a Node.js security update. The Explorer is rebuilt on Node.js
   24.24.0, the December 9 security release, which fixes 17 vulnerabilities in
   Node.js, four of them rated high; its last build ran 24.18.0. Your settings
