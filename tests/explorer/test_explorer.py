@@ -181,7 +181,7 @@ try:
     d('network', 'create', NET)
     for x in ('cache', 'pools'): os.makedirs(f'{W}/{x}'); os.chmod(f'{W}/{x}', 0o777)
     print('node      ', NODE); print('fulcrum   ', FULCRUM); print('database  ', DB_IMAGE, f'(before: {A.old_db})' if A.old_db else ''); print('backend   ', A.backend, f'(before: {A.old_backend})' if A.old_backend else '')
-    start('node', NODE, '-regtest', '-datadir=/data', '-printtoconsole', '-server', '-txindex=1', '-rpcbind=0.0.0.0', '-rpcallowip=0.0.0.0/0', '-rpcuser=explorer', '-rpcpassword=test', '-fallbackfee=0.00001', '-listen=0', opts=('-p', '127.0.0.1:28443:18443', '--tmpfs', '/data:uid=1000,gid=1000'))
+    start('node', NODE, '-regtest', '-datadir=/data', '-printtoconsole', '-server', '-txindex=1', '-rpcbind=0.0.0.0', '-rpcallowip=0.0.0.0/0', '-rpcuser=explorer', '-rpcpassword=test', '-fallbackfee=0.00001', '-listen=0', '-allowunconnectedmining=1', opts=('-p', '127.0.0.1:28443:18443', '--tmpfs', '/data:uid=1000,gid=1000'))
     until('the node answers', lambda: rpc('getblockchaininfo'), 60)
     addr = rpc('getnewaddress'); info = rpc('validateaddress', addr); script = bytes.fromhex(info['scriptPubKey'])
     rpc('generatetoaddress', 120, addr)
