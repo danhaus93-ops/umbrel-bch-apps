@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.35"
+version: "1.5.36"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,89 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.36: Every strike in The Hunt is a real share now (LoneStrike 3.9.54).
+  Each bolt and each pickaxe hit is a share that landed, at the very moment
+  its sound is heard, whether it came over Stratum V1 or V2. Its difficulty
+  rises from where it struck: the better the share, the bigger the strike, and
+  a new best is gold. With many miners or a rental there are at most three
+  strikes a second, and the rest are counted on them: "+8". Before, the
+  strikes came by chance.
+
+
+  The rental cards show each share of the rental the same way, in every theme,
+  and it sounds like what you see: a Tesla coil in Make It Rain, where
+  lightning now strikes for a share only, the dial and the steel tumblers in
+  Crack the Vault, a pickaxe on iron in Tip the Scales, poker chips in Royal
+  Flush, cracking stone in Break the Seals. Your own miners' shares stay out
+  of there.
+
+
+  Pulse's globe comes closer: two fingers, a double tap, or the wheel on a
+  computer. It turns with your finger now, not against it. Pools in one place
+  are one light with their number, ×3, on the globe and on the wall's map, and
+  on the globe they come apart as you get closer.
+
+
+  Miners on Stratum V2 count everywhere. The sound of a share landing never
+  came for them, because their shares weren't in the pool's count. Now they
+  are, and the Share cards show them, too, with the refused ones and why. If
+  all your miners are on Stratum V2, that count starts with this update.
+
+
+  They were also missing from Umbrel's tile, which said 0 workers, and their
+  best share from your trophies, from Pulse's best difficulty and from the
+  Year in Review.
+
+
+  A miner that goes from one Stratum version to the other keeps its one row,
+  with its nickname and its picture, and is shown as on at once. Before, it
+  could be shown as off for an hour, or twice.
+
+
+  The network hashrate is always that of the last 7 days, with the last 24
+  hours in small print beside it. Before, the 24 hours took over when they
+  were far from the week.
+
+
+  Firepower's line stands up again after a rental, and its peak is right. On a
+  computer both went by the pool's own averages, which start over with every
+  update. Now your own miners set the height, on every page, and a rental is a
+  tower that goes out through the top, with how high it went beside it.
+
+
+  The last share counts by the second and starts over with every share.
+
+
+  The big pages fit every phone held sideways. A small phone shows the same
+  page as a large one, just smaller. The arrows and dots for the pages are in
+  the footer now, where they cover nothing, and the names of miners and pools
+  are written out.
+
+
+  Wall mode shows the day of the week and the date over the clock, and says
+  when a miner that hangs is being restarted. Every pool on Pulse is on the
+  map. Before, only the pools that share a location had a light. The ones that
+  don't share theirs stand at a spot of their own and are a little dimmer.
+
+
+  A miner's temperature has the same colors on the wall, in The Crew and on a
+  computer: green, light blue when it gets warm, amber from your warning on,
+  and red from your limit on. Before, warm was a green too, so a warm miner
+  looked like a cool one.
+
+
+  When you find a block, the party fills a wide screen, too: a computer, a
+  tablet or a phone held sideways. Before, its picture was small there.
+
+
+  The Trophy Room fills by itself if you open the page right after an update.
+  Before, it stayed empty until you loaded the page again. So did the list of
+  the Luckiest Striker after you joined Pulse from that card.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.35: Checked from top to bottom (LoneStrike 3.9.53). We went through
   every card, window and page of the app: every look, all 19 languages, from
   small phones to big screens. This update fixes what we found.
