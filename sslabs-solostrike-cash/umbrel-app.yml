@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.33"
+version: "1.5.34"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,34 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.34: Photos of 22 more miners, and your own (LoneStrike 3.9.52). Tap a
+  miner in The Crew, tap its picture, then the +. Take a photo with your phone
+  or choose one, and the app cuts the miner out of it by itself. The photo
+  stays on your node, and all your devices show it.
+
+
+  The Hammers, NerdAxe, NerdQX, Lucky Miner, Jingle Miner, Avalon Mini 3,
+  Braiins Mini Miner, FutureBit Apollo, Whatsminer, Antminer S9, S21 and a
+  slim one now look like themselves in The Crew, on the podium and on the
+  wall. The Lucky Miner, NerdQAxe, Bitaxe and Avalon Nano 3S come in more than
+  one color: pick yours from the same list. Rented hashrate is a whole mining
+  rack, in 3D.
+
+
+  Backups load again. One with some history in it was turned away as too
+  large, so Backup & Migrate only worked for a nearly new install.
+
+
+  Fixed on the way: on an iPhone, trophies you haven't won yet are dark now
+  (they all looked won), your block is green in Steampunk, too, and the lists
+  in Settings look like the rest of the app. The race can be read in every
+  look, a long name on the wall gets smaller before it is cut, and Greenback's
+  rental card has room at its foot.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.33: Trophies, a race, and a screen for your wall (LoneStrike 3.9.51).
   Your trophy room is open: twelve trophies, from your first share to your own
   block, and what you have already reached is on the shelf.
