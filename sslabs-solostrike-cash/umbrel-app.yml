@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.34"
+version: "1.5.35"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,32 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.35: Checked from top to bottom (LoneStrike 3.9.53). We went through
+  every card, window and page of the app: every look, all 19 languages, from
+  small phones to big screens. This update fixes what we found.
+
+
+  Words that were cut off or ended in dots, most of them in other languages,
+  are whole now. Small print is easier to read, and so is the warning you see
+  before you tune a miner.
+
+
+  On a computer, big rentals show as 70.5 P, not 70500.0 T, and small miners
+  no longer show as 0.0 T. The Escape key closes every window.
+
+
+  From now on, the Best Share and Workers charts keep their last 24 hours
+  through an update. Strike Velocity shows the same share rate everywhere.
+
+
+  Wall mode keeps the screen of an iPhone or iPad on. Before, it could go dark
+  after a while. The foot of the rental cards has more room beside the corners
+  in Greenback, The Vault, High Roller and Jade Temple.
+
+
+  The update restarts the pool. Your miners reconnect by themselves.
+
+
   1.5.34: Photos of 22 more miners, and your own (LoneStrike 3.9.52). Tap a
   miner in The Crew, tap its picture, then the +. Take a photo with your phone
   or choose one, and the app cuts the miner out of it by itself. The photo
