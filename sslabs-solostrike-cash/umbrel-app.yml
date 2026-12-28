@@ -119,6 +119,10 @@ releaseNotes: >-
   each miner's, too.
 
 
+  Pulse and wall mode say "Solo pools" now, because that is what all of them
+  are.
+
+
   1.5.37: The classic green theme has a new card for hashrate rentals, Break
   the Block (LoneStrike 3.9.55): a block of green crystal on a pedestal in a
   cavern. Every share of the rental is a blow of the pickaxe, and the better
