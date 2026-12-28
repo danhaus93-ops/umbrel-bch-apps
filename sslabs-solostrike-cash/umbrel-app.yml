@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.40"
+version: "1.5.41"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,19 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.41: Much less memory (LoneStrike 3.9.59). Both of LoneStrike Cash's
+  engines kept far more of the block templates than they need. The pool let
+  every one lie around twice for ten minutes, and the Stratum V2 bridge kept
+  its own copy of the same transactions for each of 64 templates. Now each is
+  there once: about a third of the memory for the pool, and a few MB instead of
+  up to 150 for the bridge.
+
+
+  The dashboard asks your node for a template once a minute and at every new
+  block, not every 15 seconds. The pool restarts once with this update, and
+  your miners connect again by themselves.
+
+
   1.5.40: Less memory (LoneStrike 3.9.58). The pool, its Stratum V2 bridge and
   the pool's own server held on to memory they no longer needed, a little more
   every day. They now give it back as soon as they are done with it. For this
