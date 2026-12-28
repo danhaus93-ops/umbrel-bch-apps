@@ -99,6 +99,10 @@ releaseNotes: >-
   up to 150 for the bridge.
 
 
+  Hashrate Stability on a phone held sideways: a long number no longer pushes
+  the word beside it under the frame.
+
+
   The dashboard asks your node for a template once a minute and at every new
   block, not every 15 seconds. The pool restarts once with this update, and
   your miners connect again by themselves.
