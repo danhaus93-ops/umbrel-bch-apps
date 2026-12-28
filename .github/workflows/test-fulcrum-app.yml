@@ -1,0 +1,37 @@
+name: Test Fulcrum app
+
+# Fulcrum (BCH) as users get it: the images its compose file pins, run the way umbrelOS runs them, on a real Bitcoin Cash
+# Node. First the released app makes its index, then this one goes on from its data, and a fresh install makes its own.
+# See tests/fulcrum/test_fulcrum_app.py.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'sslabs-fulcrum/**'
+      - 'tests/fulcrum/**'
+      - '.github/workflows/test-fulcrum-app.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-fulcrum-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Fulcrum, updated and new (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: The released app's compose file
+        run: git show origin/master:sslabs-fulcrum/docker-compose.yml > /tmp/old-compose.yml
+      - run: python3 -u tests/fulcrum/test_fulcrum_app.py --old-compose /tmp/old-compose.yml

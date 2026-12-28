@@ -6,6 +6,11 @@ services:
 
   # Writes fulcrum.conf into the data volume with this Umbrel's RPC login for
   # the Bitcoin Cash Node app (derived per device in exports.sh).
+  # 1.3.10: and the memory for its database (db_mem). The first sync is quicker
+  # with 1 GB. At the tip Fulcrum writes a few hundred transactions every ten
+  # minutes, and its own guide says that 256 MB works well there; the rest sat
+  # in memory unused, hundreds of MB of it. progress.txt says which it is: on the
+  # way Fulcrum reports every thousandth block (…000), at the tip the newest.
   init:
     image: alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     restart: "no"
@@ -18,6 +23,12 @@ services:
       - sh
       - -c
       - |
+        at=$$(cat /data/progress.txt 2>/dev/null || true)
+        case "$$at" in
+          ''|*[!0-9]*|*000) mem=1024 ;;
+          *) mem=256 ;;
+        esac
+        echo "[init] last block $${at:-none}: $$mem MB for the database"
         cat > /data/fulcrum.conf <<CONF
         datadir = /data
         bitcoind = sslabs-bitcoin-cash-node_bitcoind_1:8332
@@ -30,7 +41,7 @@ services:
         peering  = false
         announce = false
         stats = 0.0.0.0:8081
-        db_mem             = 1024
+        db_mem             = $${mem}
         db_max_open_files  = 200
         bitcoind_timeout   = 600
         bitcoind_clients   = 1
