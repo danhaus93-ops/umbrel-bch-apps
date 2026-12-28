@@ -261,6 +261,22 @@ def logs(name, tail=200):
     return r.stdout + r.stderr
 
 
+def arenas(maps):
+    """glibc's extra malloc arenas in a /proc/PID/maps. Each one reserves 64 MB on a 64 MB boundary: what it uses of it is
+    rw-p, the rest ---p. The boundary alone doesn't make one (1.5.41): the kernel puts any large block on a round address,
+    and a small program with one arena had a block of its own on such a boundary in 7 of 400 runs."""
+    size, at, found = 1 << 26, {}, []
+    for a, b, how in re.findall(r'^([0-9a-f]+)-([0-9a-f]+) (\S+) 00000000 00:00 0 *$', maps, re.M):
+        at[int(a, 16)] = (int(b, 16), how)
+    for a, (b, how) in at.items():
+        if a % size == 0 and how == 'rw-p':
+            while b < a + size and b in at:
+                b = at[b][0]
+            if b >= a + size:
+                found.append(hex(a))
+    return found
+
+
 def in_container(name, *cmd):
     return sh('docker', 'exec', name, *cmd, check=False, timeout=60)
 
@@ -402,8 +418,7 @@ def main():
               sorted(env) == ['MALLOC_ARENA_MAX=1', 'MALLOC_MMAP_THRESHOLD_=131072', 'MALLOC_TRIM_THRESHOLD_=131072'], env)
     maps = in_container(f'{APP}_pool_1', 'sh', '-c',
                         'for p in /proc/[0-9]*; do case "$(readlink $p/exe)" in */asicseer-pool) cat $p/maps;; esac; done').stdout
-    arenas = re.findall(r'^[0-9a-f]+[048c]000000-[0-9a-f]+ rw-p 00000000 00:00 0', maps, re.M)
-    check('the pool keeps to one malloc arena', '[heap]' in maps and not arenas, (len(maps), len(arenas)))
+    check('the pool keeps to one malloc arena', '[heap]' in maps and not arenas(maps), (len(maps), arenas(maps)))
     # 1.5.1: the header's ZMQ light hears the node's block broadcasts
     try:
         st = wait(lambda: (lambda s: s if (s.get('zmq') or {}).get('status') == 'live' else None)(state()), 60, 'the ZMQ light')

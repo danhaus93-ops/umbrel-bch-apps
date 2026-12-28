@@ -35,7 +35,7 @@ services:
         echo "[init-permissions] pool/config, sv2 and lonestrike are writable by the api"
 
   api:
-    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.58@sha256:2cbed46cf7fe34ff7289cbffb41c5fd4fc83f65416a31b4d1c252878728507c4
+    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.59@sha256:8c667ab5c392117eaef265847946ca887bdd2a3dbbfeb5a52246dcc7675f30d2
     restart: on-failure
     security_opt:
       - no-new-privileges:true
@@ -65,7 +65,7 @@ services:
     environment:
       NODE_ENV: production
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.40"
+      LS_APP_VERSION: "1.5.41"
       APP_PASSWORD: ${APP_PASSWORD}
       CONFIG_DIR: /app/config
       # asicseer-pool's logs, laid out like ckpool's
@@ -94,14 +94,14 @@ services:
       BITCOIN_ZMQ_HASHBLOCK: tcp://${APP_BITCOIN_CASH_NODE_NODE_IP}:${APP_BITCOIN_CASH_NODE_ZMQ_HASHBLOCK_PORT}
 
   ui:
-    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.58@sha256:92f60210c0a86286d6ba38b43e80ad00f5692b5e5c3851605b9eae2455cc343a
+    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.59@sha256:33d02141b0f60045042650029b203cdfb546da0cbb7729e22532d754d1c581f0
     restart: on-failure
     security_opt:
       - no-new-privileges:true
     environment:
       API_HOST: sslabs-solostrike-cash_api_1
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.40"
+      LS_APP_VERSION: "1.5.41"
     depends_on:
       - api
 
@@ -148,7 +148,7 @@ services:
       RPC_PORT: "${APP_BITCOIN_CASH_NODE_RPC_PORT}"
       RPC_USER: ${APP_BITCOIN_CASH_NODE_RPC_USER}
       RPC_PASS: ${APP_BITCOIN_CASH_NODE_RPC_PASS}
-      APP_VERSION: v1.5.40
+      APP_VERSION: v1.5.41
       # SV2 pool monitoring API, by container name (not a shared alias)
       SV2_MON_URL: http://sslabs-solostrike-cash_sv2-pool_1:9090
       # Settings password (GHSA-m3p8-h8vg-ffp2). umbrelOS shows it to the owner
