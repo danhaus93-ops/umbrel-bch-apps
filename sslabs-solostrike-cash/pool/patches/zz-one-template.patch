@@ -1,0 +1,44 @@
+Every block template once in memory (applied last; the "zz" keeps it there).
+
+The pool builds its work from the node's block template and then kept the
+template's json beside it (wb->json) for as long as that work lives, ten
+minutes: some twenty of them, several times the size of the transactions in
+them, which nothing reads again. It is now let go of as soon as the new job has
+gone out to the miners, so nothing waits for it.
+
+diff --git a/src/stratifier.c b/src/stratifier.c
+index 89e2922..4f593a5 100644
+--- a/src/stratifier.c
++++ b/src/stratifier.c
+@@ -2127,7 +2127,7 @@ static void get_lastswaphash_threadsafe(sdata_t *sdata, char outbuf[LastSwapHash
+  * are serialised. */
+ static void block_update(pool_t *ckp, int *prio)
+ {
+-    json_t *txn_array;
++    json_t *txn_array, *gbt_json = NULL;
+     sdata_t *sdata = ckp->sdata;
+     bool new_block = false;
+     int retries = 0;
+@@ -2165,6 +2165,13 @@ retry:
+      * for user generation transactions */
+     txns = wb_merkle_bin_txns(ckp, sdata, wb, txn_array, true);
+ 
++    /* LoneStrike Cash: all that is needed of the template is in the workbase
++     * now. Its json is several times larger, so don't keep it as well for as
++     * long as the workbase lives (10 minutes). It is freed after the
++     * broadcast, which it must not delay. */
++    gbt_json = wb->json;
++    wb->json = NULL;
++
+     generate_coinbase(ckp, wb);
+ 
+     add_base(ckp, sdata, wb, &new_block);
+@@ -2191,6 +2198,8 @@ retry:
+      * propagation. */
+     if (likely(txns))
+         update_txns(ckp, sdata, txns, true);
++    if (gbt_json)
++        json_decref(gbt_json);
+     /* Reset the update time to avoid stacked low priority notifies. Bring
+      * forward the next notify in case of a new block. */
+     mutex_lock(&sdata->update_time_lock);

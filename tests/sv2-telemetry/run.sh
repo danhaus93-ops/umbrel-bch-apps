@@ -78,6 +78,8 @@ python3 test_bridge_refresh_tip.py
 python3 test_bridge_zmq_tip.py
 # 1.5.11: one push at a time, and never back onto the block before
 python3 test_bridge_push_order.py
+# 1.5.41: the bridge keeps each transaction once, however many of its templates it is in
+python3 test_bridge_memory.py
 python3 test_rpc_login_fallback.py
 python3 test_pool_signature.py
 python3 test_extranonce2.py

@@ -622,16 +622,23 @@ if args.full:
         threading.Thread(target=reader, daemon=True).start()
         check('the pool authorizes the miner (difficulty set to 1)', auth is True, auth)
 
-        job, prevhash, coinb1, coinb2, branch, version, nbits, ntime = notify[:8]
         en1, en2size = sub[1], sub[2]
-        pb = bytes.fromhex(prevhash)
-        swapped = b''.join(pb[i:i + 4][::-1] for i in range(0, 32, 4))
-        hprev = swapped if swapped[::-1].hex() == genesis else pb[::-1]
-        check('the job builds on the genesis block', hprev[::-1].hex() == genesis, (prevhash, genesis))
-        target = (int(nbits, 16) & 0xffffff) << (8 * ((int(nbits, 16) >> 24) - 3))
+        def on_genesis(prevhash):         # the parent as it stands in a header, in either byte order
+            pb = bytes.fromhex(prevhash)
+            swapped = b''.join(pb[i:i + 4][::-1] for i in range(0, 32, 4))
+            return swapped if swapped[::-1].hex() == genesis else pb[::-1]
+        check('the job builds on the genesis block', on_genesis(notify[1])[::-1].hex() == genesis, (notify[1], genesis))
         threads = str(os.cpu_count() or 2)
         t0, found = time.time(), None
         for e2 in range(64):
+            # The pool forgets a job after ten minutes, and one run in fifty
+            # needs longer than that to find a solution: every round takes the
+            # newest job, like a miner does.
+            with lock:
+                notify = next((m['params'] for m in reversed(msgs) if m.get('method') == 'mining.notify'), notify)
+            job, prevhash, coinb1, coinb2, branch, version, nbits, ntime = notify[:8]
+            hprev = on_genesis(prevhash)
+            target = (int(nbits, 16) & 0xffffff) << (8 * ((int(nbits, 16) >> 24) - 3))
             en2 = e2.to_bytes(en2size, 'big').hex()
             cbtx = bytes.fromhex(coinb1 + en1 + en2 + coinb2)
             root = dsha(cbtx)
