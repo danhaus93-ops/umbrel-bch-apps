@@ -437,6 +437,17 @@ def main():
     check('and is let in with the payout address as its username', bool(auth and auth.get('result') is True), auth)
     sub, auth = stratum_login('worker_name')
     check('a bare worker name is turned away', not (auth and auth.get('result') is True), auth)
+    # 1.5.39: any name after the address will do, and what a phone's keyboard does to a pasted one is put right
+    bad = {}
+    for user in [f'{PAYOUT}.{n}' for n in ('Living Room', '1/2, left', 'Büro', '矿工🔥', 'NerdOCTAXE-γ', "it's \"mine\"", '<b>100%</b>', 'rig.1_a', '__proto__', 'x' * 150)] + [
+            f' {PAYOUT} ', f'{PAYOUT}.pasted\n', f'{PAYOUT} .blank', f'{PAYOUT}_line', PAYOUT.split(':')[-1] + '.no prefix']:
+        try:
+            auth = stratum_login(user)[1]
+        except Exception as e:  # noqa: BLE001
+            auth = repr(e)
+        if not (isinstance(auth, dict) and auth.get('result') is True):
+            bad[user] = auth
+    check('any name after the address is let in, whatever its letters', not bad, bad)
     # 1.5.19: a hashrate rental on the same port as everyone else starts at
     # 500,000, by its name or by NiceHash's software, and no home miner's
     # difficulty changes with one next to it (the app's range here starts at 64)

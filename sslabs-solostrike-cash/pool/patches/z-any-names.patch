@@ -1,0 +1,176 @@
+Any name will do (applied after the rental patches; the "z" keeps it last).
+
+What a miner is called is no reason to turn it away. The pool refused a slash
+anywhere in a worker's name, a name that made the whole longer than 127 bytes
+(24 Chinese letters after an address), and an address with a blank or a newline
+before or after it, which a phone's keyboard adds to what it pastes. A name in
+an old encoding (a byte that is no valid UTF-8) closed the connection.
+
+Now only the part before the dot has to be right, as it is the address that is
+paid and the name of a file. What follows may hold anything. Blanks around the
+name and before the dot go, control characters become blanks and broken bytes
+question marks, and a share is checked against the name as it was tidied. A
+miner without a valid address in front is still turned away: nobody would know
+whom it mines for. LoneStrike's engine has the same change (any-names.patch in
+danhaus93-ops/lonestrike-ckpool).
+
+diff --git a/src/connector.c b/src/connector.c
+index c84a93c..76f522f 100644
+--- a/src/connector.c
++++ b/src/connector.c
+@@ -544,7 +544,11 @@ reparse:
+         return false;
+     }
+ 
+-    if (!(val = json_loads(client->buf, JSON_DISABLE_EOF_CHECK, NULL))) {
++    /* LoneStrike Cash: a name in an old encoding is not a reason to turn a miner
++     * away, so what is no valid text is put right and read once more */
++    if (!(val = json_loads(client->buf, JSON_DISABLE_EOF_CHECK, NULL)) &&
++        (!repair_utf8(client->buf, buflen) ||
++         !(val = json_loads(client->buf, JSON_DISABLE_EOF_CHECK, NULL)))) {
+         char *buf = strdup("Invalid JSON, disconnecting\n");
+ 
+         LOGINFO("Client id %"PRId64" sent invalid json message %s", client->id, client->buf);
+diff --git a/src/libasicseerpool.c b/src/libasicseerpool.c
+index fb62b03..5cc3daa 100644
+--- a/src/libasicseerpool.c
++++ b/src/libasicseerpool.c
+@@ -1554,6 +1554,86 @@ bool b58tobin_safe(uchar *b58bin, const char *b58)
+     return true;
+ }
+ 
++/* The bytes a valid UTF-8 character at s has, 0 if there is none. */
++static int utf8_len(const unsigned char *s)
++{
++    uint32_t cp;
++    int i, more;
++
++    if (*s < 0x80)
++        return 1;
++    if (*s >= 0xc2 && *s <= 0xdf)
++        more = 1;
++    else if (*s >= 0xe0 && *s <= 0xef)
++        more = 2;
++    else if (*s >= 0xf0 && *s <= 0xf4)
++        more = 3;
++    else
++        return 0;
++    cp = *s & (0x3f >> more);
++    for (i = 1; i <= more; i++) {
++        /* Also ends at the terminating NUL */
++        if ((s[i] & 0xc0) != 0x80)
++            return 0;
++        cp = cp << 6 | (s[i] & 0x3f);
++    }
++    /* Overlong, a surrogate, or past the last character there is */
++    if ((more == 2 && (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff))) ||
++        (more == 3 && (cp < 0x10000 || cp > 0x10ffff)))
++        return 0;
++    return more + 1;
++}
++
++/* LoneStrike Cash: makes text valid UTF-8 with a question mark for every byte that is
++ * not, and says how many there were. It ends with a NUL or a newline. */
++int repair_utf8(char *text, size_t len)
++{
++    unsigned char *s = (unsigned char *)text, *end = s + len;
++    int bad = 0;
++
++    while (s < end) {
++        const int n = utf8_len(s);
++
++        if (!n) {
++            *s++ = '?';
++            bad++;
++        } else
++            s += n;
++    }
++    return bad;
++}
++
++/* LoneStrike Cash: any name will do. What can be wrong with one is put right here
++ * instead of turning the miner away: bytes that are not valid UTF-8 (the stats
++ * files could not be written with them) become question marks and control
++ * characters blanks, and the blanks around the name go, as do those between the
++ * address and the dot after it. A phone's keyboard adds them to what it pastes.
++ * In place, as the name never gets longer. */
++char *tidy_workername(char *name)
++{
++    size_t len = strlen(name), start = 0, user, blanks = 0, i;
++
++    repair_utf8(name, len);
++    for (i = 0; i < len; i++) {
++        if ((unsigned char)name[i] < 0x20 || name[i] == 0x7f)
++            name[i] = ' ';
++    }
++    while (len && name[len - 1] == ' ')
++        len--;
++    while (start < len && name[start] == ' ')
++        start++;
++    len -= start;
++    memmove(name, name + start, len);
++    name[len] = '\0';
++
++    user = strcspn(name, "._");
++    while (user < len && blanks < user && name[user - blanks - 1] == ' ')
++        blanks++;
++    if (blanks)
++        memmove(name + user - blanks, name + user, len - user + 1);
++    return name;
++}
++
+ /* Does a safe string comparison tolerating zero length and NULL strings */
+ int safecmp(const char *a, const char *b)
+ {
+diff --git a/src/libasicseerpool.h b/src/libasicseerpool.h
+index d6fd76c..e9c8062 100644
+--- a/src/libasicseerpool.h
++++ b/src/libasicseerpool.h
+@@ -605,6 +605,9 @@ char *http_base64(const char *src);
+ /* Does no checksum checks but returns false if the characters in b58 source are invalid, or if b58 is > 35 characters, true otherwise. */
+ bool b58tobin_safe(uchar *b58bin, const char *b58);
+ int safecmp(const char *a, const char *b);
++/* LoneStrike Cash: any name will do, see there */
++int repair_utf8(char *text, size_t len);
++char *tidy_workername(char *name);
+ int safecasecmp(const char *a, const char *b, int len); // pass len < 0 to compare all
+ bool cmdmatch(const char *buf, const char *cmd);
+ 
+diff --git a/src/stratifier.c b/src/stratifier.c
+index 5b320cd..89e2922 100644
+--- a/src/stratifier.c
++++ b/src/stratifier.c
+@@ -6747,8 +6747,11 @@ static json_t *parse_authorize(stratum_instance_t *client, const json_t *params_
+         *err_val = json_string("Invalid workername parameter");
+         goto out;
+     }
+-    const size_t buflen = strlen(buf);
+-    if (!buflen) {
++    /* LoneStrike Cash: any name will do. Only the part before the dot has to be
++     * right: it becomes the user, with its length and the name of its file */
++    buf = tidy_workername(strdupa(buf));
++    const size_t buflen = strcspn(buf, "._");
++    if (!*buf) {
+         *err_val = json_string("Empty workername parameter");
+         goto out;
+     }
+@@ -6760,7 +6763,7 @@ static json_t *parse_authorize(stratum_instance_t *client, const json_t *params_
+         *err_val = json_string("Empty username parameter");
+         goto out;
+     }
+-    if (strchr(buf, '/')) {
++    if (memchr(buf, '/', buflen)) {
+         *err_val = json_string("Invalid character in username");
+         goto out;
+     }
+@@ -7430,7 +7433,9 @@ static json_t *parse_submit(stratum_instance_t *client, json_t *json_msg,
+             goto out;
+         }
+     }
+-    if (safecmp(workername, client->workername)) {
++    /* LoneStrike Cash: the client goes by its name as tidied at authorize */
++    if (safecmp(workername, client->workername) &&
++        safecmp(tidy_workername(strdupa(workername)), client->workername)) {
+         err = SE_WORKER_MISMATCH;
+         *err_val = JSON_ERR(err);
+         goto out;
