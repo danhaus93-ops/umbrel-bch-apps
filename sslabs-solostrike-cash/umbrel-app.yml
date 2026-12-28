@@ -120,7 +120,8 @@ releaseNotes: >-
 
 
   Pulse and wall mode say "Solo pools" now, because that is what all of them
-  are.
+  are. Pulse only counts them. It is not a shared pool, and your blocks stay
+  yours.
 
 
   1.5.37: The classic green theme has a new card for hashrate rentals, Break
