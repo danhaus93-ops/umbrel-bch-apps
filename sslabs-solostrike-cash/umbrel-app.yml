@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.37"
+version: "1.5.38"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,39 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.38: The sounds no longer fall silent by themselves (LoneStrike 3.9.56).
+  "Quiet at night" was on without anybody having asked for it, so at ten in
+  the evening they simply stopped. Now it is off unless you pick it. If it is
+  on, it stays on, and while it keeps quiet the page says so, with a button to
+  end it.
+
+
+  A new theme is there at once now, without loading the page again, and the
+  sound goes on through it. After you open the page it still takes one tap,
+  anywhere: no phone lets a page be heard before that. Until then there is a
+  small crossed-out speaker beside the clock. If a call or another app takes
+  the sound away, your next tap brings it back.
+
+
+  A Stratum V2 share strikes once. After a pause it could strike twice, one of
+  them without its difficulty.
+
+
+  Luckiest Striker shows for every pool what its work lets expect, next to its
+  best share. One divided by the other is its luck, so a larger share can be
+  the less lucky one. As long as fewer than three pools are in it, nobody
+  wears the crown.
+
+
+  Why a share was refused is said in plain words in the pool's window and in
+  each miner's, too.
+
+
+  Pulse and wall mode say "Solo pools" now, because that is what all of them
+  are. Pulse only counts them. It is not a shared pool, and your blocks stay
+  yours.
+
+
   1.5.37: The classic green theme has a new card for hashrate rentals, Break
   the Block (LoneStrike 3.9.55): a block of green crystal on a pedestal in a
   cavern. Every share of the rental is a blow of the pickaxe, and the better
