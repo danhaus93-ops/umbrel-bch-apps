@@ -394,6 +394,16 @@ def main():
     rpc('generatetoaddress', [1, PAYOUT])
     st = wait(lambda: (lambda s: s if len(blocks_of(s)) >= 3 else None)(state()), 240, 'a new block, through the engine')
     check('finds a new block after the update', len(blocks_of(st)) >= 3, st.get('blocks'))
+    # 1.5.40: the pool, its SV2 bridge and the pool's server hand back the memory they are done with, and the pool keeps
+    # to one malloc arena: without that, nearly every one of its threads has its own (16 on a 6-core Umbrel) and fills it
+    for part in ('pool', 'sv2-bridge', 'dashboard'):
+        env = [x for x in in_container(f'{APP}_{part}_1', 'cat', '/proc/1/environ').stdout.split('\0') if x.startswith('MALLOC_')]
+        check(f'the {part} hands freed memory back',
+              sorted(env) == ['MALLOC_ARENA_MAX=1', 'MALLOC_MMAP_THRESHOLD_=131072', 'MALLOC_TRIM_THRESHOLD_=131072'], env)
+    maps = in_container(f'{APP}_pool_1', 'sh', '-c',
+                        'for p in /proc/[0-9]*; do case "$(readlink $p/exe)" in */asicseer-pool) cat $p/maps;; esac; done').stdout
+    arenas = re.findall(r'^[0-9a-f]+[048c]000000-[0-9a-f]+ rw-p 00000000 00:00 0', maps, re.M)
+    check('the pool keeps to one malloc arena', '[heap]' in maps and not arenas, (len(maps), len(arenas)))
     # 1.5.1: the header's ZMQ light hears the node's block broadcasts
     try:
         st = wait(lambda: (lambda s: s if (s.get('zmq') or {}).get('status') == 'live' else None)(state()), 60, 'the ZMQ light')
