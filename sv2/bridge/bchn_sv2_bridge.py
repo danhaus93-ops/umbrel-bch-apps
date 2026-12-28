@@ -157,7 +157,8 @@ class Bridge:
     def __init__(self, node, log=print):
         self.node = node
         self.log = log
-        self.templates = {}          # template_id -> (created, mapped, gbt)
+        self.templates = {}          # template_id -> (created, mapped, gbt without its transactions)
+        self._txs = {}               # the newest template's: txid -> (txid, hex)
         self.next_id = int(time.time())
         self.clients = set()
         self.last_prev = None
@@ -181,6 +182,21 @@ class Bridge:
         t["template_id"] = tid
         t["future_template"] = future
         return t
+
+    def _share_transactions(self, t):
+        """1.5.41: one copy of each transaction, however many templates it is
+        in. It waits in the mempool for a while, so the up to MAX_TEMPLATES
+        kept here have nearly all of them in common, and every
+        getblocktemplate brought its text along anew: 150 MB after a few
+        days. What a template says stays the same, byte for byte."""
+        had, self._txs = self._txs, {}
+        ids, txs = t["_txids_le"], t["_tx_hex"]
+        for i, (txid, data) in enumerate(zip(ids, txs)):
+            old = had.get(txid)
+            if old is None or old[1] != data:
+                old = (txid, data)
+            self._txs[txid] = old
+            ids[i], txs[i] = old
 
     async def push_template(self, reason):
         """SPEC FLOW: reasons 'constraints' and 'new-block' send
@@ -222,7 +238,10 @@ class Bridge:
             reason = "new-block, but the node's template is still on the last tip"
         t = self.map_template(gbt, future=with_prevhash)
         tid = t["template_id"]
-        self.templates[tid] = (time.time(), t, gbt)
+        self._share_transactions(t)
+        # t has the transactions, all that a block needs of them
+        self.templates[tid] = (time.time(), t, {k: v for k, v in gbt.items()
+                                                if k != "transactions"})
         new_prev = gbt["previousblockhash"]
         if new_prev != self.last_prev:
             self.prev_prev = self.last_prev
@@ -231,8 +250,8 @@ class Bridge:
         for k in [k for k, v in self.templates.items()
                   if v[2]["previousblockhash"] not in keep]:
             del self.templates[k]
-        # absolute memory cap (full tx hex is retained per template): evict
-        # oldest first, but never the template we just created
+        # absolute memory cap: evict oldest first, but never the template we
+        # just created
         while len(self.templates) > MAX_TEMPLATES:
             oldest = min((k for k in self.templates if k != tid),
                          key=lambda k: self.templates[k][0])

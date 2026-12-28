@@ -30,7 +30,7 @@ async def main():
     tid2, _, _ = await b.push_template('mempool-refresh')
     _, t1, g1 = b.templates[tid1]
     _, t2, g2 = b.templates[tid2]
-    same = ([x['txid'] for x in g1['transactions']] == [x['txid'] for x in g2['transactions']]
+    same = (t1['_txids_le'] == t2['_txids_le']
             and g1['coinbasevalue'] == g2['coinbasevalue'] and g1['previousblockhash'] == g2['previousblockhash'])
     print('SAME_MEMPOOL', same, flush=True)
     print('PREFIX_DIFFERS', t1['coinbase_prefix'] != t2['coinbase_prefix'], flush=True)
