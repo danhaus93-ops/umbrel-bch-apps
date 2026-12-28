@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.36"
+version: "1.5.37"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,46 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.37: The classic green theme has a new card for hashrate rentals, Break
+  the Block (LoneStrike 3.9.55): a block of green crystal on a pedestal in a
+  cavern. Every share of the rental is a blow of the pickaxe, and the better
+  the share, the larger the pickaxe. Each of the five cracks takes a share 10×
+  harder than the last. A real block breaks it open, the bills come out, and
+  the next one comes down. It sounds like it, too. The other themes keep the
+  cards they have.
+
+
+  When you find a block in the classic theme, it breaks open over your whole
+  screen, and the bills fly out of it.
+
+
+  The big hashrate is far more accurate. A pool only sees the shares that
+  arrive, and those come by chance, so the number was often 15% off. Now it is
+  what your miner says itself, as long as its shares bear it out: usually
+  within 1%. The same goes for The Crew. For a rental, or a miner that doesn't
+  say how fast it is, it is what arrived in the last half hour. The charts
+  still show what arrived, minute by minute.
+
+
+  Browsers let a page make sounds only after you tap it. If you have the
+  sounds on, a small note now says so after the page has loaded.
+
+
+  Wall mode's hashrate line no longer sinks to the bottom edge after a large
+  miner starts or stops, and in Steampunk the big hashrate has its TH/s on a
+  phone held sideways, too.
+
+
+  The dashboard asks less of your phone: it works out where things are, and
+  how dates and numbers are written, only when it has to. The Hunt in full
+  screen fits a phone held sideways, and Settings → Hunt says what its
+  animations show.
+
+
+  The rental card shows a share that landed in the very moment it opened.
+  Before, its picture could miss it.
+
+
   1.5.36: Every strike in The Hunt is a real share now (LoneStrike 3.9.54).
   Each bolt and each pickaxe hit is a share that landed, at the very moment
   its sound is heard, whether it came over Stratum V1 or V2. Its difficulty
