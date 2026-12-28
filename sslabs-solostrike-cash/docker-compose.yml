@@ -35,7 +35,7 @@ services:
         echo "[init-permissions] pool/config, sv2 and lonestrike are writable by the api"
 
   api:
-    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.56@sha256:ab178cbba094811dc80a0c9d3f3852eae326e4f0c885efe33371032ff3542f77
+    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.57@sha256:7192f719729fb912c979b9a75e75c93bd2b4b1426b0a13e76e6d5e446964fce8
     restart: on-failure
     security_opt:
       - no-new-privileges:true
@@ -65,11 +65,14 @@ services:
     environment:
       NODE_ENV: production
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.38"
+      LS_APP_VERSION: "1.5.39"
       APP_PASSWORD: ${APP_PASSWORD}
       CONFIG_DIR: /app/config
       # asicseer-pool's logs, laid out like ckpool's
       CKPOOL_LOG_DIR: /pool/logs
+      # 1.5.39: the version of the asicseer-pool image pinned below, for the
+      # line at the bottom. tests/cash-app/test_cash_app.py asks the image.
+      LS_ENGINE_VERSION: "1.5.4"
       # the engine, by container name (not a shared alias)
       CASH_ENGINE_URL: http://sslabs-solostrike-cash_dashboard_1:3000
       # 1.5.15: the chosen Bitcoin Cash Node, the App Store's or LoneStrike
@@ -91,14 +94,14 @@ services:
       BITCOIN_ZMQ_HASHBLOCK: tcp://${APP_BITCOIN_CASH_NODE_NODE_IP}:${APP_BITCOIN_CASH_NODE_ZMQ_HASHBLOCK_PORT}
 
   ui:
-    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.56@sha256:2f7da1f6cc29fe1a5deeae535ff3920c258341eded00e3be0bcfefe8c3252970
+    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.57@sha256:ee420b49027ce2051098fb53ef2fc74281edc92bac87c41167694cd4c732a2a6
     restart: on-failure
     security_opt:
       - no-new-privileges:true
     environment:
       API_HOST: sslabs-solostrike-cash_api_1
       LS_COIN: bch
-      LS_APP_VERSION: "1.5.38"
+      LS_APP_VERSION: "1.5.39"
     depends_on:
       - api
 
@@ -135,7 +138,7 @@ services:
       RPC_PORT: "${APP_BITCOIN_CASH_NODE_RPC_PORT}"
       RPC_USER: ${APP_BITCOIN_CASH_NODE_RPC_USER}
       RPC_PASS: ${APP_BITCOIN_CASH_NODE_RPC_PASS}
-      APP_VERSION: v1.5.38
+      APP_VERSION: v1.5.39
       # SV2 pool monitoring API, by container name (not a shared alias)
       SV2_MON_URL: http://sslabs-solostrike-cash_sv2-pool_1:9090
       # Settings password (GHSA-m3p8-h8vg-ffp2). umbrelOS shows it to the owner
