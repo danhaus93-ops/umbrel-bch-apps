@@ -383,6 +383,11 @@ def main():
         return [b for b in (st.get('blocks') or []) if isinstance(b, dict)]
     st = wait(lambda: (lambda s: s if len(blocks_of(s)) >= 2 else None)(state()), 120, 'the blocks, through the engine')
     check('shows the blocks found before the update', len(blocks_of(st)) >= 2, st.get('blocks'))
+    # 1.5.39: the line at the bottom names the engine and its version. The compose file tells it, beside the image it pins
+    says = in_container(f'{APP}_pool_1', 'asicseer-pool', '--version')
+    said = re.search(r'asicseer-pool (\d+(?:\.\d+)+)', (says.stdout or '') + (says.stderr or ''))
+    check('names its engine, in the version that the pool says itself', bool(said) and st.get('engine') == {'name': 'asicseer-pool', 'version': said.group(1)},
+          (st.get('engine'), said and said.group(0), (says.stdout or '')[:120]))
     tip = rpc('getblockcount')
     st = wait(lambda: (lambda s: s if (s.get('network') or {}).get('height') == tip else None)(state()), 120, 'the node\'s height')
     check('reads the node: its height', (st.get('network') or {}).get('height') == tip, st.get('network'))

@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.38"
+version: "1.5.39"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,18 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.39: The line at the bottom names the mining engine again, now with its
+  version: ASICSEER-POOL 1.5.4 (LoneStrike 3.9.57). On every phone it all
+  fits, in every language.
+
+
+  Any name will do. Call a miner what you like, with blanks, emoji, a slash or
+  in any alphabet: the pool takes it, and the app shows it as you wrote it. A
+  pasted address with a stray blank before or after it works, too. Only the
+  address itself has to be right, as that is who gets paid. For this the pool
+  restarts once with the update, and your miners connect again by themselves.
+
+
   1.5.38: The sounds no longer fall silent by themselves (LoneStrike 3.9.56).
   "Quiet at night" was on without anybody having asked for it, so at ten in
   the evening they simply stopped. Now it is off unless you pick it. If it is
