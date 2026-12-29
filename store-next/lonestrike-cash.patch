@@ -1,5 +1,5 @@
 diff --git a/lonestrike-cash/docker-compose.yml b/lonestrike-cash/docker-compose.yml
-index 99a20c1eb..791385611 100644
+index 99a20c1e..6ee8b1cb 100644
 --- a/lonestrike-cash/docker-compose.yml
 +++ b/lonestrike-cash/docker-compose.yml
 @@ -33,7 +33,7 @@ services:
@@ -7,7 +7,7 @@ index 99a20c1eb..791385611 100644
  
    api:
 -    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.30@sha256:5510d774ee63f2986957918887034c499d3e5edbadddb0d0d45cee59aa35ec35
-+    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.59@sha256:8c667ab5c392117eaef265847946ca887bdd2a3dbbfeb5a52246dcc7675f30d2
++    image: ghcr.io/danhaus93-ops/solostrike-api:v3.9.60@sha256:bcba5803573aeef0c69372938937494bdb90af3b7a0d42e25fd8669d8f18d72d
      restart: on-failure
      security_opt:
        - no-new-privileges:true
@@ -16,7 +16,7 @@ index 99a20c1eb..791385611 100644
        NODE_ENV: production
        LS_COIN: bch
 -      LS_APP_VERSION: "1.5.18"
-+      LS_APP_VERSION: "1.5.41"
++      LS_APP_VERSION: "1.5.42"
        APP_PASSWORD: ${APP_PASSWORD}
        CONFIG_DIR: /data/lonestrike
        CASH_POOL_DIR: /data/pool
@@ -32,7 +32,7 @@ index 99a20c1eb..791385611 100644
  
    ui:
 -    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.30@sha256:66c57a145a9e430805ee96d7680ec477f551103a5710e60cbe67d58f6c7d35f4
-+    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.59@sha256:33d02141b0f60045042650029b203cdfb546da0cbb7729e22532d754d1c581f0
++    image: ghcr.io/danhaus93-ops/solostrike-ui:v3.9.60@sha256:aa720096b99df95a646dcdbece7d0b367bd3b3c0a83fed19f2afe379e095e990
      restart: on-failure
      security_opt:
        - no-new-privileges:true
@@ -40,7 +40,7 @@ index 99a20c1eb..791385611 100644
        API_HOST: lonestrike-cash_api_1
        LS_COIN: bch
 -      LS_APP_VERSION: "1.5.18"
-+      LS_APP_VERSION: "1.5.41"
++      LS_APP_VERSION: "1.5.42"
      depends_on:
        - api
  
@@ -82,7 +82,7 @@ index 99a20c1eb..791385611 100644
        RPC_USER: ${APP_BITCOIN_CASH_NODE_RPC_USER}
        RPC_PASS: ${APP_BITCOIN_CASH_NODE_RPC_PASS}
 -      APP_VERSION: v1.5.18
-+      APP_VERSION: v1.5.41
++      APP_VERSION: v1.5.42
        # SV2 pool monitoring API, by this app's container name
        SV2_MON_URL: http://lonestrike-cash_sv2-pool_1:9090
        # Required to change settings. umbrelOS shows it to the owner
@@ -112,7 +112,7 @@ index 99a20c1eb..791385611 100644
      init: true
      environment:
 diff --git a/lonestrike-cash/umbrel-app.yml b/lonestrike-cash/umbrel-app.yml
-index ad5bb8a50..7b99ad90c 100644
+index ad5bb8a5..8990ae8c 100644
 --- a/lonestrike-cash/umbrel-app.yml
 +++ b/lonestrike-cash/umbrel-app.yml
 @@ -4,7 +4,7 @@ storage:
@@ -120,7 +120,7 @@ index ad5bb8a50..7b99ad90c 100644
  category: crypto
  name: LoneStrike Cash
 -version: "1.5.18"
-+version: "1.5.41"
++version: "1.5.42"
  tagline: Solo mine Bitcoin Cash with your own node
  description: >-
    LoneStrike Cash is a zero-fee solo mining pool for Bitcoin Cash that runs on your Umbrel. It mines against your own Bitcoin Cash Node, so if one of your miners finds a block, the whole reward goes to your address.
@@ -166,9 +166,9 @@ index ad5bb8a50..7b99ad90c 100644
 +  - Fixed for new installs and new devices: the app password comes before the setup, so the payout address you enter there is saved, a second phone goes straight to your dashboard, and your Stratum V2 address shows without loading the page again.
 +  - Fixed: Backup & Migrate loads a backup with some history in it again (it was turned away as too large) and keeps that history, the CSV buttons save your miners and blocks again, and when you find a block the celebration starts at once and leaves nothing on the screen.
 +  - Fixed on computers, tablets and a phone on its side: a number of values that were empty or wrong, like your strikes and how close your best share came, and rows that covered each other in a low window. The big pages fit every phone held sideways.
-+  - Fixed: Closest Strike keeps your best share when the miner that found it has left. Over Stratum V2 every share counts now, and a block names the miner that found it. Over Stratum V1, a miner faster than about 35 TH/s no longer drops to the lowest difficulty when it connects. Messages to Discord and other webhooks say LoneStrike Cash and BCH, not LoneStrike and BTC.
++  - Fixed: Closest Strike keeps your best share when the miner that found it has left, and Near Strikes lists each miner once. Over Stratum V2 every share counts now, and a block names the miner that found it. Over Stratum V1, a miner faster than about 35 TH/s no longer drops to the lowest difficulty when it connects. Messages to Discord and other webhooks say LoneStrike Cash and BCH, not LoneStrike and BTC.
 +
-+  Full release notes: https://github.com/danhaus93-ops/umbrel-bch-apps/blob/beaa8f49d2341f45646b19f25193606ef1378f20/sslabs-solostrike-cash/umbrel-app.yml#L93
++  Full release notes: https://github.com/danhaus93-ops/umbrel-bch-apps/blob/db928124e6a97c120d6d191f62e3ed884677c544/sslabs-solostrike-cash/umbrel-app.yml#L93
  
  developer: LoneStrike Labs
  website: https://github.com/danhaus93-ops/umbrel-bch-apps
