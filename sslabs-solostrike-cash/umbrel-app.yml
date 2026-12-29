@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.41"
+version: "1.5.42"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,17 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.42: Near Strikes has one line for each miner (LoneStrike 3.9.60). On
+  Stratum V2 a miner could be in there two or three times, with the very same
+  share, once the payout address had been typed with bitcoincash: in front and
+  once without. Those lines disappear by themselves, and each line now says
+  when its share really came in.
+
+
+  The same address in its other form no longer counts as a new one. Your
+  miners keep their nicknames, and the pool doesn't restart for it.
+
+
   1.5.41: Much less memory (LoneStrike 3.9.59). Both of LoneStrike Cash's
   engines kept far more of the block templates than they need. The pool let
   every one lie around twice for ten minutes, and the Stratum V2 bridge kept

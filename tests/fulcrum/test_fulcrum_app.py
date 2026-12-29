@@ -9,6 +9,9 @@
   4. Its page: the height reached, and the node's.
 
   test_fulcrum_app.py --old-compose FILE        needs docker; Python 3 stdlib only
+
+The App Store's package, on its Bitcoin Cash Node (DIR: the apps' folders in umbrel-apps):
+  test_fulcrum_app.py --old-compose FILE --package DIR/fulcrum-bch --node-package DIR/bitcoin-cash-node
 """
 import argparse, base64, json, os, re, shutil, socket, ssl, subprocess, sys, tempfile, time, urllib.request
 
@@ -18,11 +21,15 @@ import umbrel_env  # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument('--old-compose', required=True, help="the released app's docker-compose.yml")
+ap.add_argument('--package', default=os.path.join(REPO, 'sslabs-fulcrum'), help="the app's folder")
+ap.add_argument('--node-package', default=os.path.join(REPO, 'sslabs-bitcoin-cash-node'), help="its node's folder")
 args = ap.parse_args()
-APP, NODE, NET = 'sslabs-fulcrum', 'sslabs-bitcoin-cash-node_bitcoind_1', 'fulcrum-app-e2e'
-NEW = os.path.join(REPO, APP, 'docker-compose.yml')
-ENV = umbrel_env.sourced(umbrel_env.LS_NODE, os.path.join(REPO, APP, 'exports.sh'))
-AUTH = (ENV['APP_SSLABS_BITCOIN_CASH_NODE_RPC_USER'], ENV['APP_SSLABS_BITCOIN_CASH_NODE_RPC_PASS'])
+APP, NODE_APP = (os.path.basename(os.path.abspath(d)) for d in (args.package, args.node_package))
+NODE, NET = f'{NODE_APP}_bitcoind_1', 'fulcrum-app-e2e'
+NEW = os.path.join(args.package, 'docker-compose.yml')
+ENV = umbrel_env.sourced(os.path.join(args.node_package, 'exports.sh'), os.path.join(args.package, 'exports.sh'))
+N = 'APP_' + NODE_APP.upper().replace('-', '_') + '_'
+AUTH, NODE_IP = (ENV[N + 'RPC_USER'], ENV[N + 'RPC_PASS']), ENV.get(N + 'NODE_IP', '')
 RPC, PAGE = 18352, 23331
 results = []
 
@@ -118,9 +125,10 @@ networks:
     name: {NET}
 ''')
 try:
-    sh('docker', 'network', 'create', NET); os.makedirs(f'{TMP}/node'); os.chmod(f'{TMP}/node', 0o777)
-    image = re.search(r'image:\s*(ghcr\.io/danhaus93-ops/bitcoin-cash-node:\S+)', open(f'{REPO}/sslabs-bitcoin-cash-node/docker-compose.yml').read()).group(1)
-    sh('docker', 'run', '-d', '--name', NODE, '--network', NET, '--user', '1000:1000', '-p', f'127.0.0.1:{RPC}:8332', '-v', f'{TMP}/node:/data', '--entrypoint', 'bitcoind', image,
+    sh('docker', 'network', 'create', '--subnet', '10.21.0.0/16', NET); os.makedirs(f'{TMP}/node'); os.chmod(f'{TMP}/node', 0o777)
+    image = re.search(r'image:\s*(ghcr\.io/danhaus93-ops/bitcoin-cash-node:\S+)', open(f'{args.node_package}/docker-compose.yml').read()).group(1)
+    fixed = ['--ip', NODE_IP] if re.fullmatch(r'[\d.]+', NODE_IP) else []          # the App Store's node has an address of its own
+    sh('docker', 'run', '-d', '--name', NODE, '--network', NET, *fixed, '--user', '1000:1000', '-p', f'127.0.0.1:{RPC}:8332', '-v', f'{TMP}/node:/data', '--entrypoint', 'bitcoind', image,
        '-regtest', '-datadir=/data', '-server', '-txindex=1', '-rpcbind=0.0.0.0', '-rpcallowip=0.0.0.0/0', '-rpcport=8332', f'-rpcuser={AUTH[0]}', f'-rpcpassword={AUTH[1]}',
        '-allowunconnectedmining=1', '-checkblockindex=0', '-fallbackfee=0.00001')
     wait(lambda: rpc('getblockcount') is not None, 200, 'the node')
