@@ -1,0 +1,74 @@
+name: Test the App Store packages
+
+# The App Store's LoneStrike Cash and Fulcrum (BCH), from the version that is in the store to the next one, the way umbrelOS
+# updates them, and installed afresh, on the App Store's Bitcoin Cash Node (tests/cash-app/test_store_update.py,
+# tests/fulcrum/test_fulcrum_app.py); and Umbrel's own linter, with its image checks.
+#   by hand:                    for a branch of danhaus93-ops/umbrel-apps (what a pull request against the store holds)
+#   on a branch test-store-...: for changes that nobody has seen yet: store-next/*.patch, against the store as it is now
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch of danhaus93-ops/umbrel-apps
+        required: true
+  push:
+    branches: ['test-store-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-store-packages-${{ github.ref }}-${{ inputs.branch }}
+  cancel-in-progress: true
+
+env:
+  BRANCH: ${{ inputs.branch }}
+
+jobs:
+  cash:
+    name: LoneStrike Cash, from the App Store's version to the next (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - name: The store as it is, and as it is to be
+        run: tests/store/store_packages.sh store-next "$BRANCH"
+      - name: Update it, and install it afresh
+        run: python3 -u tests/cash-app/test_store_update.py --old /tmp/store/lonestrike-cash --new /tmp/next/lonestrike-cash --node /tmp/store/bitcoin-cash-node
+
+  fulcrum:
+    name: Fulcrum (BCH), from the App Store's version to the next (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - name: The store as it is, and as it is to be
+        run: tests/store/store_packages.sh store-next "$BRANCH"
+      - name: Update it, and install it afresh
+        run: python3 -u tests/fulcrum/test_fulcrum_app.py --old-compose /tmp/store/fulcrum-bch/docker-compose.yml --package /tmp/next/fulcrum-bch --node-package /tmp/store/bitcoin-cash-node
+
+  lint:
+    name: Umbrel's linter, with its image checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: The store as it is, and as it is to be
+        run: tests/store/store_packages.sh store-next "$BRANCH"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Lint what changes (as Umbrel's check of a pull request does)
+        run: cd /tmp/next && npm ci --silent && node .tools/lint-apps.mjs --changed "origin/master...HEAD" --check-images
