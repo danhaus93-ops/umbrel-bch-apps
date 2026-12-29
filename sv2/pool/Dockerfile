@@ -4,7 +4,7 @@ WORKDIR /src
 # SRI sv2-apps v0.9.2 (2026-11-06). Since v0.9 the repo root is one Cargo
 # workspace (pool, jd-server, jd-client, translator, integration tests).
 RUN git clone https://github.com/stratum-mining/sv2-apps.git /src/sv2-apps \
-    && cd /src/sv2-apps && git checkout b37785efcffb765beb7e41396291774bd2e9858f
+    && cd /src/sv2-apps && git checkout e7f6e52c56c96d62fa1a6be75800e3db23ed53cb
 COPY patches /patches
 RUN cd /src/sv2-apps && git apply /patches/0001-vardiff-zero-floor.patch \
     && grep -q "LoneStrike patch" pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs \
