@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.42"
+version: "1.5.43"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,18 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.43: which address a block pays (LoneStrike 3.9.61). A found block pays
+  the address in the username of the miner that found it, or over Stratum V2
+  the SV2 payout address in Settings → Pool, and not the one in Settings →
+  Main. The app says so now: Settings → Main names your miners that pay
+  another address, and each miner's window shows which address a block of it
+  pays.
+
+
+  The setup assistant's last pages, Minimal Mode and the note about the map
+  pin use the names that the cards have today.
+
+
   1.5.42: Near Strikes has one line for each miner (LoneStrike 3.9.60). On
   Stratum V2 a miner could be in there two or three times, with the very same
   share, once the payout address had been typed with bitcoincash: in front and
