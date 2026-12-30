@@ -395,8 +395,12 @@ def main():
     def state():
         return http(api, 'GET', '/api/state', key=key)[1] or {}
 
+    def elsewhere(st):
+        return [b for b in (st.get('blocksElsewhere') or []) if isinstance(b, dict)]
+
     def blocks_of(st):
-        return [b for b in (st.get('blocks') or []) if isinstance(b, dict)]
+        # 1.5.45: those that this pool found, and those that only paid the address. This test's node mines them itself
+        return [b for b in (st.get('blocks') or []) if isinstance(b, dict)] + elsewhere(st)
     st = wait(lambda: (lambda s: s if len(blocks_of(s)) >= 2 else None)(state()), 120, 'the blocks, through the engine')
     check('shows the blocks found before the update', len(blocks_of(st)) >= 2, st.get('blocks'))
     # 1.5.39: the line at the bottom names the engine and its version. The compose file tells it, beside the image it pins
@@ -410,6 +414,11 @@ def main():
     rpc('generatetoaddress', [1, PAYOUT])
     st = wait(lambda: (lambda s: s if len(blocks_of(s)) >= 3 else None)(state()), 240, 'a new block, through the engine')
     check('finds a new block after the update', len(blocks_of(st)) >= 3, st.get('blocks'))
+    # 1.5.45: a block that paid the address and doesn't say LoneStrike Cash was found on another pool. It was counted as a strike,
+    # and went out to Pulse as one ("looks like my BCH app didnt find block 983934! Explorer shows parasite pool!")
+    st = wait(lambda: (lambda s: s if len(elsewhere(s)) >= 3 else None)(state()), 60, 'what the node says of the blocks')
+    check('the node says that this pool found none of them: listed apart, and not counted', not st.get('blocks') and all(b.get('external') for b in elsewhere(st))
+          and (st.get('luck') or {}).get('blocksFound') == 0, (st.get('blocks'), elsewhere(st)[:1], st.get('luck')))
     # 1.5.40: the pool, its SV2 bridge and the pool's server hand back the memory they are done with, and the pool keeps
     # to one malloc arena: without that, nearly every one of its threads has its own (16 on a 6-core Umbrel) and fills it
     for part in ('pool', 'sv2-bridge', 'dashboard'):
@@ -433,7 +442,7 @@ def main():
     code, w = tiles()
     titles = [i.get('title') for i in (w or {}).get('items') or []] if isinstance(w, dict) else w
     check("Umbrel's home screen gets its four tiles, without a key", bool(where) and code == 200 and titles == ['Pool Hashrate', 'Workers', 'Blocks Found', 'Best Diff'], (code, titles))
-    check('with the blocks found', code == 200 and w['items'][2]['text'] == str(len(blocks_of(state()))), w)
+    check('with the blocks found', code == 200 and w['items'][2]['text'] == str(len(state().get('blocks') or [])), w)
     http(api, 'POST', '/api/config', {'lang': 'es'}, key=key)
     es = [i.get('title') for i in tiles()[1]['items']]
     check('and in the language picked in the app', es[1] == 'Trabajadores' and es[2] != 'Blocks Found', es)
