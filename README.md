@@ -11,6 +11,8 @@ This repository is a community app store for [umbrelOS](https://umbrel.com). It 
 
 Bitcoin Cash Node, LoneStrike Cash (as `lonestrike-cash`), Fulcrum (as `fulcrum-bch`) and the Explorer (as `bch-explorer`) are also in the official Umbrel App Store. New versions of LoneStrike Cash arrive here first, as LoneStrike Cash Dev. It installs next to the App Store's LoneStrike Cash, on its own ports (web 3028, Stratum V1 3335, Stratum V2 33335), and runs on either Bitcoin Cash Node: the App Store's, or this store's, which stands in for it.
 
+📖 **[The LoneStrike Cash manual](https://danhaus93-ops.github.io/solostrike-umbrel/LoneStrike-Cash-Manual.pdf)** (PDF) explains every card, every button and every setting with pictures. Reading on a phone? [This one](https://danhaus93-ops.github.io/solostrike-umbrel/LoneStrike-Cash-Manual-Phone.pdf) has bigger type.
+
 To add this store in umbrelOS, go to **App Store → ⋯ → Community App Stores** and paste `https://github.com/danhaus93-ops/umbrel-bch-apps`.
 
 ## Images
