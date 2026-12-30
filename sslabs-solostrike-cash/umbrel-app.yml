@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.43"
+version: "1.5.44"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,50 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.44: the manual, one tap away (LoneStrike 3.9.62). Every card, every
+  button and every setting, explained with pictures from the app. Settings →
+  Manual opens it, on a phone or tablet in a version made for small screens.
+  The setup assistant has it on its last page.
+
+
+  A warning is yellow. It had the theme's main color, so here the lamp of a
+  miner in trouble was as green as all the others. That goes for the lamps,
+  ZMQ, the ports, System Health, Pulse and the message that a miner is
+  offline.
+
+
+  A block of yours that another one beat to its height is no longer counted as
+  found. The app tells you with a red message and your webhook, and Solo
+  Strikes lists it as lost, for it pays nothing.
+
+
+  On a computer, Share Proximity to Target shows the shares that landed last:
+  a bar for each, how close it came to a block, and new ones as they land.
+  Until now it was your best share, 24 times over. The bar for your share of
+  the network has a scale now.
+
+
+  The setup assistant fills in the IP address of your Umbrel, for many miners
+  can't find umbrel.local, and you can change it there. And the line under a
+  found block fits on one line on every phone.
+
+
+  Controls, in a miner's window, keep up with the newest Bitaxe and NerdQAxe
+  firmware. With Bitaxe 2.15 or newer, Point at LoneStrike Cash said that it
+  had worked, and the old pool stayed. The fan goes to the speed you set now,
+  and one you set by hand stays that way when you change something else.
+
+
+  On a computer, The Crew shows each miner's accepted shares, and Pool
+  Internals its last difficulty and the mining engine by its name and version.
+  Stale shares count as rejected everywhere.
+
+
+  Best Diff, in the Strikers window, says how much of a block each share was,
+  and the ticker says PULSE OFF until you join. Miner care really gives a slow
+  miner longer now.
+
+
   1.5.43: which address a block pays (LoneStrike 3.9.61). A found block pays
   the address in the username of the miner that found it, or over Stratum V2
   the SV2 payout address in Settings → Pool, and not the one in Settings →
