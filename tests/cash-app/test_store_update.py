@@ -163,7 +163,9 @@ class App:
         return self.get('/api/state') or {}
 
     def blocks(self):
-        return [b for b in self.state().get('blocks') or [] if isinstance(b, dict)]
+        # 1.5.45: also those that only paid the address and that this pool didn't find, as this test's node mines them
+        st = self.state()
+        return [b for b in (st.get('blocks') or []) + (st.get('blocksElsewhere') or []) if isinstance(b, dict)]
 
     def containers(self):
         return {l.split('\t')[0]: tuple(l.split('\t')[1:]) for l in self.compose('ps', '-a', '--format', '{{.Service}}\t{{.State}}\t{{.Status}}').stdout.splitlines()}

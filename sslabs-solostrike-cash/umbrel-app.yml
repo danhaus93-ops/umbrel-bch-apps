@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.44"
+version: "1.5.45"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,25 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.45: strikes are real ones now (LoneStrike 3.9.63). When another pool
+  found a block that paid your address, the app counted it as your strike and
+  told Pulse of it, so everybody saw it under Recent Strikes. Now Solo Strikes
+  lists it as found on another pool, and it isn't counted. And your own node
+  checks every strike that Pulse tells of: it is shown only if the block was
+  found with LoneStrike.
+
+
+  An offline miner can be taken off the list. The Crew has a button on it, on
+  a phone and on a computer, and so does the miner's own window. Without a tap
+  nothing changes: it goes 24 hours after its last share. And one that was
+  taken off comes back by itself with its next share.
+
+
+  Give a miner a new name in Controls, and the old one leaves the list by
+  itself once the new one is mining. Until now it stood there as offline for a
+  day, with a red line on top and an alert.
+
+
   1.5.44: the manual, one tap away (LoneStrike 3.9.62). Every card, every
   button and every setting, explained with pictures from the app. Settings →
   Manual opens it, on a phone or tablet in a version made for small screens.
