@@ -181,11 +181,24 @@ def in_order(app, tag):
 
 
 def ports_ok(app, tag):
+    t0 = time.time()
     try:
-        m = Miner(f'{PAYOUT}.e2e_rig', port=V1); ok = m.ok and bool(m.job); m.close()
+        m = Miner(f'{PAYOUT}.e2e_rig', port=V1); ok = m.ok and bool(m.job); seen = (m.subscribed, m.authorized, m.log[:3]); m.close()
     except Exception as e:  # noqa: BLE001
-        ok = repr(e)
-    check(f'{tag}: a miner gets work on port {V1}', ok is True, ok)
+        ok, seen = repr(e), None
+    check(f'{tag}: a miner gets work on port {V1}', ok is True, (ok, round(time.time() - t0, 2), seen))
+    if ok is not True:
+        for n in (1, 2, 3, 4, 5, 6):
+            time.sleep(1)
+            try:
+                m = Miner(f'{PAYOUT}.e2e_rig', port=V1); print('    try', n, round(time.time() - t0, 2), m.ok, bool(m.job), m.subscribed, m.authorized, flush=True); m.close()
+            except Exception as e:  # noqa: BLE001
+                print('    try', n, round(time.time() - t0, 2), repr(e), flush=True)
+        print(sh('docker', 'ps', '-a', '--format', '{{.Names}} {{.Status}}').stdout, flush=True)
+        for s in ('pool', 'api', 'sv2-bridge', 'sv2-pool', 'dashboard'):
+            print(s, sh('docker', 'inspect', '-f', '{{.State.StartedAt}}', f'{APP}_{s}_1', check=False).stdout.strip(), flush=True)
+        r = sh('docker', 'logs', '--timestamps', '--tail', '80', f'{APP}_pool_1', check=False); print((r.stdout + r.stderr)[-9000:], flush=True)
+        r = sh('docker', 'logs', '--timestamps', '--tail', '40', f'{APP}_api_1', check=False); print((r.stdout + r.stderr)[-5000:], flush=True)
     p = app.get('/api/ports') or {}; check(f'{tag}: the dashboard gives out the App Store\'s ports', (p.get('main'), p.get('sv2')) == (str(V1), str(V2)), p)
     lights = lambda: (lambda h: h if all((h.get(str(x)) or {}).get('status') == 'healthy' for x in (V1, V2)) else None)((app.get('/api/stratum-health') or {}).get('ports') or {})
     check(f'{tag}: both port lights are green', bool(settle(lights, 150, 'the port lights')), app.get('/api/stratum-health'))
