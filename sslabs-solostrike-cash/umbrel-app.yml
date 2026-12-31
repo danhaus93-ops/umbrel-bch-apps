@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.49"
+version: "1.5.50"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,13 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.50: over Stratum V2, the pool now confirms every share the moment it
+  accepts it. Until now it waited for ten of them, or 30 seconds, so a Bitaxe
+  showed shares as "pending" and a response time of many seconds. No share was
+  ever lost by that, and a block always went out at once. There is nothing to
+  change on your miners.
+
+
   1.5.49: a block found over Stratum V2 always pays the address you saved
   under Settings → Pool. If a miner's username still was a Bitcoin address,
   left over from mining Bitcoin, its block would have been paid to that
