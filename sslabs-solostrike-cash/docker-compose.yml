@@ -134,7 +134,7 @@ services:
       - "3335:3333"   # host 3335 (LoneStrike already owns 3333/3334/4333)
 
   dashboard:
-    image: ghcr.io/danhaus93-ops/solostrike-cash-dashboard:73c7940a12a6467f0b30016371d1d6fcad4fa653@sha256:e2215d43f6760fbc60bed8a1b17cb9037a2750c9646ddfe2f973fbcd4302a710
+    image: ghcr.io/danhaus93-ops/solostrike-cash-dashboard:bb089448cfe0d79910dffc6f7bc0e3d890b5c7f1@sha256:d062a2455aa5e0c60bde05fd930b22bf3e32a179d3fa2cfe035b99ae390ff738
     restart: on-failure
     environment:
       # 1.5.40: as for the pool
@@ -184,7 +184,7 @@ services:
         max-file: "3"
 
   sv2-pool:
-    image: ghcr.io/danhaus93-ops/lonestrike-sv2-pool:6a1504ba826fc4e2ea05066d5dffc068a5cbcf90@sha256:f5b0794aebb26e6c4b62016ba4fe3d348e5f15df9ca5d0b0e26dfc832d0cb458
+    image: ghcr.io/danhaus93-ops/lonestrike-sv2-pool:dc24d4414056223052132fee1d422a1a335b0a10@sha256:ff49607c2e2c1ae51ef41ff7f8d3b27cf6edcd370d19f36b6222852dd2110a47
     restart: on-failure
     environment:
       # Optional override; normally set via the dashboard's Stratum V2 card.
