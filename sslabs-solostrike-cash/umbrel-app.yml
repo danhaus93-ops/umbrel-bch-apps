@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.47"
+version: "1.5.48"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,26 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.48: Pulse finds relays that work by itself (LoneStrike 3.9.66). It used
+  eight, and four of those are no good at the moment. Now it has a list of
+  twenty and goes down it until eight work; when one fails, the next one steps
+  in. The list renews itself, without an update, and you still meet pools on
+  older versions. Your problem reports go the same way.
+
+
+  A miner that gets a new name keeps its photo, the model you picked and its
+  own temperature limits.
+
+
+  On a phone, the note that something you reported is fixed hung halfway off
+  the screen. And old reports don't pile up any more: a fixed one leaves the
+  list after 30 days.
+
+
+  Two small finds of a security scan are closed. For one, a smart plug's
+  self-made certificate is trusted only at an address in your own network.
+
+
   1.5.47: smart plugs always come back on, and Antminers have their own name
   again (LoneStrike 3.9.65). If a maker's servers were slow to answer, the app
   could take a plug for one that doesn't switch off, and leave it off. Now the
