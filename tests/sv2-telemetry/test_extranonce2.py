@@ -62,7 +62,7 @@ def test_every_callsite_rewritten():
           "const CLIENT_SEARCH_SPACE_BYTES: u8 = 16;" in rm)
     check("removes the const FULL_EXTRANONCE_SIZE", "pub const FULL_EXTRANONCE_SIZE" in rm)
     check("rewrites ExtranonceAllocator call site",
-          "FULL_EXTRANONCE_SIZE, POOL_MAX_CHANNELS" in rm and "full_extranonce_size()" in ad)
+          "-            FULL_EXTRANONCE_SIZE,\n" in rm and "+            full_extranonce_size(),\n" in ad)
     check("rewrites GroupChannel call site",
           "FULL_EXTRANONCE_SIZE as usize" in rm and "full_extranonce_size() as usize" in ad)
     check("rewrites the channel advertisement",
@@ -81,6 +81,10 @@ def test_bounds_and_default():
     check("bad values fall back to the default",
           "unwrap_or(CLIENT_SEARCH_SPACE_DEFAULT)" in src)
     check("documents the scriptSig budget", "scriptSig" in src)
+    # 1.5.49: the whole extranonce may be 32 bytes, the pool's own part included (8
+    # since sv2-apps 0.10, 4 before): a pool set to more does not start at all
+    check("never more than fits beside the pool's own part",
+          "MAX_EXTRANONCE_LEN - POOL_ALLOCATION_BYTES" in src and ".min(CLIENT_SEARCH_SPACE_MAX)" in src)
 
 
 def test_dockerfile_guards():
@@ -102,7 +106,8 @@ def test_entrypoint_clamp():
     if not m:
         check("clamp block extractable", False)
         return
-    for value, expect in [("16", "16"), ("4", "4"), ("32", "32"), ("8", "8"),
+    for value, expect in [("16", "16"), ("4", "4"), ("32", "24"), ("8", "8"),
+                          ("24", "24"), ("25", "24"),
                           ("33", "16"), ("3", "16"), ("0", "16"),
                           ("abc", "16"), (None, "16")]:
         with tempfile.TemporaryDirectory() as dd:

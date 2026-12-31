@@ -1,5 +1,5 @@
 diff --git a/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs b/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
-index 734678cd..640749a7 100644
+index 71feac4b..fc9804b1 100644
 --- a/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
 +++ b/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
 @@ -36,7 +36,7 @@ use tracing::{error, info, warn};
@@ -10,8 +10,8 @@ index 734678cd..640749a7 100644
 +    channel_manager::{ChannelManager, RouteMessageTo, client_search_space_bytes},
      error::{self, PoolError, PoolErrorKind},
      utils::{
-         ERROR_CODE_OPEN_MINING_CHANNEL_INCOMPATIBLE_PAYOUT_MODE, PayoutMode, PayoutModeError,
-@@ -548,7 +548,7 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+         ERROR_CODE_OPEN_MINING_CHANNEL_INCOMPATIBLE_PAYOUT_MODE,
+@@ -594,7 +594,7 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
                      requested_max_target,
                      nominal_hash_rate,
                      true, // version rolling always allowed
@@ -21,13 +21,22 @@ index 734678cd..640749a7 100644
                      self.shares_per_minute,
                      self.pool_tag_string.clone(),
 diff --git a/pool-apps/pool/src/lib/channel_manager/mod.rs b/pool-apps/pool/src/lib/channel_manager/mod.rs
-index 61e2bd69..152f38a3 100644
+index 6bb52cb5..b9b900bf 100644
 --- a/pool-apps/pool/src/lib/channel_manager/mod.rs
 +++ b/pool-apps/pool/src/lib/channel_manager/mod.rs
-@@ -63,8 +63,25 @@ const POOL_MAX_CHANNELS: u32 = 16_777_216;
- // [`POOL_MAX_CHANNELS`] so the two stay in sync.
- const POOL_LOCAL_PREFIX_BYTES: u8 = bytes_needed(POOL_MAX_CHANNELS);
- const POOL_ALLOCATION_BYTES: u8 = POOL_SERVER_BYTES + POOL_LOCAL_PREFIX_BYTES;
+@@ -23,7 +23,7 @@ use stratum_apps::{
+         bitcoin::{Amount, TxOut},
+         channels_sv2::{
+             Vardiff, VardiffState,
+-            extranonce_manager::{ExtranonceAllocator, bytes_needed},
++            extranonce_manager::{ExtranonceAllocator, MAX_EXTRANONCE_LEN, bytes_needed},
+             server::{
+                 error::GroupChannelError, extended::ExtendedChannel, group::GroupChannel,
+                 share_accounting::ShareAccounting, standard::StandardChannel,
+@@ -72,8 +72,29 @@ const POOL_LOCAL_PREFIX_BYTES: u8 = bytes_needed(POOL_MAX_CHANNELS);
+ // index is allocated, such a prefix comes up with a probability of one in 2^32.
+ const POOL_RANDOM_BYTES: u8 = 4;
+ const POOL_ALLOCATION_BYTES: u8 = POOL_SERVER_BYTES + POOL_LOCAL_PREFIX_BYTES + POOL_RANDOM_BYTES;
 -const CLIENT_SEARCH_SPACE_BYTES: u8 = 16;
 -pub const FULL_EXTRANONCE_SIZE: u8 = POOL_ALLOCATION_BYTES + CLIENT_SEARCH_SPACE_BYTES;
 +// LoneStrike patch: the miner-rollable extranonce2 space is a compile-time
@@ -35,16 +44,20 @@ index 61e2bd69..152f38a3 100644
 +// environment (SV2_EXTRANONCE2_BYTES, written by the dashboard via the pool
 +// entrypoint) and fall back to upstream's 16 when unset or out of range.
 +//
-+// Bounds: below 4 starves SV1-behind-translator miners of rolling room; above
-+// 32 eats the coinbase scriptSig budget (100B total; BIP34 height push + pool
-+// tag + this extranonce must all fit; ~44B used at 16).
++// Bounds: below 4 starves SV1-behind-translator miners of rolling room. The
++// whole extranonce may be 32 bytes at most (MAX_EXTRANONCE_LEN), or the pool
++// does not start; since sv2-apps 0.10 eight of them are the pool's own, four of
++// those random. So of the 32 the dashboard offers, at most 24 are used. The
++// coinbase scriptSig (100 bytes: height, pool tag, extranonce) has room for it.
 +pub const CLIENT_SEARCH_SPACE_DEFAULT: u8 = 16;
++const CLIENT_SEARCH_SPACE_MAX: u8 = MAX_EXTRANONCE_LEN - POOL_ALLOCATION_BYTES;
 +pub fn client_search_space_bytes() -> u8 {
 +    std::env::var("SV2_EXTRANONCE2_BYTES")
 +        .ok()
 +        .and_then(|v| v.trim().parse::<u8>().ok())
 +        .filter(|n| (4..=32).contains(n))
 +        .unwrap_or(CLIENT_SEARCH_SPACE_DEFAULT)
++        .min(CLIENT_SEARCH_SPACE_MAX)
 +}
 +pub fn full_extranonce_size() -> u8 {
 +    POOL_ALLOCATION_BYTES + client_search_space_bytes()
@@ -52,21 +65,34 @@ index 61e2bd69..152f38a3 100644
  
  #[derive(Clone)]
  pub struct ChannelManagerIo {
-@@ -175,7 +192,7 @@ impl ChannelManager {
-         let local_prefix_bytes = config.server_id().to_be_bytes().to_vec();
+@@ -186,7 +207,7 @@ impl ChannelManager {
  
-         let extranonce_allocator =
--            ExtranonceAllocator::new(local_prefix_bytes, FULL_EXTRANONCE_SIZE, POOL_MAX_CHANNELS)
-+            ExtranonceAllocator::new(local_prefix_bytes, full_extranonce_size(), POOL_MAX_CHANNELS)
-                 .map_err(PoolError::shutdown)?;
+         let extranonce_allocator = ExtranonceAllocator::new(
+             local_prefix_bytes,
+-            FULL_EXTRANONCE_SIZE,
++            full_extranonce_size(),
+             POOL_MAX_CHANNELS,
+             POOL_RANDOM_BYTES,
+             stratum_apps::utils::extranonce_allocator_seed(),
+@@ -262,7 +283,7 @@ impl ChannelManager {
  
-         let channel_manager_io = ChannelManagerIo {
-@@ -238,7 +255,7 @@ impl ChannelManager {
- 
-         let mut group_channel = match GroupChannel::new_for_pool(
+         let mut group_channel = GroupChannel::new_for_pool(
              channel_id,
 -            FULL_EXTRANONCE_SIZE as usize,
 +            full_extranonce_size() as usize,
              // the extended channels importing the group's jobs are opened with rolling allowed
              true,
              self.pool_tag_string.clone(),
+diff --git a/pool-apps/pool/src/lib/downstream/mod.rs b/pool-apps/pool/src/lib/downstream/mod.rs
+index ffcb86a5..f297d577 100644
+--- a/pool-apps/pool/src/lib/downstream/mod.rs
++++ b/pool-apps/pool/src/lib/downstream/mod.rs
+@@ -213,7 +213,7 @@ impl Downstream {
+             group_channel: SharedLock::new(
+                 GroupChannel::new_for_pool(
+                     1,
+-                    crate::channel_manager::FULL_EXTRANONCE_SIZE as usize,
++                    crate::channel_manager::full_extranonce_size() as usize,
+                     true,
+                     "test-pool".to_string(),
+                 )

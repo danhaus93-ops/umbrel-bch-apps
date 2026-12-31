@@ -1,0 +1,31 @@
+LoneStrike patch (one run per process): the pool ends when it loses its
+template provider, as it did before sv2-apps 0.10.
+
+Since 0.10 the pool stays up and starts over inside the same process. Its
+connections count from 1 again then, but nothing in the log says so, and its
+monitoring API still answers with the last run's channels for up to 15 seconds:
+the dashboard would give the old miners' IPs, names and shares to whichever
+miners get their numbers. The entrypoint starts the pool again within seconds
+and writes the line the dashboard goes by.
+
+diff --git a/pool-apps/pool/src/lib/mod.rs b/pool-apps/pool/src/lib/mod.rs
+index e720e3a1..00033d31 100644
+--- a/pool-apps/pool/src/lib/mod.rs
++++ b/pool-apps/pool/src/lib/mod.rs
+@@ -124,6 +124,16 @@ impl PoolSv2 {
+             #[cfg(feature = "monitoring")]
+             let _ = self.monitoring_source.set(None);
+ 
++            // LoneStrike patch (one run per process): when a run is over (the
++            // template provider went away), end here instead of starting the
++            // next one, as before sv2-apps 0.10. The entrypoint starts the pool
++            // again a few seconds later, with a line in the log from which the
++            // dashboard knows that all connections count from 1 again, and a
++            // monitoring API that holds nothing of the old ones.
++            if !self.cancellation_token.is_cancelled() {
++                info!("LoneStrike: this run is over, ending the process for a fresh start");
++                self.cancellation_token.cancel();
++            }
+             mining_run = mining_run
+                 .next(&task_manager, self.mining_restart_floor)
+                 .await;

@@ -8,9 +8,11 @@ Everything runs the way the app runs it, in docker, on one network:
   - node    the Bitcoin Cash Node image the Node app pins
   - bridge  the sv2-bridge image the Cash app pins, or --bridge-image (built from sv2/bridge)
   - pool    the image under test (--pool-image)
-  - miners  SRI's CPU mining device on a standard channel, and SRI's translator on
-            an extended channel with a small SV1 CPU miner (below) behind it, from
-            the test kit image (--testkit-image: sv2/pool/Dockerfile, target testkit)
+  - miners  SRI's CPU mining device on a standard channel, twice (named after a Bitcoin
+            address, as a miner that came over from Bitcoin is, and in other letters),
+            and SRI's translator on an extended channel with a small SV1 CPU miner
+            (below) behind it, from the test kit image (--testkit-image:
+            sv2/pool/Dockerfile, target testkit)
 
 Regtest's network target is far easier than any share target, so every share a
 miner sends is a block. The test checks that real blocks are made through both
@@ -28,7 +30,11 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 NET = 'sv2e2e'
 RPC_USER, RPC_PASS = 'e2e', 'e2e-pass'
 TAG = 'LoneStrike Cash'
-CONTAINERS = ('node', 'bridge', 'pool', 'miner-std', 'tproxy')
+CONTAINERS = ('node', 'bridge', 'pool', 'miner-std', 'miner-name', 'miner-late', 'tproxy')
+# 1.5.49: a miner that mined Bitcoin before still has its Bitcoin address as its name. SRI's pool
+# takes that for a wish about the payout, and a bc1 address cannot be spent on Bitcoin Cash.
+OLD_NAME = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4.worker1'
+OTHER_LETTERS = 'K\u00fcche.\u77ff\u673a'
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--pool-image', required=True)
@@ -186,16 +192,26 @@ def start_pool(data):
            args.pool_image)
 
 
+def start_std(name, pub, user):
+    docker('run', '-d', '--name', name, '--network', NET, '--platform', PLAT, args.testkit_image,
+           'mining_device', '--address-pool', 'pool:33333', '--pubkey-pool', pub, '--id-user', user, '--cores', '1')
+
+
+def shown_key(name):
+    """the static key the pool showed this miner in the handshake (SRI's miner logs it)"""
+    m = re.search(r'server static pubkey ([1-9A-HJ-NP-Za-km-z]+)', logs(name))
+    return m and m.group(1)
+
+
 def start_miners(pub, tproxy_cfg, pool_starts):
     # the pool binds its miner port only after it has its template provider, and SRI's
     # translator gives up after three quick connection attempts: wait for the pool first
     wait(lambda: logs('pool').count('Starting downstream server at') >= pool_starts, 180,
          'the pool to open its miner port')
     time.sleep(3)
-    docker('rm', '-f', 'miner-std', 'tproxy', check=False)
-    docker('run', '-d', '--name', 'miner-std', '--network', NET, '--platform', PLAT, args.testkit_image,
-           'mining_device', '--address-pool', 'pool:33333', '--pubkey-pool', pub,
-           '--id-user', 'e2e-std.worker1', '--cores', '1')
+    docker('rm', '-f', 'miner-std', 'miner-name', 'tproxy', check=False)
+    start_std('miner-std', pub, OLD_NAME)
+    start_std('miner-name', pub, OTHER_LETTERS)
     docker('run', '-d', '--name', 'tproxy', '--network', NET, '--platform', PLAT, '-p', '127.0.0.1::34255',
            '-v', f'{tproxy_cfg}:/cfg/tproxy.toml:ro', args.testkit_image, 'translator_sv2', '-c', '/cfg/tproxy.toml')
     for _ in range(5):                    # still too early: start it again (it keeps its config)
@@ -300,6 +316,12 @@ user_identity = "e2e-ext"
     check('it opened', len(std) >= 1, std)
     check('its shares were accepted', any((c.get('shares_accepted') or 0) > 0 for c in std), std)
     check('it found blocks', any((c.get('blocks_found') or 0) > 0 for c in std), std)
+    # (whom they pay is checked above: every block, these included, pays the payout script)
+    check('the miner named after a Bitcoin address found some of them',
+          any(c.get('user_identity') == OLD_NAME and (c.get('blocks_found') or 0) > 0 for c in std), std)
+    check('a miner may have any letters in its name',
+          any(c.get('user_identity') == OTHER_LETTERS and (c.get('shares_accepted') or 0) > 0 for c in std),
+          [c.get('user_identity') for c in std] + logs('miner-name').splitlines()[-5:])
     print('extended channel (SRI translator, SV1 miner behind it)', flush=True)
     check('it opened', len(ext) >= 1, ext)
     check('its shares were accepted', any((c.get('shares_accepted') or 0) > 0 for c in ext), ext)
@@ -337,6 +359,24 @@ user_identity = "e2e-ext"
     bad = [v for v in verdicts if v not in ('bad-prevblk', 'inconclusive', 'duplicate', 'duplicate-inconclusive')]
     print(f'  node verdicts on stale solutions: {verdicts.count("bad-prevblk")} bad-prevblk', flush=True)
     check('the node refused no block for any other reason', not bad, bad)
+
+    if docker('exec', 'pool', 'test', '-x', '/usr/local/bin/sv2-certificate', check=False).returncode == 0:
+        print('the certificate the pool shows its miners (since sv2-apps 0.10)', flush=True)
+        check('the file with the static key is for root alone',
+              docker('exec', 'pool', 'stat', '-c', '%a', '/data/keys/static.toml').stdout.strip() == '600')
+        check("the pool's settings no longer hold the authority's secret key", docker(
+            'exec', 'pool', 'sh', '-c', 'grep -cF "$(cat /data/keys/authority.prv)" /data/pool-config.toml',
+            check=False).stdout.strip() == '0')
+        # what the entrypoint does every day, with the pool running
+        docker('exec', 'pool', 'sh', '-c', 'cd /data/keys && SV2_AUTHORITY_SECRET_KEY="$(cat authority.prv)" sv2-certificate'
+               ' issue-certificate --valid-from "$(($(date +%s) - 86400))" --valid-for 2678400 --toml static-new.toml'
+               ' > /dev/null && mv static-new.toml static.toml')
+        start_std('miner-late', pub, 'e2e-late.worker1')
+        wait(lambda: shown_key('miner-late'), 60, 'a miner to connect after the certificate was renewed')
+        check('a new certificate counts at once, without a restart, and under the same pool key',
+              shown_key('miner-std') and shown_key('miner-late') != shown_key('miner-std'),
+              (shown_key('miner-std'), shown_key('miner-late')))
+        docker('rm', '-f', 'miner-late', check=False)
 
     if not args.no_restart:
         print('the bridge restarts (as when the node or the app restarts)', flush=True)

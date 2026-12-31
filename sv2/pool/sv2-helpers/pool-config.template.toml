@@ -1,6 +1,5 @@
+active_static_key = "__STATIC_KEY__"
 authority_public_key = "__AUTH_PUB__"
-authority_secret_key = "__AUTH_PRV__"
-cert_validity_sec = 3600
 listen_address = "0.0.0.0:33333"
 coinbase_reward_script = "raw(__PAYOUT_SCRIPT__)"
 server_id = 1
@@ -12,3 +11,4 @@ monitoring_cache_refresh_secs = 15
 
 [template_provider_type.Sv2Tp]
 address = "127.0.0.1:8442"
+public_key = "__AUTH_PUB__"
