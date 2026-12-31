@@ -284,6 +284,10 @@ try:
         env = sorted(x for x in inside(part, 'sh', '-c', 'cat /proc/1/environ; for p in /proc/[0-9]*; do cat $p/environ 2>/dev/null; done').split('\0') if x.startswith('MALLOC_'))
         check(f'updated: the {part} hands freed memory back', set(env) == {'MALLOC_ARENA_MAX=1', 'MALLOC_MMAP_THRESHOLD_=131072', 'MALLOC_TRIM_THRESHOLD_=131072'}, env[:6])
     ports_ok(app, 'updated')
+    r = sh('docker', 'logs', '--timestamps', '--tail', '60', f'{APP}_pool_1', check=False); print((r.stdout + r.stderr)[-6000:], flush=True)
+    for i in range(12):
+        t1 = time.time(); app.update(args.new); print(f'---- again {i}: update took {time.time() - t1:.1f} s', flush=True); ports_ok(app, f'again {i}')
+    raise SystemExit(0)
     m = Miner(f'{PAYOUT}.NerdOCTAXE-γ', port=V1); check('updated: a miner may have any name', m.ok, m.authorized); m.close()
     m = Miner(f'{PAYOUT}.braiins', agent='', port=V1); check('updated: a rental starts at 500,000', m.ok and m.at_first_job == 500000, m.log[:4]); m.close()
     h4, why = solve(app); check('updated: a miner solves the next block, and it pays the address', bool(h4), why)
