@@ -184,7 +184,7 @@ services:
         max-file: "3"
 
   sv2-pool:
-    image: ghcr.io/danhaus93-ops/lonestrike-sv2-pool:dc24d4414056223052132fee1d422a1a335b0a10@sha256:ff49607c2e2c1ae51ef41ff7f8d3b27cf6edcd370d19f36b6222852dd2110a47
+    image: ghcr.io/danhaus93-ops/lonestrike-sv2-pool:bb089448cfe0d79910dffc6f7bc0e3d890b5c7f1@sha256:a1f54d1cbaed4e60b69200483b32cd4b5afcef7438c2daac0cc7714b8302e176
     restart: on-failure
     environment:
       # Optional override; normally set via the dashboard's Stratum V2 card.
