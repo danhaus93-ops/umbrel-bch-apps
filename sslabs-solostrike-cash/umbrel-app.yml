@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.45"
+version: "1.5.46"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,30 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.46: smart plugs, and Report a problem (LoneStrike 3.9.64). Some miners
+  hang so badly that a restart over the network doesn't help. Put such a miner
+  on a smart plug, and the app can switch its power off for a few seconds and
+  on again: Settings, My miners. It knows Kasa, Tapo, Govee, Shelly, Tasmota
+  and Home Assistant, and any plug with a web address of its own. It is off
+  until you switch it on, it steps in only when the miner's own restart didn't
+  help, and never more than twice in a row.
+
+
+  Report a problem: Settings, Help. Write down what went wrong, add a picture
+  and press Send. The app adds what helps to find the mistake, without
+  addresses, IPs or names, and you can read all of it first. Nothing is sent
+  by itself. When an update fixes what you reported, your dashboard tells you.
+
+
+  A miner could be shown as Not on LoneStrike although its shares came in,
+  when its address had bitcoincash: in front in the miner and not in Settings,
+  or the other way round. Now its shares decide.
+
+
+  The layout has two clear buttons now: Six Pages or Card Grid on a computer,
+  swipe or scroll on a phone. Settings, Display.
+
+
   1.5.45: strikes are real ones now (LoneStrike 3.9.63). When another pool
   found a block that paid your address, the app counted it as your strike and
   told Pulse of it, so everybody saw it under Recent Strikes. Now Solo Strikes
