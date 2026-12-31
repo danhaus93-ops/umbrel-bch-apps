@@ -1,4 +1,8 @@
 name: Build lonestrike-sv2-pool
+# Each CPU kind is built on a machine of its own, and the two are put together
+# to one image: under emulation the pool's Rust took 75 to 105 minutes for
+# arm64 (what a Raspberry Pi runs), natively it takes about 12. Started by hand
+# on another branch, it publishes the image under the commit's tag only.
 on:
   workflow_dispatch:
   push:
@@ -7,23 +11,64 @@ on:
 permissions:
   contents: read
   packages: write
+env:
+  IMAGE: ghcr.io/danhaus93-ops/lonestrike-sv2-pool
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v5
+      - id: image
+        uses: docker/build-push-action@v5
         with:
           context: ./sv2/pool
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/danhaus93-ops/lonestrike-sv2-pool:latest
-            ghcr.io/danhaus93-ops/lonestrike-sv2-pool:${{ github.sha }}
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - name: Hand its digest on
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: mkdir -p "$RUNNER_TEMP/digests" && touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: One image for both CPU kinds
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/digests"
+          test "$(ls | wc -l)" = 2
+          tags=(-t "$IMAGE:$GITHUB_SHA")
+          case "$GITHUB_REF_NAME" in master|main) tags+=(-t "$IMAGE:latest") ;; esac
+          docker buildx imagetools create "${tags[@]}" $(printf "$IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" | tee /tmp/image.txt
+          grep -q 'Platform: *linux/amd64' /tmp/image.txt
+          grep -q 'Platform: *linux/arm64' /tmp/image.txt
