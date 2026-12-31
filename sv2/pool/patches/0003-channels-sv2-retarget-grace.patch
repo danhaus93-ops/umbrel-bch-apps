@@ -1,10 +1,10 @@
 diff --git a/src/server/extended.rs b/src/server/extended.rs
-index 61d88b6..4f7a1fc 100644
+index ee96381..327df84 100644
 --- a/src/server/extended.rs
 +++ b/src/server/extended.rs
-@@ -109,6 +109,10 @@ pub struct ExtendedChannel {
-     requested_max_target: Target,
-     target: Target,
+@@ -115,6 +115,10 @@ pub struct ExtendedChannel {
+     hashrate_target: Target,
+     upstream_target: Option<Target>,
      job_id_to_target: HashMap<u32, Target>,
 +    // LoneStrike patch (retarget grace): for each job that was already sent
 +    // when the channel's target changed, the easiest target the channel has
@@ -13,15 +13,15 @@ index 61d88b6..4f7a1fc 100644
      nominal_hashrate: f32,
      stable_hashrate: bool,
      job_store: JobStore<ExtendedJob>,
-@@ -284,6 +288,7 @@ impl ExtendedChannel {
-             requested_max_target: max_target,
-             target,
+@@ -292,6 +296,7 @@ impl ExtendedChannel {
+             hashrate_target: target,
+             upstream_target: None,
              job_id_to_target: HashMap::new(),
 +            lonestrike_job_grace: HashMap::new(),
              nominal_hashrate,
              stable_hashrate: false,
              job_store: JobStore::new(max_past_jobs),
-@@ -469,10 +474,31 @@ impl ExtendedChannel {
+@@ -477,10 +482,31 @@ impl ExtendedChannel {
          }
  
          self.target = target;
@@ -50,18 +50,26 @@ index 61d88b6..4f7a1fc 100644
 +        }
 +    }
 +
-     /// Returns the job ID for a future job from a template ID, if any.
-     pub fn get_future_job_id_from_template_id(&self, template_id: u64) -> Option<u32> {
-         self.job_store
-@@ -574,6 +600,7 @@ impl ExtendedChannel {
-         self.nominal_hashrate = new_nominal_hashrate;
-         self.target = new_target;
+     /// Returns the target for the channel's nominal hashrate at its expected share rate, clamped
+     /// to `requested_max_target`, as computed when the channel was opened or by the last accepted
+     /// [`update_channel`](Self::update_channel).
+@@ -513,6 +539,7 @@ impl ExtendedChannel {
+         let target = self.target_with_upstream();
+         let changed = target != self.target;
+         self.target = target;
++        self.lonestrike_note_target_change();
+         changed
+     }
+ 
+@@ -611,6 +638,7 @@ impl ExtendedChannel {
          self.requested_max_target = *requested_max_target;
+         let old_target = self.target;
+         self.target = self.target_with_upstream();
 +        self.lonestrike_note_target_change();
  
-         Ok(())
-     }
-@@ -819,6 +846,7 @@ impl ExtendedChannel {
+         // big-endian for display, just like in share validation
+         debug!(
+@@ -874,6 +902,7 @@ impl ExtendedChannel {
          // clear the job id to target mapping only after a successful activation,
          // so that an early-return error path does not corrupt channel state.
          self.job_id_to_target.clear();
@@ -69,7 +77,23 @@ index 61d88b6..4f7a1fc 100644
          // associate the new active job with the current target
          self.job_id_to_target.insert(job_id, self.target);
  
-@@ -1044,6 +1072,25 @@ impl ExtendedChannel {
+@@ -923,6 +952,7 @@ impl ExtendedChannel {
+             // there is no active job in this branch, so any previous job target
+             // mappings are obsolete after the chain tip update.
+             self.job_id_to_target.clear();
++            self.lonestrike_job_grace.clear();
+             self.update_chain_tip(set_new_prev_hash.into());
+             return Ok(());
+         }
+@@ -992,6 +1022,7 @@ impl ExtendedChannel {
+             self.job_store.deactivate_job();
+             self.job_store.mark_past_jobs_as_stale();
+             self.job_id_to_target.clear();
++            self.lonestrike_job_grace.clear();
+         }
+ 
+         // dropping the evicted past job's target mapping (its shares degrade to InvalidJobId)
+@@ -1089,6 +1120,25 @@ impl ExtendedChannel {
                  ERROR_CODE_SUBMIT_SHARES_INVALID_JOB_ID,
              ));
          };
@@ -95,7 +119,7 @@ index 61d88b6..4f7a1fc 100644
  
          let extranonce_size = share.extranonce.len();
          if extranonce_size != self.rollable_extranonce_size as usize {
-@@ -5664,4 +5711,142 @@ mod tests {
+@@ -5929,4 +5979,142 @@ mod tests {
              ));
          }
      }
@@ -239,12 +263,12 @@ index 61d88b6..4f7a1fc 100644
 +    }
  }
 diff --git a/src/server/standard.rs b/src/server/standard.rs
-index eadc95a..500e9bf 100644
+index 0b7aec7..0b0c05a 100644
 --- a/src/server/standard.rs
 +++ b/src/server/standard.rs
-@@ -95,6 +95,10 @@ pub struct StandardChannel {
-     requested_max_target: Target,
-     target: Target,
+@@ -101,6 +101,10 @@ pub struct StandardChannel {
+     hashrate_target: Target,
+     upstream_target: Option<Target>,
      job_id_to_target: HashMap<u32, Target>,
 +    // LoneStrike patch (retarget grace): for each job that was already sent
 +    // when the channel's target changed, the easiest target the channel has
@@ -253,15 +277,15 @@ index eadc95a..500e9bf 100644
      nominal_hashrate: f32,
      stable_hashrate: bool,
      share_accounting: ShareAccounting,
-@@ -257,6 +261,7 @@ impl StandardChannel {
-             requested_max_target,
-             target,
+@@ -265,6 +269,7 @@ impl StandardChannel {
+             hashrate_target: target,
+             upstream_target: None,
              job_id_to_target: HashMap::new(),
 +            lonestrike_job_grace: HashMap::new(),
              nominal_hashrate,
              stable_hashrate: false,
              share_accounting: ShareAccounting::new(
-@@ -382,10 +387,31 @@ impl StandardChannel {
+@@ -390,10 +395,31 @@ impl StandardChannel {
          }
  
          self.target = target;
@@ -290,18 +314,26 @@ index eadc95a..500e9bf 100644
 +        }
 +    }
 +
-     /// Updates the nominal hashrate for this channel.
-     pub fn set_nominal_hashrate(&mut self, nominal_hashrate: f32) {
-         self.nominal_hashrate = nominal_hashrate;
-@@ -505,6 +531,7 @@ impl StandardChannel {
-         self.target = new_target;
-         self.nominal_hashrate = nominal_hashrate;
-         self.requested_max_target = requested_max_target;
+     /// Returns the target for the channel's nominal hashrate at its expected share rate, clamped
+     /// to `requested_max_target`, as computed when the channel was opened or by the last accepted
+     /// [`update_channel`](Self::update_channel).
+@@ -426,6 +452,7 @@ impl StandardChannel {
+         let target = self.target_with_upstream();
+         let changed = target != self.target;
+         self.target = target;
 +        self.lonestrike_note_target_change();
-         Ok(())
+         changed
      }
  
-@@ -765,6 +792,7 @@ impl StandardChannel {
+@@ -543,6 +570,7 @@ impl StandardChannel {
+         self.requested_max_target = requested_max_target;
+         let old_target = self.target;
+         self.target = self.target_with_upstream();
++        self.lonestrike_note_target_change();
+ 
+         // big-endian for display, just like in share validation
+         debug!(
+@@ -821,6 +849,7 @@ impl StandardChannel {
          // clear the job id to target mapping only after a successful activation,
          // so that an early-return error path does not corrupt channel state.
          self.job_id_to_target.clear();
@@ -309,7 +341,7 @@ index eadc95a..500e9bf 100644
  
          // associate the new active job with the current target
          self.job_id_to_target.insert(job_id, self.target);
-@@ -828,6 +856,7 @@ impl StandardChannel {
+@@ -878,6 +907,7 @@ impl StandardChannel {
              // there is no active job in this branch, so any previous job target
              // mappings are obsolete after the chain tip update.
              self.job_id_to_target.clear();
@@ -317,7 +349,7 @@ index eadc95a..500e9bf 100644
              self.update_chain_tip(set_new_prev_hash.into());
              return Ok(());
          }
-@@ -919,6 +948,25 @@ impl StandardChannel {
+@@ -969,6 +999,25 @@ impl StandardChannel {
                  ERROR_CODE_SUBMIT_SHARES_INVALID_JOB_ID,
              ));
          };
@@ -343,7 +375,7 @@ index eadc95a..500e9bf 100644
  
          let merkle_root = job.get_merkle_root().to_array();
  
-@@ -4572,4 +4620,125 @@ mod tests {
+@@ -4881,4 +4930,125 @@ mod tests {
              ));
          }
      }

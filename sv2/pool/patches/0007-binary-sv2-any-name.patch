@@ -1,0 +1,115 @@
+LoneStrike patch (any name), for the crates.io dependency binary_sv2 9.0.0: a
+miner's name may have any letters.
+
+binary_sv2 9 takes printable ASCII only in a string of the protocol, and a
+message with any other byte in one no longer decodes. A miner called "Küche"
+was disconnected at once, each time it tried. LoneStrike Cash has promised since
+1.5.39 that every name works. Control characters stay refused: a line break in
+a name could forge lines in the log the dashboard reads.
+
+diff --git a/src/datatypes/non_copy_data_types/str0255.rs b/src/datatypes/non_copy_data_types/str0255.rs
+index 236f57d..302ed64 100644
+--- a/src/datatypes/non_copy_data_types/str0255.rs
++++ b/src/datatypes/non_copy_data_types/str0255.rs
+@@ -33,9 +33,19 @@ pub struct Str0255<'a>(B0255<'a>);
+ #[derive(Clone, PartialEq, Eq)]
+ pub struct Str0255Owned(B0255Owned);
+ 
++// LoneStrike patch (any name): a miner may be called "Küche" or "矿机". Upstream
++// takes printable ASCII only, and a message with any other byte in a name fails
++// to decode: the miner is disconnected, again and again, and never learns why.
++// Only control characters are refused here: they could forge lines in the log
++// that the dashboard reads. Bytes that are no valid UTF-8 (an old firmware's
++// Latin-1) are taken too; `as_str` then gives the part before them.
+ fn validate(bytes: &[u8]) -> Result<(), Error> {
+-    match bytes.iter().find(|byte| !matches!(byte, 0x20..=0x7E)) {
+-        Some(byte) => Err(Error::InvalidStr0255(*byte)),
++    let control = match core::str::from_utf8(bytes) {
++        Ok(text) => text.chars().find(|c| c.is_control()).map(|c| c as u8),
++        Err(_) => bytes.iter().copied().find(u8::is_ascii_control),
++    };
++    match control {
++        Some(byte) => Err(Error::InvalidStr0255(byte)),
+         None => Ok(()),
+     }
+ }
+@@ -52,8 +62,11 @@ macro_rules! impl_str0255 {
+         impl $ty {
+             /// Returns the string.
+             pub fn as_str(&self) -> &str {
+-                core::str::from_utf8(self.0.as_bytes())
+-                    .expect("printable ASCII, checked at construction, is valid UTF-8")
++                let bytes = self.0.as_bytes();
++                match core::str::from_utf8(bytes) {
++                    Ok(text) => text,
++                    Err(e) => core::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or(""),
++                }
+             }
+ 
+             /// Returns the bytes of the string, without the length prefix.
+@@ -261,9 +274,9 @@ mod test {
+     use core::convert::TryFrom;
+ 
+     #[test]
+-    fn accepts_exactly_the_printable_ascii_range() {
++    fn accepts_every_byte_but_control_characters() {
+         for byte in 0..=u8::MAX {
+-            let printable = (0x20..=0x7E).contains(&byte);
++            let printable = !byte.is_ascii_control();
+             let bytes = [b'a', byte];
+             assert_eq!(
+                 Str0255::try_from(&bytes[..]).is_ok(),
+@@ -277,7 +290,25 @@ mod test {
+             );
+         }
+         assert!(Str0255::try_from("").unwrap().is_empty());
+-        assert_eq!(Str0255::try_from("é"), Err(Error::InvalidStr0255(0xC3)));
++        // LoneStrike patch (any name)
++        for name in ["é", "Küche", "矿机.1", "Рабочий", "مُعَدِّن", "⛏ rig #1"] {
++            assert_eq!(Str0255::try_from(name).unwrap().as_str(), name);
++            assert_eq!(Str0255Owned::try_from(name.to_string()).unwrap().as_str(), name);
++            let mut wire = to_bytes(Str0255::try_from(name).unwrap()).unwrap();
++            assert_eq!(from_bytes::<Str0255>(&mut wire).unwrap().as_str(), name);
++        }
++        assert_eq!(Str0255::try_from(&b"K\xfcche"[..]).unwrap().as_str(), "K");
++        assert_eq!(Str0255::try_from(&b"K\xfcche"[..]).unwrap().as_bytes(), b"K\xfcche");
++        assert_eq!(Str0255::try_from(&b"\xff"[..]).unwrap().as_str(), "");
++        assert_eq!(
++            Str0255::try_from("a\nINFO valid share"),
++            Err(Error::InvalidStr0255(b'\n'))
++        );
++        assert_eq!(Str0255::try_from("a\u{85}b"), Err(Error::InvalidStr0255(0x85)));
++        assert_eq!(
++            Str0255::try_from(&b"\xfc\n"[..]),
++            Err(Error::InvalidStr0255(b'\n'))
++        );
+         assert_eq!(
+             Str0255Owned::try_from("tab\t".to_string()),
+             Err(Error::InvalidStr0255(b'\t'))
+@@ -323,20 +354,20 @@ mod test {
+         assert_eq!(strings, ["a", "b"]);
+         assert_eq!(to_bytes(seq).unwrap(), vec![2, 1, b'a', 1, b'b']);
+ 
+-        let mut invalid = vec![2, 1, b'a', 1, 0x80];
++        let mut invalid = vec![2, 1, b'a', 1, 0x07];
+         assert_eq!(
+             from_bytes::<Seq0255<Str0255>>(&mut invalid),
+-            Err(Error::InvalidStr0255(0x80))
++            Err(Error::InvalidStr0255(0x07))
+         );
+-        let mut invalid = vec![1, 0, 1, 0x80];
++        let mut invalid = vec![1, 0, 1, 0x07];
+         assert_eq!(
+             from_bytes::<Seq064K<Str0255>>(&mut invalid),
+-            Err(Error::InvalidStr0255(0x80))
++            Err(Error::InvalidStr0255(0x07))
+         );
+-        let mut invalid = vec![1, 1, 0x80];
++        let mut invalid = vec![1, 1, 0x07];
+         assert_eq!(
+             from_bytes::<Sv2Option<Str0255>>(&mut invalid),
+-            Err(Error::InvalidStr0255(0x80))
++            Err(Error::InvalidStr0255(0x07))
+         );
+     }
+ 

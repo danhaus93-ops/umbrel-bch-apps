@@ -1035,7 +1035,7 @@ function sv2Ingest() {
       if (clock > sv2NameHints.at) sv2NameHints.names = {};   // names from before it are no one's now
       // ...and every connection it had is closed: its records are set aside
       // as closed ones. A STANDARD channel's opening is never logged (sv2-apps
-      // v0.9.2 logs only the extended one's Success), so nothing else could
+      // v0.9.2 and v0.10 log only the extended one's Success), so nothing else could
       // tell its next session from it on the same ids.
       sv2RetireAll(clock);
     }

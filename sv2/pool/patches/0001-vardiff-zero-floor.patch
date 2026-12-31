@@ -1,8 +1,8 @@
 diff --git a/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs b/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
-index 9886afa4..734678cd 100644
+index 4a008c8a..71feac4b 100644
 --- a/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
 +++ b/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
-@@ -225,7 +225,19 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+@@ -210,7 +210,19 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
                      &self.coinbase_reward_script,
                  );
  
@@ -21,9 +21,9 @@ index 9886afa4..734678cd 100644
 +                    }
 +                };
                  let requested_max_target = Target::from_le_bytes(msg.max_target.to_array());
-                 let extranonce_prefix = match self
-                     .extranonce_allocator
-@@ -418,7 +430,19 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+                 if let Some(error_code) = stratum_apps::utils::open_channel_refusal(
+                     &requested_max_target,
+@@ -444,7 +456,19 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
              client_id.expect("client_id must be present for downstream_id extraction");
          info!("Received OpenExtendedMiningChannel: {}", msg);
  
@@ -44,7 +44,7 @@ index 9886afa4..734678cd 100644
          let requested_max_target = Target::from_le_bytes(msg.max_target.to_array());
          let requested_min_rollable_extranonce_size = msg.min_extranonce_size;
  
-@@ -1259,7 +1283,19 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+@@ -1141,7 +1165,19 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
          let downstream_id =
              client_id.expect("client_id must be present for downstream_id extraction");
          let channel_id = msg.channel_id;

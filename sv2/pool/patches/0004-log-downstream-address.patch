@@ -12,10 +12,10 @@ telemetry was read from the miner. This adds one line:
 which the Cash engine reads (SV2_RE_ADDR in the dashboard's server.js).
 
 diff --git a/pool-apps/pool/src/lib/channel_manager/mod.rs b/pool-apps/pool/src/lib/channel_manager/mod.rs
-index 61e2bd6..eeab858 100644
+index b9b900bf..0d8ce6e1 100644
 --- a/pool-apps/pool/src/lib/channel_manager/mod.rs
 +++ b/pool-apps/pool/src/lib/channel_manager/mod.rs
-@@ -373,6 +373,11 @@ impl ChannelManager {
+@@ -422,6 +422,11 @@ impl ChannelManager {
                                          .downstream_id_factory
                                          .fetch_add(1, Ordering::SeqCst);
  

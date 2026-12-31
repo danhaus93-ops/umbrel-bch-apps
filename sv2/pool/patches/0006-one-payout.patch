@@ -1,0 +1,58 @@
+LoneStrike patch (one payout): every block pays the address set in the app.
+
+Upstream reads a miner's name for a wish about the payout: a Bitcoin address in
+it, alone or before the first dot, or in "sri/solo/<address>/<worker>", gets the
+block instead of the pool's own payout script. A miner that came over from
+mining Bitcoin still has such an address as its name. Its block would have gone
+to that address on the Bitcoin Cash chain, and a bc1 address cannot be spent
+there: the reward would be lost for good. The app says the opposite, too ("A
+block found over Stratum V2 pays this address"). Upstream also refuses a second
+miner on the same connection whose name holds another address, and any name
+that begins with "sri/" and is none of its forms.
+
+diff --git a/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs b/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
+index ed40fcca..6513f3e7 100644
+--- a/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
++++ b/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
+@@ -1,4 +1,4 @@
+-use std::{convert::TryFrom, sync::atomic::Ordering};
++use std::sync::atomic::Ordering;
+ use stratum_apps::stratum_core::{
+     mining_sv2::{
+         CloseChannelOwned, OpenExtendedMiningChannelOwned, OpenExtendedMiningChannelSuccessOwned,
+@@ -59,6 +59,17 @@ fn extranonce_allocation_error_code(
+     }
+ }
+ 
++// LoneStrike patch (one payout): a block pays the payout script this pool is set
++// to, whatever the miner's name says. Upstream reads an address in the name (a
++// Bitcoin one, alone or before the first dot, or in "sri/solo/<address>") as
++// "pay this address instead". On Bitcoin Cash that is no friend's address but
++// one left over from mining Bitcoin, and a bc1 one cannot be spent there: the
++// block would be lost. It also turned away a second miner on the same
++// connection with another address in its name, and any name like "sri/miner1".
++fn lonestrike_payout_mode(_user_identity: &str) -> Result<PayoutMode, PayoutModeError> {
++    Ok(PayoutMode::FullDonation)
++}
++
+ #[cfg_attr(not(test), hotpath::measure_all)]
+ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+     type Error = PoolError<error::ChannelManager>;
+@@ -159,7 +170,7 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+                     ));
+                 };
+ 
+-                let payout_mode = match PayoutMode::try_from(user_identity) {
++                let payout_mode = match lonestrike_payout_mode(user_identity) {
+                     Ok(mode) => mode,
+                     Err(PayoutModeError::NoPayoutMode(_)) => PayoutMode::FullDonation,
+                     Err(_) => {
+@@ -488,7 +499,7 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+                         .into()]);
+                 }
+ 
+-                let payout_mode = match PayoutMode::try_from(user_identity) {
++                let payout_mode = match lonestrike_payout_mode(user_identity) {
+                     Ok(mode) => mode,
+                     Err(PayoutModeError::NoPayoutMode(_)) => PayoutMode::FullDonation,
+                     Err(_) => {

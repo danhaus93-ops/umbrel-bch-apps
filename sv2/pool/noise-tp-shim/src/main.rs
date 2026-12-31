@@ -12,28 +12,37 @@
 // its re-exported stratum_core, so the Noise and framing code always match the
 // pool's. (sv2-apps v0.9: read_frame hands back the frame's serialized bytes
 // and write_frame takes any EncodableFrame, so no message parsing is needed.)
+//
+// sv2-apps v0.10: whoever opens a Noise connection must know the other side's
+// authority key, the pool included (public_key in its config), and a server
+// shows a static key with a certificate it was issued instead of signing one
+// for each connection. The shim shows the pool the very file the pool shows
+// its miners: the entrypoint issues it from the app's one authority key.
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use stratum_apps::key_utils::{Secp256k1PublicKey, Secp256k1SecretKey};
-use stratum_apps::network_helpers::accept_noise_connection;
+use stratum_apps::key_utils::Secp256k1PublicKey;
+use stratum_apps::network_helpers::{accept_noise_connection, ResponderCredentials};
 use stratum_apps::stratum_core::framing_sv2::framing::SerializedFrame;
 
 const POOL_LISTEN: &str = "0.0.0.0:8442"; // pool connects here (Noise)
 // BRIDGE_ADDR from env
-const CERT_VALIDITY: u64 = 3600;
 // SV2 frame header: extension_type u16, msg_type u8, msg_length u24 (LE)
 const HEADER_LEN: usize = 6;
-
-// authority keypair MUST match the pool's config exactly
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pub_s = std::env::var("SHIM_AUTH_PUB").expect("SHIM_AUTH_PUB not set");
-    let prv_s = std::env::var("SHIM_AUTH_PRV").expect("SHIM_AUTH_PRV not set");
     let pub_key: Secp256k1PublicKey = pub_s.parse().expect("bad pub key");
-    let prv_key: Secp256k1SecretKey = prv_s.parse().expect("bad prv key");
+    // read before every handshake, so a renewed certificate needs no restart
+    let credentials = ResponderCredentials::File {
+        path: std::env::var("SHIM_STATIC_KEY").expect("SHIM_STATIC_KEY not set").into(),
+        authority_public_key: Some(pub_key),
+    };
+    if let Err(e) = credentials.check().await {
+        eprintln!("[shim] the static key and certificate cannot be used: {e:?}");
+    }
 
     let listener = TcpListener::bind(POOL_LISTEN).await?;
     eprintln!("[shim] Noise TP listening on {POOL_LISTEN}");
@@ -41,9 +50,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         let (pool_sock, peer) = listener.accept().await?;
         eprintln!("[shim] pool connected from {peer}");
-        let (pk, sk) = (pub_key, prv_key);
+        let credentials = credentials.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle(pool_sock, pk, sk).await {
+            if let Err(e) = handle(pool_sock, credentials).await {
                 eprintln!("[shim] session ended: {e:?}");
             }
         });
@@ -52,11 +61,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn handle(
     pool_sock: TcpStream,
-    pub_key: Secp256k1PublicKey,
-    prv_key: Secp256k1SecretKey,
+    credentials: ResponderCredentials,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // 1. Noise handshake with the pool, using SRI's tested responder
-    let noise = accept_noise_connection(pool_sock, pub_key, prv_key, CERT_VALIDITY)
+    let noise = accept_noise_connection(pool_sock, &credentials)
         .await
         .map_err(|e| format!("noise handshake failed: {e:?}"))?;
     let (mut nrd, mut nwr) = noise.into_split();

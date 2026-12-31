@@ -25,27 +25,33 @@ permissions:
 
 jobs:
   retarget-grace:
-    # channels_sv2 9.0.0 with patches/0003 applied, exactly as the pool image
+    # channels_sv2 10.0.0 with patches/0003 applied, exactly as the pool image
     # builds it: the crate's own unit tests, the two LoneStrike ones included.
     # Since 1.4.82 those also lower the difficulty and raise it again mid-job:
     # the job sent before keeps the lowered target, a job sent after doesn't.
+    # And binary_sv2 9.0.0 with patches/0007: names in any letters (1.5.49).
     runs-on: ubuntu-latest
     container: rust:1.88-bookworm
     steps:
       - uses: actions/checkout@v4
-      - name: Unit tests of the patched channels_sv2
+      - name: Unit tests of the patched channels_sv2 and binary_sv2
         shell: bash
         run: |
           set -euo pipefail
           sha=$(sed -n 's/.*git checkout \([0-9a-f]\{40\}\).*/\1/p' sv2/pool/Dockerfile)
           git clone -q https://github.com/stratum-mining/sv2-apps.git /tmp/sv2-apps
           cd /tmp/sv2-apps && git checkout -q "$sha" && cargo fetch -q
-          src=$(find "$CARGO_HOME/registry/src" -maxdepth 2 -type d -name 'channels_sv2-9.0.0' | head -1)
+          src=$(find "$CARGO_HOME/registry/src" -maxdepth 2 -type d -name 'channels_sv2-10.0.0' | head -1)
           cp -r "$src" /tmp/channels_sv2 && cd /tmp/channels_sv2
           git apply "$GITHUB_WORKSPACE/sv2/pool/patches/0003-channels-sv2-retarget-grace.patch"
           cargo test --lib 2>&1 | tee /tmp/t.log
           grep -q "test server::extended::tests::test_lonestrike_lowered_target_counts_on_jobs_sent_before_it ... ok" /tmp/t.log
           grep -q "test server::standard::tests::test_lonestrike_lowered_target_counts_on_jobs_sent_before_it ... ok" /tmp/t.log
+          src=$(find "$CARGO_HOME/registry/src" -maxdepth 2 -type d -name 'binary_sv2-9.0.0' | head -1)
+          cp -r "$src" /tmp/binary_sv2 && cd /tmp/binary_sv2
+          git apply "$GITHUB_WORKSPACE/sv2/pool/patches/0007-binary-sv2-any-name.patch"
+          cargo test 2>&1 | tee /tmp/b.log
+          grep -q "str0255::test::accepts_every_byte_but_control_characters ... ok" /tmp/b.log
 
   e2e:
     name: e2e (${{ matrix.arch }}, ${{ matrix.pool }} pool)
