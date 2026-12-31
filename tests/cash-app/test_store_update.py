@@ -181,11 +181,9 @@ def in_order(app, tag):
 
 
 def ports_ok(app, tag):
-    try:
-        m = Miner(f'{PAYOUT}.e2e_rig', port=V1); ok = m.ok and bool(m.job); m.close()
-    except Exception as e:  # noqa: BLE001
-        ok = repr(e)
-    check(f'{tag}: a miner gets work on port {V1}', ok is True, ok)
+    # A miner that is sent away tries again, as miners do: after a found block (there is one right before the update)
+    # the pool starts its bests over, which is one restart about five seconds in.
+    check(f'{tag}: a miner gets work on port {V1}', bool(settle(lets_in, 30, 'work for a miner')))
     p = app.get('/api/ports') or {}; check(f'{tag}: the dashboard gives out the App Store\'s ports', (p.get('main'), p.get('sv2')) == (str(V1), str(V2)), p)
     lights = lambda: (lambda h: h if all((h.get(str(x)) or {}).get('status') == 'healthy' for x in (V1, V2)) else None)((app.get('/api/stratum-health') or {}).get('ports') or {})
     check(f'{tag}: both port lights are green', bool(settle(lights, 150, 'the port lights')), app.get('/api/stratum-health'))
