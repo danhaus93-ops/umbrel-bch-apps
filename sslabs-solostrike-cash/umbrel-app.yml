@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.50"
+version: "1.5.51"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,16 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.51: a miner that keeps hanging stands out now (LoneStrike 3.9.68). Once
+  it hung three times within 7 days, The Crew marks it, its own page says how
+  often, and the message about a restart says so as well. Hangs are counted,
+  not tries: one hang can take several restarts.
+
+
+  Settings → My miners lists the restarts of the week by miner, those that
+  hang most first, and shows which step helped: a restart, or its smart plug.
+
+
   1.5.50: over Stratum V2, the pool now confirms every share the moment it
   accepts it. Until now it waited for ten of them, or 30 seconds, so a Bitaxe
   showed shares as "pending" and a response time of many seconds. No share was

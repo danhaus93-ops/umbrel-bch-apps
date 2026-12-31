@@ -40,7 +40,10 @@ jobs:
       - name: The store as it is, and as it is to be
         run: tests/store/store_packages.sh store-next "$BRANCH"
       - name: Update it, and install it afresh
-        run: python3 -u tests/cash-app/test_store_update.py --old /tmp/store/lonestrike-cash --new /tmp/next/lonestrike-cash --node /tmp/store/bitcoin-cash-node
+        run: |
+          # a branch that doesn't touch this app has nothing to test here
+          if diff -r /tmp/store/lonestrike-cash /tmp/next/lonestrike-cash > /dev/null; then echo 'lonestrike-cash is as it is in the store'; exit 0; fi
+          python3 -u tests/cash-app/test_store_update.py --old /tmp/store/lonestrike-cash --new /tmp/next/lonestrike-cash --node /tmp/store/bitcoin-cash-node
 
   fulcrum:
     name: Fulcrum (BCH), from the App Store's version to the next (${{ matrix.arch }})
@@ -57,7 +60,10 @@ jobs:
       - name: The store as it is, and as it is to be
         run: tests/store/store_packages.sh store-next "$BRANCH"
       - name: Update it, and install it afresh
-        run: python3 -u tests/fulcrum/test_fulcrum_app.py --old-compose /tmp/store/fulcrum-bch/docker-compose.yml --package /tmp/next/fulcrum-bch --node-package /tmp/store/bitcoin-cash-node
+        run: |
+          # a branch that doesn't touch this app has nothing to test here
+          if diff -r /tmp/store/fulcrum-bch /tmp/next/fulcrum-bch > /dev/null; then echo 'fulcrum-bch is as it is in the store'; exit 0; fi
+          python3 -u tests/fulcrum/test_fulcrum_app.py --old-compose /tmp/store/fulcrum-bch/docker-compose.yml --package /tmp/next/fulcrum-bch --node-package /tmp/store/bitcoin-cash-node
 
   lint:
     name: Umbrel's linter, with its image checks
