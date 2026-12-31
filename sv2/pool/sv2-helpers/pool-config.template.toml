@@ -5,7 +5,11 @@ coinbase_reward_script = "raw(__PAYOUT_SCRIPT__)"
 server_id = 1
 pool_signature = "__POOL_SIGNATURE__"
 shares_per_minute = __SHARES_PER_MINUTE__
-share_batch_size = 10
+# Each share is confirmed as soon as it is accepted, like LoneStrike's Bitcoin
+# pool does it. SRI's default waits for ten: that saves a big pool traffic, but a
+# home miner shows its shares as "pending" meanwhile, and a response time of many
+# seconds.
+share_batch_size = 1
 monitoring_address = "0.0.0.0:9090"
 monitoring_cache_refresh_secs = 15
 
