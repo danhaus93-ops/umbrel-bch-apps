@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-fulcrum
 category: networking
 name: Fulcrum (BCH)
-version: "1.3.10"
+version: "1.3.11"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-fulcrum/icon.svg
 tagline: Electrum server for your Bitcoin Cash node — connect your wallet
 description: >-
@@ -16,10 +16,9 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
 releaseNotes: >-
-  Less memory. Fulcrum gets 1 GB for its database while it makes its first
-  index, which is quicker with it. Once that is done it needs far less, and now
-  takes 256 MB from its next start on, this update included. Wallets and the
-  BCH Explorer connect as before.
+  Upkeep: the small helper that writes Fulcrum's settings runs on the newest
+  version of its base system (Alpine 3.25.1). Your index stays, and wallets
+  and the BCH Explorer connect as before.
 developer: LoneStrike Labs
 website: https://github.com/cculianu/Fulcrum
 dependencies:

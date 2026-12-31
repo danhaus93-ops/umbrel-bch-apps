@@ -473,6 +473,10 @@ def main():
 
     def back():
         for r in rows(state()):
+            # (a miner on a standard channel stands there as sv2-2.2 until the pool's API, which is
+            # up to 15 s old, names it: that is not yet white1 back, and its IP not the translator's)
+            if re.search(r'(?:^|\.)sv2-\d+\.\d+$', str(r.get('name', ''))):
+                continue
             if r.get('status') == 'online' and (r.get('shares') or 0) > 0 and r['name'] not in first \
                     and (r.get('lastSeen') or 0) / 1000 > t_back:
                 first[r['name']] = r.get('shares')
