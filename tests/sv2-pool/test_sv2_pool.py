@@ -360,6 +360,12 @@ user_identity = "e2e-ext"
     print(f'  node verdicts on stale solutions: {verdicts.count("bad-prevblk")} bad-prevblk', flush=True)
     check('the node refused no block for any other reason', not bad, bad)
 
+    # 1.5.50: one confirmation for each share, not one for ten. (Here every share is a block, and the
+    # pool confirms a block's share on its own anyway: so this reads the setting the pool runs with.)
+    if args.pool_image.startswith('test/'):
+        check('the pool confirms each share, not groups of ten', docker(
+            'exec', 'pool', 'grep', '-cx', 'share_batch_size = 1', '/data/pool-config.toml', check=False).stdout.strip() == '1')
+
     if docker('exec', 'pool', 'test', '-x', '/usr/local/bin/sv2-certificate', check=False).returncode == 0:
         print('the certificate the pool shows its miners (since sv2-apps 0.10)', flush=True)
         check('the file with the static key is for root alone',
