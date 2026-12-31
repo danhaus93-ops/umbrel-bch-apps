@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.51"
+version: "1.5.52"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,24 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.52: the number pad of a phone stays open (LoneStrike 3.9.69). On a
+  miner's own page, the field for its speed or voltage was made anew with
+  every live update: typing was cut off, and the last digit couldn't be
+  deleted. Now you can empty it, type a new number, and drag the slider all
+  the way. The same goes for the fan, the temperatures to warn at, and what a
+  kWh costs.
+
+
+  The tuning page knows an Antminer now: its own speeds, from 100 MHz on, what
+  is usual for its voltage, and no voltage to set where its power supply
+  decides alone. It shows the speed the miner was told, also while it is still
+  climbing to it. With TNA-OS, you see how fast its fans turn.
+
+
+  An iPhone no longer zooms into the field you tap, so the page doesn't stay
+  shifted sideways.
+
+
   1.5.51: a miner that keeps hanging stands out now (LoneStrike 3.9.68). Once
   it hung three times within 7 days, The Crew marks it, its own page says how
   often, and the message about a restart says so as well. Hangs are counted,
