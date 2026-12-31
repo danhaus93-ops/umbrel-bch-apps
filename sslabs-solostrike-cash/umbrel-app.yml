@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.52"
+version: "1.5.53"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,24 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.53: an Antminer S19 XP with TNA-OS gets a page of its own, made for a
+  phone (LoneStrike 3.9.70). Open the miner in The Crew and tap its address.
+  Six gauges, what really arrives beside what the miner says, the last hour as
+  a line, and why shares were refused. If its chips do part of the work twice
+  because they run too fast, the page says so, and sets the better speed with
+  one tap.
+
+
+  Its board, chip by chip: one square for each of the 110, with what it finds
+  inside. Green, orange or red shows how it does, counted from the shares it
+  sent to your pool. Tap one for more.
+
+
+  Speed, fans and heat limits, a restart of the mining or of the whole miner,
+  all from there. Nothing is flashed or installed on the miner. Every other
+  miner stays exactly as it was.
+
+
   1.5.52: the number pad of a phone stays open (LoneStrike 3.9.69). On a
   miner's own page, the field for its speed or voltage was made anew with
   every live update: typing was cut off, and the last digit couldn't be
