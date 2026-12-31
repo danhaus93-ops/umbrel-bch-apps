@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.46"
+version: "1.5.47"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,26 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.47: smart plugs always come back on, and Antminers have their own name
+  again (LoneStrike 3.9.65). If a maker's servers were slow to answer, the app
+  could take a plug for one that doesn't switch off, and leave it off. Now the
+  last thing a plug hears is always on, and a slow answer is waited for.
+
+
+  An Antminer with TNA-OS was shown as a home miner with the same chip: an S19
+  XP as a BitAxe Hex, an S21 as a NerdQaxe+. Now the app goes by what the
+  miner says it is.
+
+
+  The library behind the dashboard's live connection is up to date. Four holes
+  in it were made public on December 30. Someone could have used them to crash
+  or stall the dashboard; mining runs separately.
+
+
+  Report a problem is a little more exact about how long the engine has been
+  running, and about a miner's model.
+
+
   1.5.46: smart plugs, and Report a problem (LoneStrike 3.9.64). Some miners
   hang so badly that a restart over the network doesn't help. Put such a miner
   on a smart plug, and the app can switch its power off for a few seconds and
