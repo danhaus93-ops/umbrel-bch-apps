@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.55"
+version: "1.5.56"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,13 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.56: Your pool's address, whatever you paste (LoneStrike 3.9.73). Copied
+  from a browser, it came with https:// and a port, and all of that went into
+  the QR codes and links for your miners. Now only the address stays: in the
+  setup, on the Stratum card, and for a smart plug. One that was saved the
+  wrong way is right again by itself.
+
+
   1.5.55: BareBones' header stands still (LoneStrike 3.9.72). On an iPhone or
   iPad, Safari could place it only on every second pixel while the page
   scrolled under it, and it shook. The same goes for every other theme when
