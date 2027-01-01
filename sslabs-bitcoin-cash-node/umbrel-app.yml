@@ -25,7 +25,7 @@ description: >-
   the app: the node keeps only the newest blocks, which is enough to solo mine
   with LoneStrike Cash (Fulcrum and the Explorer need Full).
 
-  Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
+  Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qrnn5cc0fs7t3chwtgp7vnchxuafk2ad2vmu9aetpt
 releaseNotes: >-
   29.1.53: Tor is up to date. The node now runs on Tor 0.4.9.14 instead of
   0.4.9.11, a security release that the Tor Project asks everybody to install:

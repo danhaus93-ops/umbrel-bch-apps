@@ -449,8 +449,9 @@ console.log(JSON.stringify({afterReset,afterMerge,afterNewRecord,newChannel}));
     base_block = _re.search(r"// Chris \(2026-07-18\):.*?\nfunction sv2DropBases\(cid\) \{.*?\n\}", SRC, _re.S).group(0)
     reset_fn = _extract_fn(SRC, "function sv2ApplyReset(")
     floor_fn = _extract_fn(SRC, "function sv2ApiFloor(")
+    by_name = _re.search(r"^const byName = .*$", SRC, _re.M).group(0)      # 1.5.54: lists kept by a miner's name
     with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
-        f.write(js % (base_block, floor_fn, reset_fn)); pth = f.name
+        f.write(by_name + "\n" + js % (base_block, floor_fn, reset_fn)); pth = f.name
     r = subprocess.run(["node", pth], capture_output=True, text=True)
     try: d = _json.loads(r.stdout.strip().split("\n")[-1])
     except Exception:

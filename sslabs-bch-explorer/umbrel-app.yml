@@ -22,7 +22,7 @@ description: >-
 
   Built on the open-source Bitcoin Cash Explorer (a Bitcoin Cash fork of mempool).
 
-  Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qpp8hg2n60mhhlsr2apw6l60x5vrdq0vp5pq3j4gyt
+  Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qrnn5cc0fs7t3chwtgp7vnchxuafk2ad2vmu9aetpt
 releaseNotes: >-
   3.22.2: security updates for three libraries of the Explorer's server: the
   ones behind its live connection, its database and its requests to other
