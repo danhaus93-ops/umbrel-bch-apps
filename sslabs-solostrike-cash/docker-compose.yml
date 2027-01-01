@@ -161,7 +161,7 @@ services:
       - pool
 
   sv2-bridge:
-    image: ghcr.io/danhaus93-ops/bchn-sv2-bridge:1c246bb256b92b892c59e44258319d58c24c1171@sha256:05ac2a3438bf80a8d2b2c5aacdee9903d18c2927b884eca80de69e27383b89ca
+    image: ghcr.io/danhaus93-ops/bchn-sv2-bridge:7c2273a9fb599608855223fc91f724b60c32bca4@sha256:291afe6804cfe833c02715e0bef8bddc203f0f91d26a57812c00d95ca7d91ca6
     restart: on-failure
     environment:
       # 1.5.40: as for the pool
