@@ -9,7 +9,7 @@ services:
 
   # ---- Frontend (Angular served by nginx) ----
   web:
-    image: ghcr.io/danhaus93-ops/bch-explorer-frontend:cb59bd91e67007ef46bc8b483da2fb8b830f1df5@sha256:fb629bf46d4e39910a034a9cc56c0c377bd9b6c2755a94bcfb6e07b2c7593a3b
+    image: ghcr.io/danhaus93-ops/bch-explorer-frontend:e80822616d58571805338ba57386c63b67cbe59e@sha256:faef85ede6f7b30295956825dd42652d9568d5c96fcb536f8ed5eb3e82098b79
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 1m
