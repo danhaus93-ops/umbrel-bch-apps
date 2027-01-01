@@ -24,7 +24,7 @@ services:
 
   # ---- Backend (Node API + indexer, includes Rust gbt) ----
   api:
-    image: ghcr.io/danhaus93-ops/bch-explorer-backend:cb59bd91e67007ef46bc8b483da2fb8b830f1df5@sha256:3acd78150a24e7fccd8f5b3071f28270219fd066de7b99bb805a4f2734bddbe0
+    image: ghcr.io/danhaus93-ops/bch-explorer-backend:e80822616d58571805338ba57386c63b67cbe59e@sha256:3a7ba459edf78361f52b1fe1e56e5c3067319fc20e8c6d937c3480fed9b81db4
     user: "1000:1000"
     restart: on-failure
     stop_grace_period: 1m
