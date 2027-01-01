@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-bch-explorer
 category: networking
 name: Bitcoin Cash Explorer
-version: "3.22.2"
+version: "3.22.3"
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-bch-explorer/icon.svg
 tagline: A mempool-style block explorer for your own Bitcoin Cash node
 description: >-
@@ -24,6 +24,16 @@ description: >-
 
   Donations are never expected — but if LoneStrike Labs apps are useful to you, they keep development going: qrnn5cc0fs7t3chwtgp7vnchxuafk2ad2vmu9aetpt
 releaseNotes: >-
+  3.22.3: the Explorer finds its own server again. When that one had crashed,
+  your Umbrel could give it another address as it came back, and then no page
+  got an answer any more until you restarted the app. Now the page finds it
+  within seconds.
+
+
+  And it starts without internet: until now it waited for it. Your data and
+  settings stay.
+
+
   3.22.2: security updates for three libraries of the Explorer's server: the
   ones behind its live connection, its database and its requests to other
   servers. The project itself is still at 3.22.1, so nothing else changes.
