@@ -2,7 +2,7 @@
   "bchn-dashboard": {"digest": "sha256:f7f030e8841ed11dfc2128a58dd975f3668acabab7e1260bc302fe20036281a3", "tags": ["fc09ca090e7fa1e22111635c85d2218eca396c23", "latest"]},
   "solostrike-cash-dashboard": {"digest": "sha256:a82fc23858e50caa0a340325c575a388b693eda80cb7992328619f575c682fdf", "tags": ["7c2273a9fb599608855223fc91f724b60c32bca4", "latest"]},
   "asicseer-pool": {"digest": "sha256:7aad551aec3794acb392523c3688ef00d605482c5408ba6c12eec0148b2343ec", "tags": ["1c246bb256b92b892c59e44258319d58c24c1171", "latest"]},
-  "lonestrike-sv2-pool": {"digest": "sha256:a20225853e2666c84262574eb5744cf5f9ebde50a2e70de35f503145f71d37b3", "tags": ["cd465f9b4dad146e02d44c91f0172ec2e340c20f", "latest"]},
+  "lonestrike-sv2-pool": {"digest": "sha256:aa14f1fd637f2545daf7eff1bba37fb9a89a82f540b55b1864409f182385872a", "tags": ["7c2273a9fb599608855223fc91f724b60c32bca4", "latest"]},
   "bchn-sv2-bridge": {"digest": "sha256:291afe6804cfe833c02715e0bef8bddc203f0f91d26a57812c00d95ca7d91ca6", "tags": ["7c2273a9fb599608855223fc91f724b60c32bca4", "latest"]},
   "fulcrum-info": {"digest": "sha256:de8942c62e72c6d7c8f4988f3c5d45e58cfb34c901f3babc5bbfb81ccf10fd46", "tags": ["de5bab336c06fddf5c5a4acd71f303c865c46413", "latest"]},
   "bch-explorer-frontend": {"digest": "sha256:faef85ede6f7b30295956825dd42652d9568d5c96fcb536f8ed5eb3e82098b79", "tags": ["e80822616d58571805338ba57386c63b67cbe59e", "latest"]},
