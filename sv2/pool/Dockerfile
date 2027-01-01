@@ -24,7 +24,10 @@ RUN cd /src/sv2-apps && git apply /patches/0001-vardiff-zero-floor.patch \
          pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs)" = 2 \
     && ! grep -rq "PayoutMode::try_from" pool-apps/pool/src/ \
     && git apply /patches/0008-one-run-per-process.patch \
-    && grep -qF 'LoneStrike: this run is over' pool-apps/pool/src/lib/mod.rs
+    && grep -qF 'LoneStrike: this run is over' pool-apps/pool/src/lib/mod.rs \
+    && git apply /patches/0009-log-nonce.patch \
+    && test "$(grep -cF 'share_hash: {}, share_work: {}, nonce: {:08x}' \
+         pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs)" = 4
 # ^ the LoneStrike Cash dashboard parses that share line (SV2_RE_SHARE): a new
 #   SRI release that rewords it must fail here, not silently blind the dashboard.
 #   0004 (1.5.6) logs each miner's IP with its downstream_id (SV2_RE_ADDR), so
@@ -36,6 +39,8 @@ RUN cd /src/sv2-apps && git apply /patches/0001-vardiff-zero-floor.patch \
 #   the build if a new release reads the name for a payout anywhere else.
 #   0008 (1.5.49): the pool ends when it loses the bridge, as before 0.10, and
 #   the entrypoint starts it again: the dashboard goes by that line.
+#   0009 (1.5.57): the nonce at the end of that share line. It tells which chip
+#   of an Antminer found the share (LoneStrike's page for an S19 XP).
 # 0003 patches a crates.io dependency, channels_sv2 10.0.0 (share validation):
 # take the exact source cargo resolved for this tree, patch it, and point the
 # workspace at it with [patch.crates-io]. The checks fail the build if the

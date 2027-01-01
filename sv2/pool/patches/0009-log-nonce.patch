@@ -1,0 +1,57 @@
+LoneStrike patch (nonce): each share's line ends with the nonce it was found
+with.
+
+An Antminer gives each of its chips a part of the nonces of its own, so the
+nonce tells which chip found a share. LoneStrike counts them on the page it has
+for an Antminer S19 XP: a chip that finds less than the others, or nothing any
+more, is seen there. ckpool writes the nonce into its share log; this pool
+only wrote the hash, from which it can't be told.
+
+diff --git a/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs b/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
+index 6513f3e7..47af0b71 100644
+--- a/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
++++ b/pool-apps/pool/src/lib/channel_manager/mining_message_handler.rs
+@@ -884,8 +884,8 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+                                             let share_work =
+                                                 standard_channel.get_target().difficulty_float();
+                                             info!(
+-                                                "SubmitSharesStandard: valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {} ✅",
+-                                                downstream_id, channel_id, msg.sequence_number, share_hash, share_work
++                                                "SubmitSharesStandard: valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {}, nonce: {:08x} ✅",
++                                                downstream_id, channel_id, msg.sequence_number, share_hash, share_work, msg.nonce
+                                             );
+                                             info!("SubmitSharesStandard: {} ✅", success);
+                                             messages.push(
+@@ -896,8 +896,8 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+                                             let share_work =
+                                                 standard_channel.get_target().difficulty_float();
+                                             info!(
+-                                                "SubmitSharesStandard: valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {} ✅",
+-                                                downstream_id, channel_id, msg.sequence_number, share_hash, share_work
++                                                "SubmitSharesStandard: valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {}, nonce: {:08x} ✅",
++                                                downstream_id, channel_id, msg.sequence_number, share_hash, share_work, msg.nonce
+                                             );
+                                         }
+                                     }
+@@ -1073,8 +1073,8 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+                                             let share_work =
+                                                 extended_channel.get_target().difficulty_float();
+                                             info!(
+-                                                "SubmitSharesExtended: valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {} ✅",
+-                                                downstream_id, channel_id, msg.sequence_number, share_hash, share_work
++                                                "SubmitSharesExtended: valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {}, nonce: {:08x} ✅",
++                                                downstream_id, channel_id, msg.sequence_number, share_hash, share_work, msg.nonce
+                                             );
+                                             info!("SubmitSharesExtended: {} ✅", success);
+                                             messages.push(
+@@ -1085,8 +1085,8 @@ impl HandleMiningMessagesFromClientOwnedAsync for ChannelManager {
+                                             let share_work =
+                                                 extended_channel.get_target().difficulty_float();
+                                             info!(
+-                                                "SubmitSharesExtended: valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {} ✅",
+-                                                downstream_id, channel_id, msg.sequence_number, share_hash, share_work
++                                                "SubmitSharesExtended: valid share | downstream_id: {}, channel_id: {}, sequence_number: {}, share_hash: {}, share_work: {}, nonce: {:08x} ✅",
++                                                downstream_id, channel_id, msg.sequence_number, share_hash, share_work, msg.nonce
+                                             );
+                                         }
+                                     }
