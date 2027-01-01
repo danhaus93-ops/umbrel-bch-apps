@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.54"
+version: "1.5.55"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,17 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.55: BareBones' header stands still (LoneStrike 3.9.72). On an iPhone or
+  iPad, Safari could place it only on every second pixel while the page
+  scrolled under it, and it shook. The same goes for every other theme when
+  you show the cards below each other.
+
+
+  The S19 XP's page: the number above the chart no longer covers the line, and
+  beside the rejected shares stands how many of a hundred that is. They are
+  red only from 1% on, no longer from the first one.
+
+
   1.5.54: the old page is back, as a theme (LoneStrike 3.9.71). BareBones is
   one plain page with every setting of the pool right on it, the way
   LoneStrike Cash started out. You find it in Settings → Themes; the small
