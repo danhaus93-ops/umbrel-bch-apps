@@ -127,6 +127,8 @@ jobs:
           bash scripts/smoke_explorer.sh "$(pinned bch-explorer-backend)" "$(pinned bch-explorer-frontend)"
       - name: The images built from this change start, on Node.js 26.15.0 or newer
         run: bash scripts/smoke_explorer.sh test/bch-explorer-backend:local test/bch-explorer-frontend:local 26.15.0
+      - name: Its server crashes and comes back at another address; and a start without internet
+        run: python3 -u tests/explorer/test_moved.py --backend test/bch-explorer-backend:local --frontend test/bch-explorer-frontend:local
       - run: pip install playwright pillow
       - name: Safari's engine
         if: matrix.arch == 'amd64'

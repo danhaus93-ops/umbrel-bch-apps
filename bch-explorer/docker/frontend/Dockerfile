@@ -30,7 +30,7 @@ COPY entrypoint.sh .
 COPY wait-for .
 COPY --from=builder /build/dist/explorer /var/www/explorer
 COPY nginx.conf /etc/nginx/
-COPY nginx-explorer.conf /etc/nginx/conf.d/
+COPY nginx-explorer.conf explorer-api.conf /etc/nginx/conf.d/
 
 RUN chmod +x /patch/entrypoint.sh
 RUN chmod +x /patch/wait-for

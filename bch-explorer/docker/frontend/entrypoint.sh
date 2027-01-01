@@ -7,11 +7,11 @@ __PROXIED_SERVICES__=${PROXIED_SERVICES:=false}
 __PROXIED_SERVICES_HOST__=${PROXIED_SERVICES_HOST:=https://bchexplorer.cash}
 
 if [ "${__PROXIED_SERVICES__}" = "true" ]; then
-  sed -i "s|proxy_pass https://bchexplorer.cash;|proxy_pass ${__PROXIED_SERVICES_HOST__};|g" /etc/nginx/conf.d/nginx-explorer.conf
+  sed -i "s|\"https://bchexplorer.cash\"|\"${__PROXIED_SERVICES_HOST__}\"|g" /etc/nginx/conf.d/nginx-explorer.conf
 fi
 
-sed -i "s/__EXPLORER_BACKEND_MAINNET_HTTP_HOST__/${__EXPLORER_BACKEND_MAINNET_HTTP_HOST__}/g" /etc/nginx/conf.d/nginx-explorer.conf
-sed -i "s/__EXPLORER_BACKEND_MAINNET_HTTP_PORT__/${__EXPLORER_BACKEND_MAINNET_HTTP_PORT__}/g" /etc/nginx/conf.d/nginx-explorer.conf
+sed -i "s/__EXPLORER_BACKEND_MAINNET_HTTP_HOST__/${__EXPLORER_BACKEND_MAINNET_HTTP_HOST__}/g" /etc/nginx/conf.d/explorer-api.conf
+sed -i "s/__EXPLORER_BACKEND_MAINNET_HTTP_PORT__/${__EXPLORER_BACKEND_MAINNET_HTTP_PORT__}/g" /etc/nginx/conf.d/explorer-api.conf
 
 cp /etc/nginx/nginx.conf /patch/nginx.conf
 sed -i "s/__EXPLORER_FRONTEND_HTTP_PORT__/${__EXPLORER_FRONTEND_HTTP_PORT__}/g" /patch/nginx.conf
