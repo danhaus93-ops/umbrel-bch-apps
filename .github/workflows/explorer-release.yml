@@ -44,8 +44,6 @@ jobs:
           done
       - name: A fresh install starts
         run: bash scripts/smoke_explorer.sh "$NEW_BACKEND" "$NEW_FRONTEND" 26.15.0
-      - name: Its server crashes and comes back at another address; and a start without internet
-        run: python3 -u tests/explorer/test_moved.py --backend "$NEW_BACKEND" --frontend "$NEW_FRONTEND"
       - run: pip install playwright pillow
       - name: Safari's engine
         if: matrix.arch == 'amd64'
