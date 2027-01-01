@@ -1128,10 +1128,12 @@ function sv2Ingest() {
         // rotation) is not a new one, and one from before the channel opened
         // was the last session's: by time, as shares are. Through 1.5.10 each
         // rescan counted every reject in the kept part of the log again.
-        if (!(Number.isFinite(lineMs) && lineMs <= Math.max(ch2.lastRejMs || 0, (ch2.openMs || 0) - 1))) {
+        // 1.5.57: two in the same millisecond are told apart by their number, as shares are.
+        const rejSeq = sm ? Number(sm[1]) : NaN;
+        if (!(Number.isFinite(lineMs) && (lineMs < Math.max(ch2.lastRejMs || 0, ch2.openMs || 0) || (lineMs === ch2.lastRejMs && !(rejSeq > ch2.lastRejSeq))))) {
           const none = !!sv2In && sv2In[3] === '0' && !!sm && sv2In[1] === cm[1] && sv2In[2] === sm[1];
           if (none) ch2.empty = (ch2.empty || 0) + 1; else ch2.rejected++;
-          if (Number.isFinite(lineMs)) ch2.lastRejMs = lineMs;
+          if (Number.isFinite(lineMs)) { ch2.lastRejMs = lineMs; ch2.lastRejSeq = rejSeq; }
           const rm = line.match(/error_code[=:\s]+([a-zA-Z-]+)/);
           if (!none) ch2.lastReject = (rm ? rm[1] : 'invalid') + ' @ ' + line.slice(0, 19);
         }

@@ -597,7 +597,7 @@ for (const odd of ['constructor', 'toString', 'hasOwnProperty']) S[`a miner call
 S['shares without a time in them are no refused shares'] = async ({ root, mon, boot }) => {
   const A = 'shares without a time in them are no refused shares', now = Date.now(), t0 = now - 300e3, sec = Math.floor(t0 / 1000);
   const s = session({ ds: 3, ch: 2, ident: 'qq.S19XP', ip: '192.168.50.8', openAt: t0, from: t0 + 5000, to: now - 2000, seq0: 20 });
-  const first = [], no = (i, time, code) => first.push(POOL.got(t0 + 100 + i * 50, 2, i, time), POOL.no(t0 + 100 + i * 50, 3, 2, i, code));
+  const first = [], no = (i, time, code) => { const t = t0 + 100 + (i >> 1) * 50; first.push(POOL.got(t, 2, i, time), POOL.no(t, 3, 2, i, code)); };      // two at a time, in the same millisecond
   for (let i = 0; i < 7; i++) no(i, 0, 'invalid-share');
   no(7, sec - 9000, 'invalid-share'); no(8, sec - 9000, 'invalid-share'); no(9, sec, 'difficulty-too-low');
   append(root, [POOL.start(), ...s.lines.slice(0, 3), ...first, ...s.lines.slice(3)]);
