@@ -203,6 +203,17 @@ class Bridge:
         NewTemplate(future=True) THEN SetNewPrevHash; 'mempool-refresh'
         sends NewTemplate(future=False) only (relates to last prevhash).
 
+        1.5.57: after a SetNewPrevHash the same template follows at once as an
+        ordinary one (future=False). An Antminer with TNA-OS gets the first
+        job of a new block wrong: everything it found on the one that
+        SetNewPrevHash starts was refused as difficulty-too-low, until the
+        next refresh up to 30 s later. In the log of Gavin's S19 XP that was 8
+        of 8 shares after three blocks, and 0 of 630 on ordinary jobs; the
+        NerdQAxe++ beside it had none. On Bitcoin it does not show, where the
+        difficulty (nbits) stays the same for two weeks: here it changes with
+        every block. With an ordinary job right behind it, the wrong one lasts
+        a moment, and a miner that had it right just gets its next job.
+
         RETENTION: templates are kept by PREVHASH GENERATION, not wall clock.
         Everything built on the current tip stays valid until the tip moves;
         the full previous generation is kept one block longer so a solution
@@ -238,10 +249,16 @@ class Bridge:
             reason = "new-block, but the node's template is still on the last tip"
         t = self.map_template(gbt, future=with_prevhash)
         tid = t["template_id"]
-        self._share_transactions(t)
-        # t has the transactions, all that a block needs of them
-        self.templates[tid] = (time.time(), t, {k: v for k, v in gbt.items()
-                                                if k != "transactions"})
+        # 1.5.57: the same work as an ordinary job, right behind the first one
+        again = self.map_template(gbt) if with_prevhash else None
+        made = [x for x in (t, again) if x]
+        for x in made:
+            self._share_transactions(x)
+            # x has the transactions, all that a block needs of them
+            self.templates[x["template_id"]] = (
+                time.time(), x,
+                {k: v for k, v in gbt.items() if k != "transactions"})
+        ours = {x["template_id"] for x in made}
         new_prev = gbt["previousblockhash"]
         if new_prev != self.last_prev:
             self.prev_prev = self.last_prev
@@ -250,10 +267,10 @@ class Bridge:
         for k in [k for k, v in self.templates.items()
                   if v[2]["previousblockhash"] not in keep]:
             del self.templates[k]
-        # absolute memory cap: evict oldest first, but never the template we
-        # just created
+        # absolute memory cap: evict oldest first, but never the ones we just
+        # created
         while len(self.templates) > MAX_TEMPLATES:
-            oldest = min((k for k in self.templates if k != tid),
+            oldest = min((k for k in self.templates if k not in ours),
                          key=lambda k: self.templates[k][0])
             del self.templates[oldest]
         nt = sv2.build_new_template(t)
@@ -266,12 +283,13 @@ class Bridge:
                 wtr.write(nt)
                 if with_prevhash:
                     wtr.write(pv)
+                    wtr.write(sv2.build_new_template(again))
                 await wtr.drain()
             except Exception:
                 dead.append(wtr)
         for d in dead: self.clients.discard(d)
         self.log(f"[bridge] template {tid} pushed ({reason}"
-                 f"{', future+prevhash' if with_prevhash else ''}): "
+                 f"{', future+prevhash, then ' + str(again['template_id']) if again else ''}): "
                  f"h{gbt['height']} {len(gbt['transactions'])} txs "
                  f"-> {len(self.clients)} client(s)")
         return tid, nt, pv

@@ -556,7 +556,7 @@ try { sv2BestP  = byName(JSON.parse(fs.readFileSync(SV2_BEST_FILE,   'utf8'))); 
 // SV2 counters live in memory and were lost on every restart (the log tail
 // re-scan only reaches back ~4MB). Snapshot channels + rings so a dashboard
 // restart no longer zeroes a fleet's accepted/rejected/best.
-const sv2NameHints = { at: 0, names: {} };
+const sv2NameHints = { at: 0, names: {}, empty: {} };      // (empty: 1.5.57)
 function workersSave() {
   try {
     const chans = {};
@@ -573,13 +573,14 @@ function workersSave() {
     }
     // the names live channels go by (1.5.11): a standard channel's opening is
     // never logged, so after a restart only the pool's API can name it again
-    const names = {};
+    const names = {}, empty = {};
     for (const [cid, ch] of Object.entries(sv2State.channels)) {
       if (/^\d+:\d+$/.test(cid) && !/^sv2-\d+\.\d+$/.test(ch.name)) names[cid] = ch.name;
+      if (/^\d+:\d+$/.test(cid) && sv2Empty(cid, ch) > 0) empty[cid] = sv2Empty(cid, ch);
     }
     const tmp = WORKERS_STATE_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify({ v: 1, at: Date.now(),
-                                           channels: chans, mins: workerMins, names,
+                                           channels: chans, mins: workerMins, names, empty,
                                            sv2work: { cov: sv2Cov, recs }, weeks: Object.values(sv2Weeks) }));
     fs.renameSync(tmp, WORKERS_STATE_FILE);
   } catch (_) {}
@@ -603,6 +604,7 @@ function workersLoad() {
     for (const [cid, n] of Object.entries(j.names || {})) {
       if (/^\d+:\d+$/.test(cid) && /^[A-Za-z0-9:._\-]{1,64}$/.test(String(n))) sv2NameHints.names[cid] = String(n);
     }
+    for (const [cid, n] of Object.entries(j.empty || {})) if (/^\d+:\d+$/.test(cid) && Number.isInteger(n) && n > 0) sv2NameHints.empty[cid] = n;
     const x = j.sv2work || {};
     for (const [m, s] of Object.entries(x.cov || {})) if (Number(s) > 0) sv2Cov[m] = Number(s);
     for (const [k, r] of Object.entries(x.recs || {})) {
@@ -886,6 +888,19 @@ const SV2_RE_OPEN_OK2 = /\(downstream_id[=:\s]+(\d+)\).*?MiningChannelSuccess\(r
 const SV2_RE_IDENT = /Open(?:Standard|Extended)MiningChannel\b[^\n]*?user_identity[^"\x27]*["\x27]?([^"\x27,\s)]+)/;
 const SV2_RE_OPENOK = /Open(?:Standard|Extended)MiningChannelSuccess[^\n]*?channel_id[=:\s]+(\d+)/;
 const SV2_RE_BAD   = /(?:invalid share|SubmitSharesError)[^\n]*?channel_id[=:\s]+(\d+)/;
+// 1.5.57: what came in, on the line right before the pool's verdict on it. An Antminer with TNA-OS sends a few
+// shares with no time in them (ntime=0) while it connects, before it has its first job. They were never work, so
+// they are no refused shares either: counted apart (ch.empty), here and in what the pool's API says.
+const SV2_RE_IN    = /Received SubmitShares\w+: SubmitShares\w+\(channel_id=(\d+), sequence_number=(\d+),.*?\bntime=(\d+)/;
+let sv2In = null;
+const sv2Empty = (cid, ch) => Math.max((ch && ch.empty) || 0, sv2NameHints.empty[cid] || 0);
+const sv2Refused = (cid, ch, api) => Math.max(0, api.rejected - sv2Empty(cid, ch));
+function sv2Reasons(cid, ch, api) {
+  const n = sv2Empty(cid, ch), all = api.reasons || {}, left = (Number(all['invalid-share']) || 0) - n;      // how the pool files a wrong time
+  if (!(n > 0) || !('invalid-share' in all)) return all;
+  const { 'invalid-share': _, ...rest } = all;
+  return left > 0 ? { ...rest, 'invalid-share': left } : rest;
+}
 // 1.5.6: the pool's own line tying a connection to the miner's IP (sv2/pool
 // patch 0004: "LoneStrike: downstream address downstream_id=3 ip=192.168.1.20"),
 // so the dashboard can read the miner's telemetry as it does on SV1
@@ -943,6 +958,7 @@ function sv2Opened(cid, tsMs) {
     // its reset baselines go with it (1.5.11): they are that channel's
     sv2MoveBases(cid, was);
   }
+  if (tsMs > sv2NameHints.at) delete sv2NameHints.empty[cid];      // the last one's under this id
   ch = sv2Chan(cid);
   ch.openMs = tsMs;
   ch.firstSeen = Math.floor(tsMs / 1000);
@@ -1036,7 +1052,7 @@ function sv2Ingest() {
     if (line.includes('[entrypoint] starting pool_sv2') || line.includes('[entrypoint] pool_sv2 stopped')) {
       if (sv2Ips.size) { sv2Ips.clear(); sv2SaveIps(); }
       sv2State.apiStale = true;      // judged at the next pool line, below
-      if (clock > sv2NameHints.at) sv2NameHints.names = {};   // names from before it are no one's now
+      if (clock > sv2NameHints.at) { sv2NameHints.names = {}; sv2NameHints.empty = {}; }   // those from before it are no one's now
       // ...and every connection it had is closed: its records are set aside
       // as closed ones. A STANDARD channel's opening is never logged (sv2-apps
       // v0.9.2 and v0.10 log only the extended one's Success), so nothing else could
@@ -1101,9 +1117,11 @@ function sv2Ingest() {
       sv2State.pendingId = '';
     }
     sv2State.pendingAge++;
+    const im = SV2_RE_IN.exec(line);
+    if (im) sv2In = im;
     if (/invalid share|SubmitSharesError/.test(line)) {
       const dm = line.match(/downstream_id[=:\s]+(\d+)/);
-      const cm = line.match(/channel_id[=:\s]+(\d+)/);
+      const cm = line.match(/channel_id[=:\s]+(\d+)/), sm = line.match(/sequence_number[=:\s]+(\d+)/);
       if (dm && cm) {
         const ch2 = sv2Chan(dm[1] + ':' + cm[1]);
         // 1.5.11: a reject read again (the log rescanned after its in-place
@@ -1111,10 +1129,11 @@ function sv2Ingest() {
         // was the last session's: by time, as shares are. Through 1.5.10 each
         // rescan counted every reject in the kept part of the log again.
         if (!(Number.isFinite(lineMs) && lineMs <= Math.max(ch2.lastRejMs || 0, (ch2.openMs || 0) - 1))) {
-          ch2.rejected++;
+          const none = !!sv2In && sv2In[3] === '0' && !!sm && sv2In[1] === cm[1] && sv2In[2] === sm[1];
+          if (none) ch2.empty = (ch2.empty || 0) + 1; else ch2.rejected++;
           if (Number.isFinite(lineMs)) ch2.lastRejMs = lineMs;
           const rm = line.match(/error_code[=:\s]+([a-zA-Z-]+)/);
-          ch2.lastReject = (rm ? rm[1] : 'invalid') + ' @ ' + line.slice(0, 19);
+          if (!none) ch2.lastReject = (rm ? rm[1] : 'invalid') + ' @ ' + line.slice(0, 19);
         }
       }
     }
@@ -1329,6 +1348,7 @@ function sv2Stats() {
     if (Number.isFinite(ch.apiAcc) && api.accepted < ch.apiAcc) {
       // the pool's counter went back: a new channel on a reused id whose open
       // line the log has not shown -- from here its counts are its own
+      ch.empty = 0; delete sv2NameHints.empty[cid];
       ch.accepted = api.accepted; ch.rejected = api.rejected;
     }
     const grew = Number.isFinite(ch.apiAcc) ? api.accepted > ch.apiAcc
@@ -1336,7 +1356,7 @@ function sv2Stats() {
     if (grew && apiS > 0) ch.last = Math.max(ch.last || 0, Math.min(apiS, nowS));
     ch.apiAcc = api.accepted;
     if (api.accepted > ch.accepted) ch.accepted = api.accepted;
-    if (api.rejected > ch.rejected) ch.rejected = api.rejected;
+    ch.rejected = Math.max(ch.rejected, sv2Refused(cid, ch, api));
     if (api.best > 0) {
       sv2ApiLast[ch.name] = Math.max(Number(sv2ApiLast[ch.name]) || 0, api.best);
       // import only a value that BEATS the reset-time baseline: the old
@@ -1421,7 +1441,8 @@ function sv2Stats() {
       declared: api ? api.nominal : null,
       accepted: cnt.accepted,
       rejected: cnt.rejected,
-      rejectReasons: api ? api.reasons : null,
+      empty: sv2Empty(cid, ch),                // sent without a time in them, and not counted (1.5.57)
+      rejectReasons: api ? sv2Reasons(cid, ch, api) : null,
       hashrate: hr.val + ' ' + hr.unit,       // display string (unchanged)
       hs: ex ? ex.win : unifiedHashrate(rk),  // {1m,5m,1h,1d} in H/s
       trend: ex ? ex.trend : ringTrend(rk),   // last 5 COMPLETE minutes, H/s

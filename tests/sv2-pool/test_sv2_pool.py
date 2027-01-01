@@ -23,7 +23,7 @@ pool comes back by itself and blocks follow again.
 
 Prints "ok"/"FAIL" per check and exits non-zero if any failed.
 """
-import argparse, base64, hashlib, json, os, re, socket, subprocess, sys, tempfile
+import argparse, base64, datetime, hashlib, json, os, re, socket, subprocess, sys, tempfile
 import time, urllib.error, urllib.request
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -117,6 +117,8 @@ def cashaddr(prefix, hash160):
 HASH160 = hashlib.sha256(b'lonestrike-e2e').digest()[:20]      # any 20 bytes make a P2PKH
 PAYOUT = cashaddr('bchreg', HASH160)
 PAYOUT_SCRIPT = addr_to_script.to_script(PAYOUT)
+# 1.5.57: and another one, saved while the pool runs
+PAYOUT2 = cashaddr('bchreg', hashlib.sha256(b'lonestrike-e2e-2').digest()[:20])
 
 
 def rpc(port, method, params=None, timeout=60):
@@ -159,14 +161,14 @@ def cleanup():
     docker('network', 'rm', NET, check=False)
 
 
-def blocks_by_pool(port, since):
+def blocks_by_pool(port, since, script=PAYOUT_SCRIPT):
     """Blocks above `since` whose coinbase carries the pool's tag and pays its script."""
     out = []
     for h in range(since + 1, rpc(port, 'getblockcount') + 1):
         b = rpc(port, 'getblock', [rpc(port, 'getblockhash', [h]), 2])
         cb = b['tx'][0]
         tagged = TAG.encode().hex() in cb['vin'][0]['coinbase']
-        pays = any(o['scriptPubKey']['hex'] == PAYOUT_SCRIPT for o in cb['vout'])
+        pays = any(o['scriptPubKey']['hex'] == script for o in cb['vout'])
         out.append((h, tagged, pays))
     return out
 
@@ -188,7 +190,7 @@ def channels(mport):
 
 def start_pool(data):
     docker('run', '-d', '--name', 'pool', '--network', NET, '--platform', PLAT, '-v', f'{data}:/data',
-           '-p', '127.0.0.1::9090', '-e', f'PAYOUT_ADDRESS={PAYOUT}', '-e', 'BRIDGE_ADDR=bridge:8443',
+           '-p', '127.0.0.1::9090', '-e', 'PAYOUT_ADDRESS=', '-e', 'BRIDGE_ADDR=bridge:8443',
            args.pool_image)
 
 
@@ -249,6 +251,8 @@ def main():
         os.chmod(d, 0o777)
     with open(os.path.join(data, 'shares_per_minute'), 'w') as f:
         f.write('6')
+    with open(os.path.join(data, 'payout_address'), 'w') as f:      # as the dashboard saves it
+        f.write(PAYOUT)
 
     # node: regtest, no peers, so it is told it may mine without them (test only)
     docker('run', '-d', '--name', 'node', '--network', NET, '--platform', PLAT, '--user', '1000:1000',
@@ -353,6 +357,14 @@ user_identity = "e2e-ext"
         print(f'  downstream addresses {addr[:6]}; channels opened by downstream {opened}', flush=True)
         check('every miner that opened a channel has its IP, under the id the dashboard keys it by',
               bool(opened) and set(opened) <= {d for d, _ in addr}, (opened, addr[:6]))
+    # 1.5.57: behind the first job of every block comes an ordinary one with the same work, within a second. A miner
+    # that gets the first one wrong (TNA-OS does) worked for nothing until the next refresh, up to 30 s
+    if (args.bridge_image or '').startswith('test/'):
+        said = re.findall(r'^(\S+)Z [^\n]*?Received: (SetNewPrevHash|NewTemplate\(template_id: \d+, future_template: \w+)', plog, re.M)
+        at = lambda t: datetime.datetime.fromisoformat(t[:26]).timestamp()
+        behind = [(said[i + 1][1].endswith('false'), round(at(said[i + 1][0]) - at(t), 3)) for i, (t, w) in enumerate(said[:-1]) if w == 'SetNewPrevHash']
+        print(f'  behind a new block: {behind[:8]}', flush=True)
+        check('behind the first job of every block comes an ordinary one, at once', len(behind) >= 3 and all(f and d < 2 for f, d in behind), behind)
     # a solution on a tip that already moved is a race every pool loses sometimes; anything
     # else the node refuses (high-hash, bad merkle root, bad height...) is a broken block
     verdicts = re.findall(r'!! submitblock returned: (\S+)', logs('bridge'))
@@ -400,6 +412,26 @@ user_identity = "e2e-ext"
         time.sleep(60)
         after = blocks_by_pool(nport, h2)
         check('blocks are made again after the restart', len(after) >= 1, after)
+        miner.stop.set()
+
+    # 1.5.57: a payout address saved in the app counts within seconds. Until then the pool went on with the old one
+    # until the app was restarted, and nothing said so
+    if not args.no_restart and args.pool_image.startswith('test/'):
+        print('another payout address is saved', flush=True)
+        ups = logs('pool').count('Starting downstream server at')
+        docker('exec', 'pool', 'sh', '-c', f'printf %s {PAYOUT2} > /data/payout_address')
+        t = time.time()
+        wait(lambda: logs('pool').count('[entrypoint] starting pool_sv2') >= 3, 90, 'the pool to start again with it')
+        print(f'  after {time.time() - t:.0f} s', flush=True)
+        miner = start_miners(pub, cfg, ups + 1)
+        h3 = rpc(nport, 'getblockcount')
+        time.sleep(60)
+        script2 = addr_to_script.to_script(PAYOUT2)
+        new, old = blocks_by_pool(nport, h3, script2), blocks_by_pool(nport, h3)
+        check('it pays the new address, without a restart of the app', len([b for b in new if b[1]]) >= 1 and all(p for _, t, p in new if t), new)
+        check('and the old one no more', not any(p for _, _, p in old), old)
+        check('the pool container kept running', docker('inspect', '-f', '{{.State.Running}}', 'pool')
+              .stdout.strip() == 'true')
         miner.stop.set()
 
     for name in ('pool', 'bridge', 'tproxy', 'miner-std'):

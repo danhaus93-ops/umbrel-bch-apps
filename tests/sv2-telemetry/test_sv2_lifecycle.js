@@ -52,6 +52,9 @@ const POOL = {
   share: (t, ds, ch, seq, diff = 9000) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: SubmitSharesExtended: valid share | downstream_id: ${ds}, channel_id: ${ch}, sequence_number: ${seq}, share_hash: ${hashFor(diff)}, share_work: 4377.0 ✅`,
   openStdReq: (t, ident) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: Received OpenStandardMiningChannel: OpenStandardMiningChannel(request_id: 10, user_identity: ${ident}, nominal_hash_rate: 8383508, max_target: U256(ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff))`,
   shareStd: (t, ds, ch, seq) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: SubmitSharesStandard: valid share | downstream_id: ${ds}, channel_id: ${ch}, sequence_number: ${seq}, share_hash: ${hashFor(9000)}, share_work: 0.0019 ✅`,
+  // what came in, which the pool says right before its verdict, and a verdict that is a no (1.5.57)
+  got: (t, ch, seq, time) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: Received SubmitSharesExtended: SubmitSharesExtended(channel_id=${ch}, sequence_number=${seq}, job_id=3, nonce=0xdb718a70, ntime=${time}, version=0x20794000, extranonce=B032(00000000000000000000000000000000))`,
+  no: (t, ds, ch, seq, code) => `${iso(t)} ERROR pool_sv2::channel_manager::mining_message_handler: SubmitSharesError: downstream_id: ${ds}, channel_id: ${ch}, sequence_number: ${seq}, error_code: ${code} ❌`,
   ack: (t, ch, seq) => `${iso(t)}  INFO pool_sv2::channel_manager::mining_message_handler: SubmitSharesExtended: SubmitSharesSuccess(channel_id: ${ch}, last_sequence_number: ${seq}, new_submits_accepted_count: 10, new_shares_sum: 43770) ✅`,
 };
 // One miner's connection: its open lines, then shares every `every` ms.
@@ -586,6 +589,36 @@ for (const odd of ['constructor', 'toString', 'hasOwnProperty']) S[`a miner call
   await e.stop(); e = await boot();
   st = await comes(e.status, both);
   check(A, 'and after a restart both are there as before', both(st) && rowOf(st, odd).best === 0 && rowOf(st, 'nano').best === 5e6, figures());
+};
+
+// 1.5.57: an Antminer with TNA-OS sends a few shares with no time in them while it connects. Gavin, with his S19 XP on
+// this pool: "Having too many rejects on the app!" They were never work, so they don't count as refused, here or in
+// what the pool's API says of them. One whose time is wrong, and one that is too easy, still do
+S['shares without a time in them are no refused shares'] = async ({ root, mon, boot }) => {
+  const A = 'shares without a time in them are no refused shares', now = Date.now(), t0 = now - 300e3, sec = Math.floor(t0 / 1000);
+  const s = session({ ds: 3, ch: 2, ident: 'qq.S19XP', ip: '192.168.50.8', openAt: t0, from: t0 + 5000, to: now - 2000, seq0: 20 });
+  const first = [], no = (i, time, code) => first.push(POOL.got(t0 + 100 + i * 50, 2, i, time), POOL.no(t0 + 100 + i * 50, 3, 2, i, code));
+  for (let i = 0; i < 7; i++) no(i, 0, 'invalid-share');
+  no(7, sec - 9000, 'invalid-share'); no(8, sec - 9000, 'invalid-share'); no(9, sec, 'difficulty-too-low');
+  append(root, [POOL.start(), ...s.lines.slice(0, 3), ...first, ...s.lines.slice(3)]);
+  const said = (rejected, reasons) => ({ 3: [{ ...mon.chan(2, 'qq.S19XP', s.shares, { rejected }), shares_rejected_by_reason: reasons }] });
+  mon.set(said(10, { 'invalid-share': 9, 'difficulty-too-low': 1 }));
+  let e = await boot(); const seen = (st) => { const w = rowOf(st, 'S19XP'); return w && [w.rejected, w.empty, w.rejectReasons]; }, want = [3, 7, { 'difficulty-too-low': 1, 'invalid-share': 2 }];
+  const same = (a, b) => { try { require('assert').deepStrictEqual(a, b); return true; } catch { return false; } };
+  check(A, 'from the log alone: 3 refused, 7 empty', same((seen(await e.status()) || []).slice(0, 2), [3, 7]), seen(await e.status()));
+  let st = await comes(e.status, (x) => same(seen(x), want));
+  check(A, 'with what the pool\'s API says: the same, and its reasons without them', same(seen(st), want), seen(st));
+  check(A, 'and in all', st.sv2 && st.sv2.rejected === 3, st.sv2);
+  // the engine starts again, and the log no longer reaches back to when the miner connected
+  await e.stop(); fs.writeFileSync(path.join(root, 'sv2', 'pool_sv2.log'), s.lines.slice(-20).join('\n') + '\n');
+  e = await boot(); st = await comes(e.status, (x) => same(seen(x), want));
+  check(A, 'after a restart of the engine, too', same(seen(st), want), seen(st));
+  // the pool starts again: another connection under the same number, and its refused shares are its own
+  mon.set({}); append(root, [POOL.stop(), POOL.start()]); await apiPoll();
+  const t = Date.now(), b = session({ ds: 3, ch: 2, ident: 'qq.S19XP', ip: '192.168.50.8', openAt: t - 9000, from: t - 8000, to: t, every: 1000 });
+  append(root, b.lines); mon.set({ 3: [{ ...mon.chan(2, 'qq.S19XP', b.shares, { rejected: 8 }), shares_rejected_by_reason: { 'invalid-share': 8 } }] });
+  st = await comes(e.status, (x) => same(seen(x), [8, 0, { 'invalid-share': 8 }]));
+  check(A, 'a new connection doesn\'t inherit them', same(seen(st), [8, 0, { 'invalid-share': 8 }]), seen(st));
 };
 
 (async () => {
