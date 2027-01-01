@@ -566,6 +566,28 @@ S['a best share the log never had, and one whose miner has left'] = async ({ roo
   check(A, 'the share that solves a block is not one of them', y.b === 1 && y.tries.length === logged + 2, [y.b, y.tries.length, best(y)]);
 };
 
+// 1.5.54: names that JavaScript has a use for itself. The lists kept by name had an entry for them before anybody made one:
+// the reading of the log broke off at the first share of such a miner, and EVERY SV2 miner looked offline, at 0 H/s
+for (const odd of ['constructor', 'toString', 'hasOwnProperty']) S[`a miner called ${odd}`] = async ({ root, mon, boot }) => {
+  const now = Date.now(), A = `a miner called ${odd}`;
+  const a = session({ ds: 1, ch: 2, ident: 'qq.nano', ip: '192.168.50.43', openAt: now - 900e3, from: now - 899e3, to: now - 5e3, best: 5e6 });
+  const b = session({ ds: 2, ch: 3, ident: 'qq.' + odd, ip: '192.168.50.44', openAt: now - 800e3, from: now - 799e3, to: now - 4e3, best: 7e6 });
+  append(root, [POOL.start(), ...[...a.lines, ...b.lines].sort()]);
+  mon.set({ 1: [mon.chan(2, 'qq.nano', a.shares, { best: 5e6 })], 2: [mon.chan(3, 'qq.' + odd, b.shares, { best: 7e6 })] });
+  let e = await boot();
+  const both = (st) => online(rowOf(st, 'nano')) && online(rowOf(st, odd));
+  let st = await comes(e.status, both);
+  const figures = () => sv2Rows(st).map((w) => [w.name, online(w), w.accepted, w.best, w.hashrate]);
+  check(A, 'both are on, with their shares, their bests and a hashrate', both(st) && rowOf(st, 'nano').accepted === a.shares && rowOf(st, odd).accepted === b.shares
+    && rowOf(st, odd).best === 7e6 && !/^0 /.test(rowOf(st, 'nano').hashrate) && !/^0 /.test(rowOf(st, odd).hashrate) && st.sv2.bestBy && st.sv2.bestBy.name === odd, figures());
+  await e.req('POST', '/api/reset', { scope: odd, kind: 'best' });
+  st = await comes(e.status, (x) => rowOf(x, odd) && rowOf(x, odd).best === 0);
+  check(A, 'its best can be reset, and only its own', rowOf(st, odd).best === 0 && rowOf(st, 'nano').best === 5e6, figures());
+  await e.stop(); e = await boot();
+  st = await comes(e.status, both);
+  check(A, 'and after a restart both are there as before', both(st) && rowOf(st, odd).best === 0 && rowOf(st, 'nano').best === 5e6, figures());
+};
+
 (async () => {
   const only = process.argv[2];
   const names = Object.keys(S).filter((n) => !only || n.includes(only));

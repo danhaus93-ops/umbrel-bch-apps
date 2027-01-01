@@ -220,9 +220,13 @@ function sv2Week(at, work, best, who) {
   if (work > 0) x.k += work;
   if (best > x.b) { x.b = best; x.at = at; x.who = who || ''; }
 }
+// 1.5.54: a list kept by the miners' names, with nothing in it to begin with. In a plain one a miner called "constructor"
+// (or "toString") has an entry before anybody made one: the reading of the log broke off there, and every SV2 miner of the
+// pool looked offline, at 0 H/s
+const byName = (o) => Object.assign(Object.create(null), o && typeof o === 'object' ? o : null);
 const sv2WeeksNow = () => { const w = sv2WeekOf(Date.now()); return { cur: sv2Weeks[w] || null, before: sv2Weeks[w - 1] || null }; };
 const SV2_TRIES_KEEP = 512, SV2_TALLY_KEEP = 200;
-const sv2Tally = {};
+const sv2Tally = Object.create(null);
 // The channels whose blocks_found grew: { name, from, to (ms), n: how many
 // blocks it is still good for }, so a block the SV2 pool solved can be put to
 // its miner (the pool's log line names no one).
@@ -545,10 +549,10 @@ function unifiedHashrate(key) {
            '1h': ringWin(key, 60), '1d': ringWin(key, 1440) };
 }
 
-let sv2Resets = {};  // worker name (or __all__) -> reset ts (sec)
-let sv2BestP  = {};  // worker name -> { best, ts }  (persisted across restarts)
-try { sv2Resets = JSON.parse(fs.readFileSync(SV2_RESETS_FILE, 'utf8')) || {}; } catch (_) {}
-try { sv2BestP  = JSON.parse(fs.readFileSync(SV2_BEST_FILE,   'utf8')) || {}; } catch (_) {}
+let sv2Resets = byName();  // worker name (or __all__) -> reset ts (sec)
+let sv2BestP  = byName();  // worker name -> { best, ts }  (persisted across restarts)
+try { sv2Resets = byName(JSON.parse(fs.readFileSync(SV2_RESETS_FILE, 'utf8'))); } catch (_) {}
+try { sv2BestP  = byName(JSON.parse(fs.readFileSync(SV2_BEST_FILE,   'utf8'))); } catch (_) {}
 // SV2 counters live in memory and were lost on every restart (the log tail
 // re-scan only reaches back ~4MB). Snapshot channels + rings so a dashboard
 // restart no longer zeroes a fleet's accepted/rejected/best.
@@ -642,7 +646,7 @@ function sv2SaveBases(file, chans) {
 }
 const SV2_API_BASE_FILE = path.join(SV2_DIR, 'sv2_api_base.json');
 let sv2ApiBase = sv2LoadBases(SV2_API_BASE_FILE);
-let sv2ApiLast = {};   // name -> highest api.best seen this process
+let sv2ApiLast = byName();   // name -> highest api.best seen this process
 function sv2SaveApiBase() { sv2SaveBases(SV2_API_BASE_FILE, sv2ApiBase); }
 // (Chris #1, below: the share counts' own; initialised at declaration --
 // loaded later, it once hit the TDZ and crashed the dashboard at boot)
@@ -1296,9 +1300,9 @@ function sv2Stats() {
     if (!live.length) return 0;
     return live.reduce((a, v) => a + v, 0) / live.length;
   };
-  let hidden = {};
-  try { hidden = JSON.parse(fs.readFileSync(path.join(POOL_DIR, 'config', 'hidden.json'), 'utf8')) || {}; } catch (_) {}
-  const winDiffs = {};
+  let hidden = byName();
+  try { hidden = byName(JSON.parse(fs.readFileSync(path.join(POOL_DIR, 'config', 'hidden.json'), 'utf8'))); } catch (_) {}
+  const winDiffs = byName();
   for (const [ts, w, c, diff] of sv2State.shares) {
     if (ts < cutoff || !(diff > 0)) continue;
     (winDiffs[c] || (winDiffs[c] = [])).push(diff);
@@ -1466,19 +1470,19 @@ function readPoolStatus() {
 // per-user files live in logdir/users/<address>; each lists its workers.
 // ---- per-worker reset masking (fallback when share logging is off) ----
 const BASELINE_FILE = path.join(POOL_DIR, 'config', 'best_baselines.json');
-function readBaselines() { try { return JSON.parse(fs.readFileSync(BASELINE_FILE, 'utf8')) || {}; } catch (_) { return {}; } }
+function readBaselines() { try { return byName(JSON.parse(fs.readFileSync(BASELINE_FILE, 'utf8'))); } catch (_) { return byName(); } }
 function writeBaselines(b) { try { fs.mkdirSync(path.dirname(BASELINE_FILE), { recursive: true }); fs.writeFileSync(BASELINE_FILE, JSON.stringify(b)); } catch (_) {} }
 // ---- SHARELOG_REBUILD: live per-worker best-since-reset from asicseer's -L sharelog ----
 const LOGSHARES_FLAG = path.join(POOL_DIR, 'config', 'logshares');
 const RESET_STATE_FILE = path.join(POOL_DIR, 'config', 'best_resets.json');
-const shareBest = {};      // worker -> best sdiff since its reset (in-memory)
+const shareBest = byName();      // worker -> best sdiff since its reset (in-memory)
 const SHAREBEST_FILE = path.join(POOL_DIR, 'config', 'best_values.json');
 function writeShareBest() { try { fs.mkdirSync(path.dirname(SHAREBEST_FILE), { recursive: true }); fs.writeFileSync(SHAREBEST_FILE, JSON.stringify(shareBest)); } catch (_) {} }
 try { Object.assign(shareBest, JSON.parse(fs.readFileSync(SHAREBEST_FILE, 'utf8')) || {}); } catch (_) {}
 const fileSeen = {};       // sharelog path -> last size consumed (skip unchanged)
 function logSharesOn() { try { return fs.existsSync(LOGSHARES_FLAG); } catch (_) { return false; } }
 function setLogShares(on) { try { fs.mkdirSync(path.dirname(LOGSHARES_FLAG), { recursive: true }); if (on) fs.writeFileSync(LOGSHARES_FLAG, '1'); else fs.rmSync(LOGSHARES_FLAG, { force: true }); } catch (_) {} }
-function readResetState() { try { return JSON.parse(fs.readFileSync(RESET_STATE_FILE, 'utf8')) || {}; } catch (_) { return {}; } }
+function readResetState() { try { return byName(JSON.parse(fs.readFileSync(RESET_STATE_FILE, 'utf8'))); } catch (_) { return byName(); } }
 function writeResetState(s) { try { fs.mkdirSync(path.dirname(RESET_STATE_FILE), { recursive: true }); fs.writeFileSync(RESET_STATE_FILE, JSON.stringify(s)); } catch (_) {} }
 function shortName(wn) { wn = String(wn || ''); const p = wn.split('.'); return p.slice(1).join('.') || wn; }
 function findSharelogs() {
@@ -1592,8 +1596,8 @@ function readWorkers() {
   let result = live;
   try {
     const hf = path.join(POOL_DIR, 'config', 'hidden.json');
-    let hidden = {};
-    try { hidden = JSON.parse(fs.readFileSync(hf, 'utf8')); } catch (_) {}
+    let hidden = byName();
+    try { hidden = byName(JSON.parse(fs.readFileSync(hf, 'utf8'))); } catch (_) {}
     let changed = false;
     const vis = live.filter(w => {
       const t = hidden[w.name];
@@ -1611,9 +1615,9 @@ function readWorkers() {
   try {
     const sf = path.join(POOL_DIR, 'config', 'sessions.json');
     try { fs.mkdirSync(path.dirname(sf), { recursive: true }); } catch (_) {}
-    let sessions = {};
-    try { sessions = JSON.parse(fs.readFileSync(sf, 'utf8')); } catch (_) {}
-    const next = {};
+    let sessions = byName();
+    try { sessions = byName(JSON.parse(fs.readFileSync(sf, 'utf8'))); } catch (_) {}
+    const next = byName();
     for (const w of result) {
       const started = sessions[w.name] || nowS;
       next[w.name] = started;
@@ -1756,6 +1760,9 @@ function rpcAs(login, method, params) {
         if (res.statusCode === 401) { const e = new Error('rpc login refused'); e.rpcAuth = true; return reject(e); }
         try { const j = JSON.parse(d); j.error ? reject(j.error) : resolve(j.result); } catch (e) { reject(e); }
       });
+      // 1.5.54: a node that stops in the middle of its answer gives no 'end' and no error, only this: the look for found
+      // blocks waited for the rest of it until the app started again
+      res.on('close', () => reject(new Error('the node hung up')));
     });
     req.on('error', reject);
     req.on('timeout', () => req.destroy(new Error('rpc timeout')));
@@ -2323,7 +2330,7 @@ app.get('/api/status', async (_req, res) => {
       // aggregate: rental/proxy fleets fan one identity across many channels;
     // collapse same-name SV2 rows into a single row (sum hs+shares, max best,
     // freshest last, count connections) so 132 Braiins channels read as one
-    const merged = {};
+    const merged = byName();
     const passthrough = [];
     for (const w of s2.workerList) {
       if (w.proto !== 'SV2') { passthrough.push(w); continue; }
@@ -2507,8 +2514,8 @@ app.post('/api/worker/hide', (req, res) => {
   const name = ((req.body && req.body.name) || '').toString().slice(0, 120);
   if (!name) return res.status(400).json({ ok: false });
   const hf = path.join(POOL_DIR, 'config', 'hidden.json');
-  let hidden = {};
-  try { hidden = JSON.parse(fs.readFileSync(hf, 'utf8')); } catch (_) {}
+  let hidden = byName();
+  try { hidden = byName(JSON.parse(fs.readFileSync(hf, 'utf8'))); } catch (_) {}
   hidden[name] = Math.floor(Date.now() / 1000);
   try {
     fs.mkdirSync(path.dirname(hf), { recursive: true });

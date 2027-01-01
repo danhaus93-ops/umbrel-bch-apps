@@ -16,6 +16,8 @@
  *     never asks for a pruned one, and finds a block paying the address there
  *   - a block pruned between the check and the read is skipped, not retried
  *   - a first run while the node is still syncing waits instead of scanning
+ *   - a node that stops in the middle of an answer ends that pass, and the next
+ *     one goes on (1.5.54: it waited for the rest of the answer for good)
  *
  * CI only (needs node + the dashboard's express; run.sh installs it).
  */
@@ -38,8 +40,9 @@ const heightOf = (hash) => parseInt(hash, 16);
 
 // A node at TIP that reports pruneheight PRUNE_HEIGHT, but whose blocks below
 // UNREADABLE_BELOW are gone (UNREADABLE_BELOW > PRUNE_HEIGHT: pruned since).
-function fakeNode({ tip, pruneHeight, unreadableBelow, ibd, payAt }) {
+function fakeNode({ tip, pruneHeight, unreadableBelow, ibd, payAt, hangUpAt }) {
   const calls = [];
+  let hungUp = false;
   const srv = http.createServer((req, res) => {
     let b = '';
     req.on('data', (c) => { b += c; });
@@ -69,7 +72,12 @@ function fakeNode({ tip, pruneHeight, unreadableBelow, ibd, payAt }) {
         default: error = { code: -32601, message: 'Method not found' };
       }
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ result: error ? null : result, error, id: r.id }));
+      const text = JSON.stringify({ result: error ? null : result, error, id: r.id });
+      if (hangUpAt && !hungUp && r.method === 'getblock' && heightOf(p[0]) === hangUpAt) {
+        hungUp = true; res.setHeader('Content-Length', text.length); res.write(text.slice(0, 20));
+        return setTimeout(() => res.socket.end(), 50);
+      }
+      res.end(text);
     });
   });
   return new Promise((resolve) => srv.listen(0, '127.0.0.1', () =>
@@ -156,6 +164,19 @@ const scannedHeights = (calls) => [...new Set(calls.filter((c) => c.method === '
       const got = scannedHeights(node.calls);
       check('full node, first run: backfill starts 200 blocks back (801), as before', got.length === 50 && Math.min(...got) === 801, [got.length, Math.min(...got)]);
       check('  ...and finds the block at 850', (s.blocks() || { blocks: [] }).blocks.some((b) => b.height === 850), s.blocks());
+    } finally { await s.stop(); await node.close(); }
+  }
+
+  // ---- 5: the node stops in the middle of an answer --------------------------
+  {
+    const node = await fakeNode({ tip: 1000, pruneHeight: null, payAt: 830, hangUpAt: 820 });
+    const s = await boot(node.port, null);
+    try {
+      await firstPass();
+      const before = scannedHeights(node.calls);
+      check('the node hangs up at 820: that pass ends there', Math.max(...before) === 820, Math.max(...before));
+      for (let i = 0; i < 60 && !(s.blocks() || { blocks: [] }).blocks.some((b) => b.height === 830); i++) await new Promise((r) => setTimeout(r, 1000));
+      check('  ...and the next one, a minute later, goes on from there and finds the block at 830', (s.blocks() || { blocks: [] }).blocks.some((b) => b.height === 830), [s.blocks(), Math.max(...scannedHeights(node.calls))]);
     } finally { await s.stop(); await node.close(); }
   }
 
