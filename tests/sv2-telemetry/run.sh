@@ -86,6 +86,9 @@ python3 test_extranonce2.py
 # 1.5.49: the certificate the SV2 pool shows its miners: made with the install's
 # own key at the start, and again every day
 python3 test_sv2_certificate.py
+# 1.5.57: what is saved for the SV2 pool counts within seconds: another payout
+# address, its other settings, switched off and on again
+python3 test_sv2_settings_apply.py
 python3 test_addr_to_script.py
 python3 test_unified_workers.py
 # 1.5.11: the SV1 pool's supervisor rotates the pool's log, and its reset after
