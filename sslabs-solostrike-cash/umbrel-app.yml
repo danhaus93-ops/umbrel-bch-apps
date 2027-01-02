@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.57"
+version: "1.5.58"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,18 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.58: TLS off, no certificate needed (LoneStrike 3.9.75). The Stratum card
+  says so now, right next to the ports. If a miner asks for the pool's
+  certificate, TLS is switched on in its pool settings: turn it off, and it
+  connects. For an encrypted connection there is Stratum V2, with its key on
+  the same card.
+
+
+  The Crew knows more miners by name: the FutureBit Apollo and Apollo III, the
+  Heatbit Bitair, and the Zyber 8S and 8G. They were an unknown miner or a
+  NerdQaxe+ until now.
+
+
   1.5.57: No more refused shares after a new block (LoneStrike 3.9.74). Over
   Stratum V2, some miners had their shares refused for up to half a minute
   after each new block. The pool now sends them another job right behind the
