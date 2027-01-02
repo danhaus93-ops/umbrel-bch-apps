@@ -2,7 +2,7 @@ manifestVersion: 1
 id: sslabs-solostrike-cash
 category: bitcoin
 name: LoneStrike Cash Dev
-version: "1.5.56"
+version: "1.5.57"
 tagline: Dev and test builds of LoneStrike Cash. For the stable app, install LoneStrike Cash from the Umbrel App Store
 icon: https://raw.githubusercontent.com/danhaus93-ops/umbrel-bch-apps/master/sslabs-solostrike-cash/icon.svg
 description: >-
@@ -91,6 +91,39 @@ widgets:
         - title: "Best Diff"
           text: "36.50 G"
 releaseNotes: >-
+  1.5.57: No more refused shares after a new block (LoneStrike 3.9.74). Over
+  Stratum V2, some miners had their shares refused for up to half a minute
+  after each new block. The pool now sends them another job right behind the
+  first one.
+
+
+  One payout address. The V1 pool and the V2 pool each had one of their own,
+  set in two places, and the Stratum card showed only one of them. Wherever
+  you change it now, it counts for both, and the V2 pool takes it within
+  seconds, without a restart of the app. If yours are two different ones,
+  Settings says so; nothing is changed without you.
+
+
+  An Antminer S19 XP with TNA-OS has its page on your phone here, too, over
+  Stratum V2, and with all of its settings: its pools, presets, the power
+  supply, a speed for each board, extranonce subscribe, TCP keepalive and its
+  name.
+
+
+  Every refused share says why it was refused. Shares without a time in them,
+  which some miners send each time they connect, no longer count as refused.
+
+
+  Strike Velocity: a rental, or a new miner, is no longer an anomaly for as
+  long as it runs. Once the new rate has held for about ten minutes, its bars
+  are green, and the tallest are no longer cut off at the top. Yellow is for
+  sudden changes.
+
+
+  The Stratum card on a phone: its last box, the password, was cut off at the
+  bottom. Everything fits again, and where it ever doesn't, the card scrolls.
+
+
   1.5.56: Your pool's address, whatever you paste (LoneStrike 3.9.73). Copied
   from a browser, it came with https:// and a port, and all of that went into
   the QR codes and links for your miners. Now only the address stays: in the
